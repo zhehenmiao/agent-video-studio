@@ -1,4 +1,4 @@
-import { CARD_CATALOG, WORKFLOW_CATALOG } from "@studio/schema";
+import { WORKFLOW_CATALOG } from "@studio/schema";
 import { config } from "./config.js";
 
 export function generateSkillMarkdown(baseUrl = config.publicBaseUrl): string {
@@ -13,11 +13,6 @@ export function generateSkillMarkdown(baseUrl = config.publicBaseUrl): string {
         `| \`${w.id}\` | ${w.name} | \`${cleanBase}${w.skillPath}\` | ${w.curatedSkills.map((s) => s.name).join(", ")} |`,
     )
     .join("\n");
-
-  const cardsTable = CARD_CATALOG.map(
-    (c) =>
-      `| \`${c.id}\` | ${c.category} | ${c.recommendedDurationSec}s | ${c.description} |`,
-  ).join("\n");
 
   return `---
 name: agent-video-studio
@@ -56,27 +51,19 @@ ${workflowsTable}
 5. **Visual self-check before final export**: Call \`qa_render_contact_sheet\` (or \`qa_render_still\`), poll \`render_status\` until \`completed\`, and inspect the rendered frames for legibility, safe margins, and timing.
 6. **Async 1080p / 2K / 4K MP4 export (with Independent FFmpeg -14 LUFS Audio Mix)**: Call \`render_mp4\` — returns \`jobId\` immediately (<50ms). Poll \`render_status\` until \`status === "completed"\`, then share \`outputUrl\`.
 
-## Built-in Motion Cards (${CARD_CATALOG.length} Cards)
-
-| Card ID | Category | Typical Duration | Purpose |
-| :--- | :--- | :--- | :--- |
-${cardsTable}
-
-## Key MCP Tools
+## Key MCP Tools (Pure HyperFrames v2.0)
 
 - **Workflows**: \`workflow_list\`, \`workflow_get_guide\`, \`workflow_create_project\`, \`workflow_update_step\`
-- **SQLite Skill Knowledge Base**: \`skill_list\`, \`skill_search\`, \`skill_get\` (progressively pull deduplicated high-star rules, Seedance/Kling/Veo syntax & aesthetic cases)
-- **HyperFrames Composition & Guardrail #1**: \`composition_get\`, \`composition_set\` (auto static lint + optional Playwright runtime audit with \`Fix:\` hints), \`composition_audit\`
+- **SQLite Skill Knowledge Base**: \`skill_list\`, \`skill_search\`, \`skill_get\` (progressively pull distilled HyperFrames registry recipes, style-sampling grammars, reverse-any-video rules, Seedance/Kling/Veo syntax & aesthetic cases)
+- **HyperFrames Composition & Guardrail #1**: \`composition_get\`, \`composition_set\` (auto static lint + Playwright runtime audit with \`Fix:\` hints), \`composition_audit\`
 - **Independent FFmpeg Audio & Beat Sync (Guardrail #2)**: \`audio_upsert\`, \`audio_delete\`, \`audio_extract_beats\`
-- **Projects**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`
-- **Catalog**: \`catalog_list_cards\`, \`catalog_get_card_schema\`
-- **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`clip_split\`, \`clip_duplicate\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`
+- **Projects & Subtitles**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`, \`captions_set\`, \`markers_set\`
 - **History**: \`history_list\`, \`history_undo\`, \`history_redo\`
 - **Assets**: \`asset_list\`, \`asset_import_url\`
-- **TTS & Captions**: \`tts_synthesize\` (Edge-TTS free default / BreezeBlue Breeze TTS 2 / Fish Audio / OpenAI TTS + word-level captions), \`caption_transcribe_asset\` (Whisper word timestamps)
+- **TTS & Captions**: \`tts_synthesize\` (Edge-TTS free default / BreezeBlue Breeze TTS 2 / Fish Audio / OpenAI TTS + word-level captions + auto FFmpeg voice track), \`caption_transcribe_asset\` (Whisper word timestamps)
 - **Web Capture & Stock**: \`capture_webpage\` (2x Chromium screenshot + exact CSS selector % bounding boxes), \`stock_search_media\` (Pexels / Pixabay), \`sfx_search\` (Freesound)
 - **AI Generation**: \`ai_generate_image\` (Gemini / OpenAI Image), \`ai_generate_video\` (Veo / Kling / Seedance async + Webhook), \`ai_media_task_status\`
-- **Visual QA & Export**: \`qa_render_still\`, \`qa_render_contact_sheet\`, \`render_mp4\` (H.264 / H.265 4K / VP9 Alpha WebM), \`export_jianying_draft\` (Web .zip or local Windows JianYing Pro folder), \`render_status\`
+- **Visual QA & Export**: \`qa_render_still\`, \`qa_render_contact_sheet\`, \`render_mp4\` (1080p / 2K / 4K H.264 / H.265 / VP9 Alpha WebM with independent FFmpeg -14 LUFS mix), \`export_jianying_draft\` (Web .zip or local Windows JianYing Pro folder), \`render_status\`
 
 ## Quick REST Fallback (curl)
 
@@ -84,24 +71,15 @@ ${cardsTable}
 # List projects
 curl -s ${cleanBase}/api/v1/projects
 
-# Add a motion card clip as an agent
-curl -s -X POST ${cleanBase}/api/v1/projects/<projectId>/operations \\
+# Write HyperFrames HTML/CSS/GSAP with automatic Guardrail #1 lint & runtime audit
+curl -s -X POST ${cleanBase}/api/v1/projects/<projectId>/composition \\
   -H "Content-Type: application/json" \\
   -H "X-Studio-Actor: agent" \\
   -d '{
-    "toolName": "clip_add",
-    "operation": {
-      "type": "clip.add",
-      "trackId": "track-motion",
-      "clip": {
-        "name": "Hero Title",
-        "kind": "motion-card",
-        "cardId": "chapter-title-card",
-        "fromFrame": 0,
-        "durationInFrames": 90,
-        "props": { "eyebrow": "INTRO", "title": "Hello World" }
-      }
-    }
+    "html": "<section class=\\"clip stage\\" data-start=\\"0\\" data-duration=\\"5\\"><h1 id=\\"title\\">Hello HyperFrames</h1></section>",
+    "css": ".stage { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#050914; color:#fff; font-size:72px; }",
+    "script": "const tl = gsap.timeline({ paused: true }); tl.fromTo(\\"#title\\", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.7, ease: \\"power3.out\\" }, 0.1); window.__timelines[\\"main\\"] = tl;",
+    "runRuntimeAudit": true
   }'
 \`\`\`
 `;

@@ -48,9 +48,9 @@ export function lintHyperframesComposition(
       "禁止使用 setTimeout / setInterval / requestAnimationFrame（导出 MP4 时会掉帧错位）。Fix: 改用 paused GSAP timeline（tl.to / tl.from）或 window.__hfSeek(t) 纯时间函数。",
     );
   }
-  if (/\bDate\.now\s*\(|\bnew\s+Date\s*\(/.test(script)) {
+  if (/\bDate\.now\s*\(|\bnew\s+Date\s*\(|\bperformance\.now\s*\(/.test(script)) {
     errors.push(
-      "禁止在画面脚本里使用 Date.now() / new Date()（破坏确定性渲染）。Fix: 所有变化必须由 GSAP 时间轴或传入的时间 t 驱动。",
+      "禁止在画面脚本里使用 Date.now() / new Date() / performance.now()（破坏确定性渲染）。Fix: 所有变化必须由 GSAP 时间轴或传入的时间 t 驱动。",
     );
   }
   if (/\bMath\.random\s*\(/.test(script)) {
@@ -71,9 +71,14 @@ export function lintHyperframesComposition(
       "检测到野生 CSS @keyframes 动画（无头逐帧截图时无法精准寻帧）。Fix: 删除 @keyframes，改用 GSAP timeline 驱动动画。",
     );
   }
-  if (/\btransition\s*:/i.test(css)) {
+  if (/\btransition\s*:|\banimation\s*:/i.test(css)) {
     errors.push(
-      "检测到 CSS transition（导出逐帧截图时无法受时间轴控制）。Fix: 删除 transition，改用 GSAP timeline。",
+      "检测到 CSS transition / animation（导出逐帧截图时无法受时间轴控制）。Fix: 删除 CSS transition 和 animation，改用暂停态 GSAP timeline。",
+    );
+  }
+  if (/\.clip["'][^)]*\b(?:display|visibility|autoAlpha)\b/.test(script)) {
+    warnings.push(
+      "HyperFrames 契约 #5 建议：不要直接对 .clip 根节点做 display/visibility/autoAlpha 补间，改为动画化 .clip 内部子元素。",
     );
   }
 

@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  CARD_MAP,
   WORKFLOW_CATALOG,
   type WorkflowDefinition,
   type WorkflowId,
@@ -268,29 +267,26 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
               </div>
             </div>
 
-            {/* Recommended Cards Preview */}
+            {/* Recommended HyperFrames Shot Recipes */}
             {selected.recommendedCards.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] font-semibold opacity-70 flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                  自动置顶的专精动效卡池（{selected.recommendedCards.length} 张）
+                  本工作流核心 HyperFrames 镜头配方（{selected.recommendedCards.length} 类）
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {selected.recommendedCards.map((cid) => {
-                    const card = CARD_MAP[cid];
-                    return (
-                      <span
-                        key={cid}
-                        className="px-2 py-1 rounded-md border text-[11px]"
-                        style={{
-                          backgroundColor: "var(--studio-panel-2)",
-                          borderColor: "var(--studio-border)",
-                        }}
-                      >
-                        {card?.name ?? cid}
-                      </span>
-                    );
-                  })}
+                  {selected.recommendedCards.map((recipe) => (
+                    <span
+                      key={recipe}
+                      className="px-2 py-1 rounded-md border text-[11px]"
+                      style={{
+                        backgroundColor: "var(--studio-panel-2)",
+                        borderColor: "var(--studio-border)",
+                      }}
+                    >
+                      {recipe}
+                    </span>
+                  ))}
                 </div>
               </div>
             )}

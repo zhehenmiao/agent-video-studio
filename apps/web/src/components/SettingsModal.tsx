@@ -225,7 +225,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                           {renderStatusBadge(data.director.configured)}
                         </div>
                         <p className="text-[11px] opacity-65 mt-1 leading-relaxed">
-                          配置后，直接在网页右上角点「AI 导演」就能一句话让 AI 读着 SQLite 融合 Skill、自主调用抓图/配音/生图/生视频 API，并直接编写 Remotion TSX 动效代码实时预览！支持 GPT-4o、Claude 中转、DeepSeek、Gemini OpenAI 兼容或本地 Ollama。
+                          配置后，直接在网页右侧「AI 导演」就能一句话让 AI 读着 SQLite 融合 Skill、自主调用抓图/配音/鼓点/生图/生视频 API，并直接编写 HyperFrames 动效代码（自动护栏质检 + FFmpeg 独立混音）实时预览！支持 GPT-4o、Claude 中转、DeepSeek、Gemini OpenAI 兼容或本地 Ollama。
                         </p>
                       </div>
                       {renderTestBtn("director")}

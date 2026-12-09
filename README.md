@@ -1,21 +1,27 @@
-# Agent Video Studio
+# Agent Video Studio v2.0
 
-An open-source, **Agent-callable hybrid video production studio** built on **Remotion**, **MCP (Model Context Protocol)**, and **REST API** — with a live-synced dark multi-track web workbench for human fine-tuning and export.
+An open-source, **Agent-callable video director studio** powered by **HyperFrames (HTML + CSS + paused GSAP)**, **Independent FFmpeg Multi-Track Audio Mixing**, **MCP (Model Context Protocol)**, and a **minimalist 4-pane Chinese Director Review Console** — zero compilation, zero Remotion commercial license constraints, and 100% deterministic 1080p / 2K / 4K export.
 
-External AI agents (Claude Code, Antigravity, Cursor, Codex, n8n, custom workflows) orchestrate videos via declarative JSON timelines and 14 built-in motion cards, while humans watch updates live in the browser over WebSocket, lock tracks/clips against agent overwrites, undo any step, and export MP4.
+Built for non-editors who want AI agents (built-in Web AI Director OR external Claude Code / Antigravity / Cursor / Codex via MCP) to write, audit, fix, voice, score, and render videos autonomously.
 
 ---
 
-## Key Features (Phase 1)
+## Core Architecture & 3 Built-In Anti-Breakage Guardrails
 
-- **14 Parameterized Motion Cards**: General (`ambient-backdrop`, `chapter-title-card`, `kinetic-headline`), Talking-Head (`host-pip-overlay`, `lower-third-badge`, `callout-quote-card`, `word-sync-subtitles`), Product Promo (`page-cam-25d`, `browser-frame-showcase`, `spotlight-focus-callout`, `feature-bento-grid`), and Data (`kpi-counter-card`, `bar-chart-animated`, `comparison-split-card`).
-- **Agent-First MCP & REST API**: Stateless Streamable HTTP MCP endpoint (`/mcp`), full REST API (`/api/v1/*`), local stdio MCP proxy (`packages/mcp-stdio`), and a dynamically generated **`/skill.md`** ready for any coding agent.
-- **Human-in-the-Loop Protection**: Unified atomic command history stack (Undo/Redo across both human & agent edits) plus per-track and per-clip **Human Lock** toggles that return `TRACK_LOCKED` / `CLIP_LOCKED` to external agents.
-- **Cloudflare Tunnel & 2C16G Server Friendly**:
-  - Async serial render queue (`RENDER_CONCURRENCY=1`) returns a `jobId` in <50ms (never hits Cloudflare's 100s timeout).
-  - Automatic 10MB chunked uploads for files >20MB + server-side `asset_import_url` (never hits Cloudflare's 100MB upload limit).
-  - 25s WebSocket heartbeat keep-alive + `trustProxy: true`.
-  - Uses Node 24's built-in `node:sqlite` (zero native C++ build dependencies) stored in a persistent server volume.
+1. **Pure HyperFrames Engine (Zero Compilation, Apache 2.0)**:
+   - AI writes deterministic HTML + CSS + paused GSAP Timeline (`window.__timelines["main"]`), referencing uploaded/generated media via `asset://<assetId>`.
+   - Instant live iframe preview in the browser; frame-accurate headless Chromium piping to FFmpeg for crisp 1080p / 2K / 4K H.264, H.265 (HEVC), or VP9 Alpha WebM.
+2. **Guardrail #1 — Automated Contract Lint + Headless Runtime Audit + AI Self-Repair Loop**:
+   - Every `composition_set` automatically runs static contract validation (blocking `setTimeout`/`setInterval`/`requestAnimationFrame`/`Date.now()`/`Math.random()`/CSS `@keyframes`/`transition`/`animation`/`repeat: -1`) + 3-checkpoint headless Chromium runtime verification.
+   - Any violation returns actionable `Fix:` hints directly back to the AI so it repairs itself before the user ever sees an error.
+3. **Guardrail #2 — Independent FFmpeg Multi-Track Audio & Beat Extraction**:
+   - Voiceover (free Edge-TTS v2 DRM, BreezeBlue Breeze TTS 2, Fish Audio, OpenAI TTS), BGM, and SFX are managed independently in `project.audioTracks`, mixed by FFmpeg with precise `adelay`, mandatory `>=30ms` anti-pop `afade`, and `-14 LUFS` loudness normalization.
+   - One-click **FFmpeg PCM Beat Extraction** (`audio_extract_beats`) feeds beat timestamps into `window.__beats` and renders beat markers directly on the player scrubber.
+4. **Guardrail #3 — Minimalist 4-Pane "Director Review Console" (100% Simplified Chinese)**:
+   - **Left Asset Box & AI Tools**: Drag/drop upload, one-click "交给 AI 编进画面", BGM track & beat extraction, built-in TTS / 2× Webpage Capture / Stock / AI Image & Video tools.
+   - **Center Review Player**: Clean scrubbable cinema frame with beat ticks, arrow-key frame stepping, synced audio preview, live Guardrail status pill, and quick 1080p / 2K / 4K / 9:16 switcher.
+   - **Right Built-In AI Director / MCP Entry**: Open by default, automatically reads SQLite-fused high-star workflow Skills (including distilled `hyperframes`, `hyperframes-registry`, `style-sampling`, `reverse-any-video`, `video-shotcraft`, `video-talkcraft`, `drama-skills`, `Seedance/Kling/Veo`).
+   - **Top Compact Bar**: Workflows Lobby, SQLite Skill Knowledge Base, Settings Center, External MCP Connect, and One-Click Export (1080p/2K/4K MP4 + 4×2 QA Contact Sheet + Dual-Mode JianYing Pro Draft).
 
 ---
 
@@ -34,7 +40,7 @@ For hot-reload development (two terminals):
 
 ```bash
 npm run dev       # Fastify API + MCP + WS on :3000
-npm run dev:web   # Vite workbench on :5173 (proxies /api, /mcp, /ws, /media -> :3000)
+npm run dev:web   # Vite workbench on :5173 (proxies /api, /mcp, /ws, /media, /vendor -> :3000)
 ```
 
 ---
@@ -54,11 +60,11 @@ cp .env.example .env
 ```dotenv
 PUBLIC_BASE_URL=https://video.your-domain.com
 API_TOKEN=replace-with-a-long-random-secret
+RENDER_MODE=remote-only
 RENDER_CONCURRENCY=1
-REMOTION_CONCURRENCY=2
 ```
 
-3. Build and start the container (database, uploaded assets, and MP4 renders persist in `./server-data`):
+3. Build and start the container (SQLite database, uploaded assets, and renders persist in `./server-data`):
 
 ```bash
 docker compose up -d --build
@@ -66,20 +72,15 @@ docker compose up -d --build
 
 4. Map your domain in **Cloudflare Zero Trust → Networks → Tunnels → Public Hostname**:
    - **Service**: `HTTP` → `127.0.0.1:3000`
-   - Verify: `curl https://video.your-domain.com/health`
-
-5. Connect your AI Agents:
-   - Open `https://video.your-domain.com` → click **Connect Agent** to copy the Streamable HTTP MCP config JSON or fetch `https://video.your-domain.com/skill.md`.
+   - Verify: `curl https://video.your-domain.com/health` (`version: "2.0.0", engine: "hyperframes"`)
 
 ---
 
 ## Local PC 4K Render Worker (Recommended for 2C16G Server + 4K Output)
 
-Because `docker-compose.yml` defaults to `RENDER_MODE=remote-only`, your 2C16G server stays fast and responsive (Web UI + MCP + SQLite + asset storage), while your local PC handles heavy **4K (`3840×2160`)** MP4 and visual QA rendering at full local CPU speed — and saves every output directly to `./local-renders/<projectId>/` so your local Agent can inspect frames/MP4s right on disk!
+Because `docker-compose.yml` defaults to `RENDER_MODE=remote-only`, your 2C16G server stays fast and responsive while your local PC handles heavy **2K / 4K (`3840×2160`)** HyperFrames MP4, 4×2 contact sheets, and direct Windows JianYing Pro draft export — saving outputs to `./local-renders/<projectId>/` and uploading in 10MB chunks.
 
-On your local PC:
-
-```bash
+```powershell
 # PowerShell
 $env:STUDIO_URL="https://video.your-domain.com"
 $env:STUDIO_API_TOKEN="your-server-api-token"
@@ -90,11 +91,3 @@ npm run worker
 # macOS / Linux
 STUDIO_URL=https://video.your-domain.com STUDIO_API_TOKEN=your-server-api-token npm run worker
 ```
-
-The worker connects outbound (no local port forwarding needed), claims queued jobs automatically, renders locally at `CRF 18`, saves locally, and uploads finished 4K MP4s back to your server in 10MB chunks (Cloudflare Tunnel 100MB safe).
-
----
-
-## Architecture & Roadmap
-
-See [docs/architecture.md](./docs/architecture.md) for the full design and Phase 2–3 roadmap (Playwright 2× capture, TTS + word-level timestamps, stock/SFX/beat sync, custom component escape hatch, and JianYing draft export).

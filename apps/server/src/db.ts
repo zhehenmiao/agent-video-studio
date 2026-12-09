@@ -133,6 +133,28 @@ export class StudioStore {
         ON director_messages(project_id, created_at ASC);
     `);
     this.seedBuiltinSkillsIfMissing();
+    this.autoUpgradeSkillsForV2();
+  }
+
+  private autoUpgradeSkillsForV2() {
+    const targetVersion = "2.0.0-hyperframes";
+    const row = this.db
+      .prepare("SELECT value_json FROM studio_settings WHERE key = 'skills_schema_version'")
+      .get() as { value_json: string } | undefined;
+    if (row?.value_json === JSON.stringify(targetVersion)) return;
+
+    // Remove deprecated v1 Remotion built-in skill module while preserving user custom skills (is_builtin = 0)
+    this.db
+      .prepare("DELETE FROM skill_modules WHERE slug = 'core-tsx-sandbox-coding' AND is_builtin = 1")
+      .run();
+    this.seedBuiltinSkillsIfMissing(true);
+    this.db
+      .prepare(
+        `INSERT INTO studio_settings (key, value_json, updated_at)
+         VALUES ('skills_schema_version', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(JSON.stringify(targetVersion), new Date().toISOString());
   }
 
   seedBuiltinSkillsIfMissing(forceReset = false): number {

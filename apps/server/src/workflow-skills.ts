@@ -1,5 +1,4 @@
 import {
-  CARD_MAP,
   getWorkflowDefinition,
   WORKFLOW_CATALOG,
   type WorkflowId,
@@ -58,13 +57,8 @@ export function compileMergedWorkflowSkill(
     .map((s, idx) => `${idx + 1}. **\`${s.id}\` — ${s.title}**：${s.description}`)
     .join("\n");
 
-  const cardsMd = wf.recommendedCards
-    .map((cid) => {
-      const def = CARD_MAP[cid];
-      if (!def) return null;
-      return `| \`${def.id}\` | ${def.name} | ${def.recommendedDurationSec}s | ${def.description} |`;
-    })
-    .filter(Boolean)
+  const recipesMd = wf.recommendedCards
+    .map((recipe) => `- ${recipe}`)
     .join("\n");
 
   const inlineSections = (includeDeep ? [...coreModules, ...deepModules] : coreModules)
@@ -110,12 +104,11 @@ ${inlineSections}
 
 ---
 
-## 本工作流核心推荐动效卡
+## 本工作流推荐 HyperFrames 镜头配方
 
 ${
-  cardsMd
-    ? `| Card ID | 中文名称 | 推荐时长 | 用途 |\n| :--- | :--- | :--- | :--- |\n${cardsMd}`
-    : `支持全部内置动效卡，请调用 \`catalog_list_cards\` 查看完整目录。`
+  recipesMd ||
+  `- 自由组合 HTML + CSS + 暂停态 GSAP Timeline，必要时用 \`skill_get({ slug: "deep-hyperframes-recipes" })\` 查高频动效配方。`
 }
 
 ${deepIndexMd ? `\n${deepIndexMd}\n` : ""}

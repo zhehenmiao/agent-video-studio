@@ -507,9 +507,9 @@ async function main() {
     const { id } = request.params as { id: string };
     const project = store.getProject(id);
     if (!project) return reply.code(404).send("Project not found");
-    const q = request.query as { render?: string };
+    const q = request.query as { render?: string; assetBase?: string };
     const html = buildHyperframesDocument(project, {
-      assetBaseUrl: "",
+      assetBaseUrl: typeof q.assetBase === "string" ? q.assetBase : "",
       renderMode: q.render === "1",
     });
     return reply

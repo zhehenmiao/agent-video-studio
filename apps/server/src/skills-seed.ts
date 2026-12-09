@@ -25,193 +25,249 @@ export interface SkillModuleRecord {
 }
 
 export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = [
-  // ── A. 跨类通用底座（去重合并四大高星仓重叠红线） ─────────────────────────
+  // ── A. 跨类通用底座（HyperFrames v2.0 + 3 大防翻车护栏 + 高星审片/动效/音频规范） ──
   {
     slug: "core-qa-hard-rules",
     title: "硬性审片与生产红线（去重合并）",
     category: "shared-core",
     tier: "core",
     workflows: ["all"],
-    sourceAttribution: "browser-use/video-use (32.1k★) + review-loop + video-shotcraft/final-review (24.4k★)",
-    summary: "不可妥协的生产正确性底线与 4×2 拼图视觉闭环自检清单，消除四大仓库重叠条款。",
+    sourceAttribution: "heygen-com/hyperframes + browser-use/video-use (32.1k★) + review-loop + video-shotcraft (24.4k★)",
+    summary: "不可妥协的生产正确性底线、安全边距与 4×2 拼图视觉闭环自检清单。",
     priority: 10,
     enabled: true,
     isBuiltin: true,
     contentMd: `### 硬性生产红线（Non-Negotiable）
-1. **字幕永远位于最顶层**：字幕轨/字级字幕卡必须放在所有视觉叠层之上，防止任何卡片或遮罩把字幕挡住。
-2. **第 0 帧严禁黑屏**：首帧必须有真实画面或开场构图（它会成为平台封面缩略图）。
+1. **字幕永远位于最顶层**：字幕通过 \`captions_set\` 或 \`tts_synthesize\` 写入 \`project.captions\`，由 HyperFrames 宿主自动置顶渲染在 80% 标题安全区底部，绝不被背景或卡片遮挡。
+2. **第 0 秒严禁黑屏**：第 0.0 秒必须立刻呈现清晰开场构图（它会成为平台封面缩略图）。
 3. **单帧单主角**：同一时刻画面只保留一个视觉焦点；若两样元素争抢注意力，必须让其中一个退后或错峰进场。
-4. **安全边距与手机可读性**：重要文字与主视觉距离画布边缘保持 ≥60px（1080p 基准）；缩到手机屏幕宽度时核心字句仍须一眼读清，文字处于阅读态时严禁继续晃动。
-5. **数据与隐私红线**：绝不编造未经确认的功能宣称或统计数字；真实截图不得泄露客户姓名、私密密钥或内网地址，必要时先脱敏/使用确认后的演示数据。
+4. **安全边距与手机可读性**：主体内容保留在 90% 动作安全区内，核心文字与字幕保留在 80% 标题安全区内（1080p 基准距边缘 ≥60px）；文字处于阅读态时严禁继续晃动。
+5. **数据与隐私红线**：绝不编造未经确认的功能宣称或统计数字；真实截图不得泄露客户姓名、私密密钥或内网地址。
 
 ### 视觉自检闭环（交付前必做）
-- 每次实质修改时间轴或卡片参数后，调用 \`qa_render_contact_sheet\` 生成 4×2 抽帧拼图并审视：
-  - **构图**：有无意外遮挡、文字裁切、安全区越界？
-  - **节奏**：核心信息落定后是否有完整静止停留？场景切换有无意外空帧？
-  - **一致性**：整片只使用 \`meta.theme\` 统一配色，禁止逐镜随手乱取色。`,
-  },
-  {
-    slug: "core-motion-aesthetics",
-    title: "动效节奏、物理缓动与构图品味",
-    category: "shared-core",
-    tier: "core",
-    workflows: ["all"],
-    sourceAttribution: "motion-design + video-shotcraft/aesthetic-rules (24.4k★) + remotion-dev/skills (9.0k★)",
-    summary: "统一贝塞尔曲线、弹簧参数、呼吸停顿规则与防糊字高清链路。",
-    priority: 20,
-    enabled: true,
-    isBuiltin: true,
-    contentMd: `### 动效与物理参数基准
-- **缓动曲线**：入场用 \`easeOut (0.16, 1, 0.3, 1)\`；退场用 \`easeIn (0.6, 0, 0.9, 0.35)\` 且退场比入场更快；状态切换用 \`easeInOut (0.65, 0, 0.35, 1)\`。线性仅限连续旋转、缓慢漂移或进度条，**严禁把普通入场做成廉价匀速 PPT**。
-- **弹簧性格**：常规 UI 入场 \`damping 14 / stiffness 140\`；大面板稳重落位 \`damping 18 / stiffness 180\`；标签/徽章弹出 \`damping 10 / stiffness 210\`；高弹性主视觉全片最多用 1 处。
-- **错峰节奏**：文字逐词错峰约 \`0.09s\`，卡片/列表项错峰 \`0.20–0.25s\`。
-
-### 节奏与构图纪律（R1–R4 / Q2–Q4 精炼）
-1. **信息落定必留呼吸**：品牌字标与关键标题落定后至少静止 hold 满 **1.0 秒**；群体卡片飞入收尾后至少静止 **0.5 秒**；初版节奏宁慢勿快，主体动作弧 ≥3 秒。
-2. **卡点约束时机不滥用震屏**：全画面级强冲击（震屏/闪帧/整画幅泵动）全片 **≤3 处**，其余拍点只作用于主角元素层，避免整片随鼓点抖动。
-3. **清晰度与镜头稳定**：亮场 UI 片禁止无意手持抖动；产品页面纹理必须用 2× 抓图向下采样防模糊；扫光/高光特效不群发，每镜最多给主角 1 次且裁在圆角边界内。`,
-  },
-  {
-    slug: "core-audio-subtitle-rules",
-    title: "音频防爆音、响度与字幕工程规范",
-    category: "shared-core",
-    tier: "core",
-    workflows: ["all"],
-    sourceAttribution: "sound-design + browser-use/video-use (32.1k★) + video-talkcraft",
-    summary: "切点淡入淡出防爆音、-14 LUFS 响度层级、SFX 对齐与截断规范。",
-    priority: 30,
-    enabled: true,
-    isBuiltin: true,
-    contentMd: `### 音频工程铁律（护栏 #2：独立 FFmpeg 多轨混音）
-1. **声音绝不交给网页音频硬拼**：BGM、口播配音、转场 SFX 全部通过 \`audio_upsert\` 写入工程独立音轨 \`project.audioTracks\`，由后端 FFmpeg 在导出时统一精确延迟（\`adelay\`）、自动防爆音淡入淡出（\`afade ≥ 0.03s\`）并标准化至 **-14 LUFS**。
-2. **响度层级建议**：人声旁白 \`kind: "voice"\`（volume \`1.0\`）；转场/交互音效 \`kind: "sfx"\`（volume \`0.35–0.55\`）；背景 BGM \`kind: "bgm"\`（volume \`0.15–0.22\`，fadeInSec \`0.4\`，fadeOutSec \`0.8\`）。
-3. **自动提鼓点卡点**：用户上传 BGM 后，立即调用 \`audio_extract_beats({ assetId })\`，FFmpeg 会在 150ms 内提取鼓点秒数写入 \`window.__beats\`，直接在 GSAP 时间线中按鼓点切镜或做主角缩放脉冲！`,
+- 每次调用 \`composition_set\` 修改画面后，服务端自动跑**护栏 #1 静态规范校验 + 无头浏览器 3 帧运行审计**；交付前再调 \`qa_render_contact_sheet\` 生成 4×2 抽帧拼图审视构图、节奏留白与配色统一性。`,
   },
   {
     slug: "core-hyperframes-contract",
-    title: "HyperFrames HTML/CSS/GSAP 纯确定性规范与防翻车护栏（v2.0）",
+    title: "HyperFrames 官方渲染契约与防翻车护栏（v2.0）",
     category: "shared-core",
     tier: "core",
     workflows: ["all"],
     sourceAttribution: "heygen-com/hyperframes (Apache 2.0) + 3 大防翻车护栏",
-    summary: "零编译 HTML+CSS+GSAP 规范、独立 FFmpeg 多轨音频、鼓点同步与自动质检自修闭环。",
+    summary: "零编译 HTML+CSS+暂停态 GSAP 契约、asset://<id> 引用、独立 FFmpeg 多轨音频与自动质检自修闭环。",
     priority: 15,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### HyperFrames 确定性画面契约（写完秒渲染 1080p / 2K / 4K，永不编挂）
-1. **分幕结构**：所有定时场景元素使用 \`<section class="clip" data-start="开始秒" data-duration="持续秒">\`；画布尺寸自动适配工程分辨率（如 1920×1080 或 1080×1920），第 0 秒必须有完整可见画面，严禁黑屏。
+    contentMd: `### HyperFrames 确定性画面契约（写完秒预览、原生 1080p/2K/4K 导出、永不编挂）
+1. **分幕结构**：每个定时镜头使用 \`<section class="clip" data-start="开始秒" data-duration="持续秒">\`；叠放顺序用 \`z-index\` 控制，不要直接对 \`.clip\` 根节点做 \`display\` / \`visibility\` / \`autoAlpha\` 补间（应动画化 \`.clip\` 内部子元素）。
 2. **唯一动画驱动（暂停态 GSAP Timeline）**：
    \`\`\`js
    const tl = gsap.timeline({ paused: true });
    tl.fromTo("#hero-title", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.1);
    window.__timelines["main"] = tl;
    \`\`\`
-   导出器和审片播放器会在每一帧精确调用 \`tl.time(t, false)\`。也可定义 \`window.__hfSeek = (t) => { ... }\` 驱动 Canvas/SVG 帧绘制。
+   - 凡是 GSAP 动画化的元素，不要在 CSS 中再写冲突的 \`transform\`；优先动画化 \`x / y / scale / rotation / opacity\` 而非 \`left / top / width / height\`。
+   - 若需 Canvas / Three.js / SVG 逐帧绘制，可额外定义 \`window.__hfSeek = (t) => { ... }\`。
 3. **全局可用上下文**：
-   - \`asset://<assetId>\`：在 HTML \`src\` 或 CSS \`url()\` 中直接引用工程素材，系统在预览与 4K 渲染时自动重写为真实地址。
-   - \`window.__beats\`：由 FFmpeg 提取的 BGM 鼓点秒数数组，可直接用 \`tl.to(..., beatTime)\` 精准卡点。
+   - \`asset://<assetId>\`：在 \`<img src>\`、\`<video src>\` 或 CSS \`url()\` 中直接引用工程素材，预览与 4K 渲染自动重写为真实地址（\`<video>\` 必须保持 \`muted playsinline\`，音频交由 FFmpeg 独立音轨）。
+   - \`window.__beats\`：由 FFmpeg 提取的 BGM 鼓点秒数数组，直接在 \`tl.to(..., beatTime)\` 精准卡点。
    - \`window.__hfRand(seed)\`：确定性伪随机数（0–1），替代 \`Math.random()\`。
-   - \`window.__captions\`：自动同步到画布最顶层安全区，无需手写重复字幕 DOM。
-4. **绝对禁令（触发护栏 #1 立即拦截并要求自修）**：
+4. **绝对禁令（护栏 #1 自动拦截并附 \`Fix:\` 建议）**：
    - 严禁 \`setTimeout\` / \`setInterval\` / \`requestAnimationFrame\` / \`Date.now()\` / \`performance.now()\` / \`Math.random()\`。
-   - 严禁 CSS \`@keyframes\` / \`animation:\` / \`transition:\`（会导致逐帧导出错位鬼畜）。
-   - 严禁 GSAP \`repeat: -1\` 无限循环，以及对 \`.clip\` 本身做 \`display\`/\`visibility\` 补间。
-5. **自动质检自修闭环（护栏 #1）**：每次调用 \`composition_set\` 后，系统自动执行静态契约校验 + 无头浏览器 3 帧运行审计；只要 \`lint.ok === false\` 或 \`runtimeAudit.ok === false\`，**必须在回复用户前根据 \`Fix:\` 提示自行修复并重提直至全部通过**，绝不让不懂代码的用户看到报错！`,
+   - 严禁 CSS \`@keyframes\` / \`animation:\` / \`transition:\`。
+   - 严禁 GSAP \`repeat: -1\` 无限循环，以及脚本里调用媒体 \`.play()\`/\`.pause()\`。
+5. **自动自修铁律**：只要 \`composition_set\` 返回 \`ok: false\`，**必须在回复用户前按 \`errors\` 和 \`Fix:\` 提示自行修复并重提直至全部通过**，绝不让不懂代码的用户看到报错！`,
+  },
+  {
+    slug: "core-motion-aesthetics",
+    title: "动效节奏、GSAP 缓动与构图品味",
+    category: "shared-core",
+    tier: "core",
+    workflows: ["all"],
+    sourceAttribution: "heygen-com/hyperframes (motion.md) + motion-design + video-shotcraft (24.4k★)",
+    summary: "统一 GSAP 缓动曲线、弹性节奏、呼吸停顿规则与防糊字高清链路。",
+    priority: 20,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### GSAP 缓动与节奏基准
+- **入场缓动**：主体入场用 \`power3.out\` 或 \`expo.out\`（0.45–0.75s）；弹性徽章/弹窗用 \`back.out(1.4)\`（全片克制使用，高弹性最多 1–2 处）；退场用 \`power2.in\` 且退场比入场快 30%；状态切换用 \`power2.inOut\`。**严禁普通入场用 \`none\` 匀速做成廉价 PPT**。
+- **错峰节奏**：文字逐词/逐行 \`stagger: 0.08\`，卡片/列表项 \`stagger: 0.16–0.22\`。
+
+### 节奏与构图纪律（R1–R4 / Q2–Q4 精炼）
+1. **信息落定必留呼吸**：品牌字标与关键标题落定后至少静止 hold 满 **1.0 秒**；群体卡片飞入收尾后至少静止 **0.5 秒**；主体动作弧 ≥2.5–3 秒。
+2. **卡点克制不滥用震屏**：全画面级强冲击（震屏/闪白/整画幅泵动）全片 **≤3 处**，其余 \`window.__beats\` 拍点只作用于主角微缩放或高光扫光。
+3. **清晰度与镜头稳定**：亮场 UI 片禁止无意手持抖动；产品页面纹理必须用 \`capture_webpage\` 抓取 2× 高清图向下采样防模糊；高光扫光每镜最多给主角 1 次且裁在圆角容器内。`,
+  },
+  {
+    slug: "core-audio-subtitle-rules",
+    title: "音频防爆音、响度与字幕工程规范（护栏 #2）",
+    category: "shared-core",
+    tier: "core",
+    workflows: ["all"],
+    sourceAttribution: "sound-design + browser-use/video-use (32.1k★) + FFmpeg Audio Engine",
+    summary: "独立 FFmpeg 多轨混音、≥30ms 防爆音淡入淡出、-14 LUFS 响度层级与鼓点提取规范。",
+    priority: 30,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 音频工程铁律（护栏 #2：独立 FFmpeg 多轨混音）
+1. **声音绝不交给网页内嵌 \`<audio>\` 硬拼**：BGM、口播配音、转场 SFX 全部通过 \`audio_upsert\` 写入工程独立音轨 \`project.audioTracks\`，由后端 FFmpeg 在导出时统一精确延迟（\`adelay\`）、强制防爆音淡入淡出（\`afade ≥ 0.03s\`）并标准化至 **-14 LUFS**。
+2. **响度层级建议**：人声旁白 \`kind: "voice"\`（volume \`1.0\`，fadeInSec \`0.03\`）；转场/交互音效 \`kind: "sfx"\`（volume \`0.35–0.55\`）；背景 BGM \`kind: "bgm"\`（volume \`0.15–0.22\`，fadeInSec \`0.4\`，fadeOutSec \`0.8\`），绝不让 BGM 盖过人声。
+3. **自动提鼓点卡点**：用户上传 BGM 后，立即调用 \`audio_extract_beats({ assetId })\`，FFmpeg 会在 ~150ms 内提取鼓点秒数写入 \`window.__beats\`，直接在 GSAP 时间线中按鼓点切镜或做主角缩放脉冲！`,
   },
 
-  // ── B. 4 大垂类核心融合导演法 ──────────────────────────────────────────
+  // ── B. 4 大垂类核心融合导演法（100% 适配 HyperFrames v2.0） ──────────────
   {
     slug: "wf-product-promo-director",
-    title: "软件 / 产品宣传片导演法",
+    title: "软件 / 产品宣传片 HyperFrames 导演法",
     category: "product-promo",
     tier: "core",
     workflows: ["product-promo"],
-    sourceAttribution: "Vincentwei1021/video-shotcraft (24.4k★) + pm-claude-skills/demo-clip-storyboard",
-    summary: "真实 2× 网页抓图 + DOM 精准坐标聚光灯 + 单主体开场弧 + 发布会合影收尾。",
+    sourceAttribution: "Vincentwei1021/video-shotcraft (24.4k★) + heygen-com/hyperframes + pm-claude-skills",
+    summary: "真实 2× 网页抓图 + DOM 精准坐标聚光灯 + 单主体开场弧 + HyperFrames 3D 浏览器舞台与发布会收尾。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### 软件 / 产品宣传片核心技法
-1. **真实页面优先，禁止低质手搓复刻（Q1）**：只要用户提供了目标产品网址，第一步就调用 \`capture_webpage\` 抓取 \`deviceScaleFactor: 2\` 高清截图，并同时传入关键按钮/标题 CSS 选择器拿到精确 \`centerXPercent / centerYPercent\`，直接喂给 \`browser-frame-showcase\`、\`webpage-scroll-tour\` 和 \`spotlight-focus-callout\`。
-2. **2 秒单主体强钩子（Q5）**：前 60–90 帧用 \`chapter-title-card\` 只抛出一个直击痛点/结果的单句标题（≤12 字），单主角完整起承落，切忌群魔乱舞。
-3. **15–30s 黄金能量弧**：
-   - **0–3s 开场钩子**：\`chapter-title-card\`
-   - **3–7s 核心界面实证**：\`browser-frame-showcase\` / \`webpage-scroll-tour\` + 叠加轨 \`spotlight-focus-callout\` 指向真实 DOM 坐标；模拟交互（打字/筛选）按真人操作速度走，让观众能看清。
-   - **7–11s 能力矩阵 / CLI 体验**：\`card-wall-3d\`、\`code-terminal-typer\` 或 \`split-screen-dual\`（信息密集列表页保持正视机位，切忌大角度倾斜导致文字难读）。
-   - **11–13s 量化背书**：\`kpi-counter-card\` 或 \`bar-chart-animated\`。
-   - **13–15s 发布会式收尾（Q8）**：\`outro-cta-card\` 定格品牌徽标、核心口号与网址，hold 满 ≥1 秒。`,
+    contentMd: `### 软件 / 产品宣传片 HyperFrames 核心技法
+1. **真实页面优先，禁止低质手搓假 UI（Q1）**：只要用户提供了目标产品网址，第一步就调用 \`capture_webpage\` 抓取 \`deviceScaleFactor: 2\` 高清截图，并传入关键按钮/标题 CSS 选择器拿到精确 \`centerXPercent / centerYPercent\`，然后在 HyperFrames HTML 中用 \`<img src="asset://<assetId>">\` 放入精致的 macOS/浏览器窗口框中展示，并在对应百分比坐标放聚光灯脉冲圈与放大标注！
+2. **2 秒单主体强钩子（Q5）**：第 0–3 秒只抛出一个直击痛点/结果的单句标题（≤12 字），单主角完整起承落，切忌首屏塞满 5 个浮窗。
+3. **15–30s 黄金能量弧（用 \`.clip[data-start][data-duration]\` 组织）**：
+   - **0–3s 开场钩子**：深色电影感渐变底 + 品牌小徽标 + 大字号主标题（GSAP \`power3.out\` 逐词切入）。
+   - **3–7.5s 核心界面实证**：2× 真实截图放进带微透视的浏览器舞台 + 真实 DOM 坐标聚光灯缩放 + 模拟光标 \`agent-cursor\` 点击波纹。
+   - **7.5–11.5s 能力矩阵 / CLI 体验**：三栏错峰能力卡片（发牌式 stagger 入场）或终端打字机效果（列表/代码区保持正视机位确保文字清晰）。
+   - **11.5–13.5s 量化背书**：GSAP 数值滚动递增 KPI 指标卡或 SVG 柱状对比图。
+   - **13.5–15s 发布会式收尾（Q8）**：定格品牌徽标、核心口号与网址，hold 满 ≥1 秒。`,
   },
   {
     slug: "wf-talking-head-director",
-    title: "口播 / 知识科普七层反 PPT 导演法",
+    title: "口播 / 知识科普七层反 PPT HyperFrames 导演法",
     category: "talking-head",
     tier: "core",
     workflows: ["talking-head"],
-    sourceAttribution: "Vincentwei1021/video-talkcraft + browser-use/video-use (32.1k★) + video-podcast-maker",
-    summary: "音频与字级时间戳为唯一锚点、语义拍让位反 PPT、画中画与高亮字幕编排。",
+    sourceAttribution: "Vincentwei1021/video-talkcraft + browser-use/video-use (32.1k★) + heygen-com/hyperframes",
+    summary: "音频与字级时间戳为唯一锚点、语义拍让位反 PPT、圆形画中画与自动置顶高亮字幕编排。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### 口播 / 知识科普核心技法
+    contentMd: `### 口播 / 知识科普 HyperFrames 核心技法
 1. **声音先行，时间戳为真值**：
-   - 无现成录音时：先写口播稿（钩子放第 1 句，数字尽量写汉字便于中文字级对齐），调用 \`tts_synthesize\`（Edge-TTS 免费精准词级时间戳，或 BreezeBlue 情感声线）自动落音频轨并写入 \`project.captions\`；
-   - 有真人录音/数字人素材时：上传后先调 \`caption_transcribe_asset\`（Whisper）提取精准字级时间戳；若为真人毛片，先处理完口水词/长静音停顿（≥0.7s 压至 ~0.35s）再定时间轴。
+   - 无现成录音时：先写口播稿（钩子放第 1 句，数字尽量写汉字便于中文字级对齐），调用 \`tts_synthesize\`（Edge-TTS 免费词级时间戳 / BreezeBlue 情感声线），自动加入 FFmpeg \`voice\` 音轨并写入 \`project.captions\`；
+   - 有真人录音/数字人素材时：上传后先调 \`caption_transcribe_asset\` 提取字级时间戳，并把真人视频通过 \`<video src="asset://<id>" muted playsinline>\` 放到圆形/分屏画中画容器中，音频由 \`audio_upsert\` 走 FFmpeg 独立混音。
 2. **反 PPT 铁律（拒绝“一句一个新元素”）**：
-   - 新视觉卡片只在**语义段落边界**进场（每 3.5–5 秒换一幕），禁止每句话硬塞新元素造成堆积感；
-   - **一个节拍只有一个视觉主角，说完立刻让位**，不把多张文字卡叠在画面中央。
-3. **典型分幕配方**：
-   - **破题金句**：\`callout-quote-card\`（反常识观点 / 冲击数据）
-   - **核心拆解**：\`highlighter-annotation\`（荧光笔划重点）或 \`chat-bubble-dialog\`（问答反转）
-   - **新旧对比**：\`comparison-split-card\`
-   - **主讲人陪伴**：叠加轨放 \`host-pip-overlay\`（圆形画中画避开底部字幕安全区）+ 开场 4 秒 \`lower-third-badge\` 身份名牌
-   - **全程字幕**：字幕轨铺满 \`word-sync-subtitles\`（\`useProjectCaptions: true\`）锁定每字高亮。`,
+   - 新视觉分幕（\`.clip\`）只在**语义段落边界**切换（每 3.5–5 秒换一幕），禁止每句话硬塞新卡片造成堆积感；
+   - **一个节拍只有一个视觉主角，说完立刻让位**，底部预留 18% 空间给宿主自动渲染的同步字幕条。
+3. **典型分幕 HTML/GSAP 配方**：
+   - **破题金句幕**：极简深色或暖纸底 + 大号引用金句 + 关键词荧光笔划过（GSAP \`scaleX: 0 -> 1\` 背景条）。
+   - **新旧对比幕**：左右 50/50 对比卡，左侧低饱和痛点、右侧高亮新方案。
+   - **主讲人陪伴层**：右上或右下角圆形画中画（避开底部字幕区）+ 开场 4 秒左下角人物身份名牌。`,
   },
   {
     slug: "wf-data-story-director",
-    title: "数据故事 / 硬核科普推导与沙盒法",
+    title: "数据故事 / 硬核科普推导与 SVG/Canvas 沙盒法",
     category: "data-story",
     tier: "core",
     workflows: ["data-story"],
-    sourceAttribution: "web-sims + manim 3Blue1Brown 推导美学 + claude-remotion-kickstart",
-    summary: "事实红线 + 黑板渐进公式推导 + 动态趋势/占比图表 + 确定性 HTML/SVG 沙盒。",
+    sourceAttribution: "web-sims + manim 3Blue1Brown 推导美学 + heygen-com/hyperframes",
+    summary: "事实红线 + 黑板渐进公式推导 + 动态 SVG 折线/柱状/环形图表 + 纯时间函数 Canvas 模拟。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### 数据故事 / 硬核科普核心技法
-1. **先立事实红线，再做视觉**：所有引用数据、公式、年份与单位先在工程 \`brief\` 中核实写死，严禁估算编造。
+    contentMd: `### 数据故事 / 硬核科普 HyperFrames 核心技法
+1. **先立事实红线，再做视觉**：所有引用数据、公式、年份与单位先核实写死在 \`brief\` 中，严禁估算编造。
 2. **3Blue1Brown 渐进叙事结构**：
-   - **抛出问题与机制推导**：先用 \`formula-step-board\` 分 3 步逐行点亮公式或系统架构流向，最后点亮底部结论框；
-   - **趋势与结构佐证**：用 \`line-trend-chart\` 呈现增长拐点与峰值气泡、\`bar-chart-animated\` 呈现多主体榜单对比、\`donut-metric-ring\` 拆解占比构成、\`timeline-milestone\` 串联演进节点、\`code-terminal-typer\` 展示核心代码。
-3. **确定性 HTML / SVG 沙盒逃生舱（来自 \`web-sims\`）**：
-   - 遇到内置图表覆盖不了的机制演示（如神经网络连接、粒子传播、几何切分），调用 \`custom-html-card\`，用 \`{{progress}}\` / \`{{frame}}\` 或纯函数 \`renderScript(frame, fps, ...)\` 渲染；
-   - **严格纯时间函数**：禁止 \`Math.random()\`、\`Date.now()\` 或 CSS \`transition/animation\`，确保 4K 多进程逐帧渲染 100% 确定不闪烁。
-4. **单焦点高亮**：同一张图表只高亮 1 个最关键的柱子或峰值点，其余用中性灰/低饱和度退作背景。`,
+   - **机制推导幕**：黑板深底 + 分 3 步逐行点亮公式/系统架构流向（每步用 GSAP 依次提升 opacity 与高亮边框），最后点亮底部结论框；
+   - **动态 SVG 图表幕**：手写纯净 SVG 折线（用 \`stroke-dashoffset\` 描边生长 + 峰值气泡弹出）、柱状榜单（\`scaleY\` 从底升起 + 数字滚动）、环形占比（圆弧 \`stroke-dashoffset\` 展开）。
+3. **纯时间函数 Canvas/SVG 机制模拟（来自 \`web-sims\`）**：
+   - 遇到神经网络连接、粒子传播、流体/几何切分等高级动画时，直接在脚本中注册 \`window.__hfSeek = (t) => { drawCanvas(t); }\`；
+   - **严格纯时间函数**：禁止 \`Math.random()\`（改用 \`window.__hfRand(seed)\`）、禁止 \`requestAnimationFrame\`，保证 4K 逐帧渲染 100% 确定不闪烁。
+4. **单焦点高亮**：同一张图表只高亮 1 个最关键的柱子或拐点，其余用低饱和度中性灰退作背景。`,
   },
   {
     slug: "wf-ai-drama-director",
-    title: "AI 剧情短片 / 漫剧导演与留存率法",
+    title: "AI 剧情短片 / 漫剧 HyperFrames 导演与留存率法",
     category: "ai-drama",
     tier: "core",
     workflows: ["ai-drama"],
-    sourceAttribution: "zenstory-ai/drama-skills (5.5k★) + smixs/visual-skills/video",
-    summary: "剧本角色视觉圣经 + 静态关键帧预演 Animatic + 三细节法则 + 无进展镜头淘汰与峰值收尾。",
+    sourceAttribution: "zenstory-ai/drama-skills (5.5k★) + smixs/visual-skills/video + heygen-com/hyperframes",
+    summary: "剧本角色视觉圣经 + 静态关键帧预演 Animatic + 2.39:1 宽银幕 GSAP 运镜 + 三细节法则与峰值收尾。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### AI 剧情短片工业管线（融合 drama-skills + visual-skills/video）
+    contentMd: `### AI 剧情短片工业管线（融合 drama-skills + visual-skills/video + HyperFrames）
 1. **角色视觉圣经优先（防串脸铁律）**：开工先在工程 \`brief\` 写死每个角色的外貌锚定词（年龄、发型、服装材质、标志道具）与全片色调/光照基调；后续每镜生图与生视频提示词必须原样复用这套锚定词。
 2. **先做故事板预演（Animatic First），再烧视频算力**：
-   - 先用 \`storyboard-shot-frame\` 和 \`cinematic-letterbox-scene\`（2.39:1 电影宽银幕 + 推拉运镜 + 中英双语字幕）搭齐 4–6 个镜头的完整节奏；
-   - 先调 \`ai_generate_image\`（Gemini / OpenAI）快速产出每个镜头的关键帧并绑定 \`imageAssetId\` 审片；确认节奏无误后，再逐镜调 \`ai_generate_video\`（Seedance / Kling / Veo，传关键帧 \`imageUrl\`）升级为动态画面。
+   - 先调 \`ai_generate_image\`（Gemini / OpenAI）快速产出 4–6 个镜头的静态关键帧；
+   - 在 HyperFrames HTML 中用 2.39:1 电影宽银幕黑边（上下各 11% 黑遮幅）+ \`<img src="asset://<id>">\` 配合 GSAP 缓慢推拉摇移（\`scale: 1 -> 1.08, x: 0 -> -24\`）搭齐完整故事板审片；
+   - 节奏满意后，再逐镜调 \`ai_generate_video\`（Seedance / Kling / Veo，传关键帧 \`imageUrl\`）替换为 \`<video src="asset://<id>" muted playsinline>\` 动态镜头，对白与环境音交由 \`tts_synthesize\` + \`audio_upsert\` 走 FFmpeg 独立混音。
 3. **Details Law 三细节法则（消除 AI “壁纸感/糊片”）**：
-   - 每一镜提示词必须同时具备：**① 1 个环境压力**（冷蓝冰箱光/湿沥青/闪烁荧光灯/雨打窗面）+ **② 1 个物理微动作**（下颌咬紧/指节发白/咽口水，严禁抽象写“他很害怕/悲伤”）+ **③ 1 个声音或视觉母题**；
-   - **禁用懒惰废词**：禁止堆砌 \`cinematic, masterpiece, high quality, stunning, epic\`，改用给摄影指导（DOP）下指令的自然语言英文完整句；每个 5 秒镜头只做 **1 个主导运镜**。
-4. **剪辑留存率双检**：
-   - **无进展淘汰**：检查每镜首帧与末帧的观众情绪/剧情状态——若完全无推进，删掉或重写动作；
-   - **Peak-End 法则**：明确标注全片最强高潮点（Peak）与最后定格画面（Final Image），切忌虎头蛇尾。`,
+   - 每镜提示词必须具备：**① 1 个环境压力**（冷蓝光/湿沥青/雨打窗面）+ **② 1 个物理微动作**（下颌咬紧/指节发白，禁用抽象情绪词）+ **③ 1 个声音或视觉母题**；
+   - 禁用懒惰废词（\`cinematic, masterpiece, stunning\`），每个 5 秒镜头只做 **1 个主导运镜**。
+4. **剪辑留存率双检**：淘汰首尾无推进的无效镜头，明确全片最强高潮点（Peak）与最后定格画面（Final Image）。`,
   },
 
-  // ── C. 渐进式按需深度模块（tier: "deep"，Agent 用 skill_get 按需精准拉取）──
+  // ── C. 渐进式按需深度模块（tier: "deep"，含官方 HyperFrames 系列精华与模型语法）──
+  {
+    slug: "deep-hyperframes-recipes",
+    title: "HyperFrames 官方 450+ 组件库高频动效配方（精选）",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["all"],
+    sourceAttribution: "heygen-com/hyperframes-registry (~450 blocks & components)",
+    summary: "精选高频即写即用的 HyperFrames 转场、标题动效、光标演示、图表、HUD 与纹理叠层实现配方。",
+    priority: 52,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### HyperFrames Registry 高频视觉配方（可直接用纯 HTML/CSS/GSAP 复现）
+- **转场（Transitions）**：
+  - \`cinematic-zoom\`：上幕末尾 0.35s 快速放大 \`scale: 1 -> 1.18, opacity: 1 -> 0\`（\`power3.in\`），下幕 \`scale: 0.92 -> 1, opacity: 0 -> 1\`（\`power3.out\`）实现无缝推进感。
+  - \`beat-freeze-cut\`：对齐 \`window.__beats[i]\`，切镜瞬间叠一层 0.12s 白/主题色低透明闪帧（\`opacity: 0.22 -> 0\`）。
+  - \`before-after-wipe\`：用 \`clip-path: inset(0 100% 0 0)\` 到 \`inset(0 0% 0 0)\` 配合中线光条做丝滑前后对比擦除。
+- **产品演示组件**：
+  - \`browser-device-stage\`：深色渐变底 + 顶部红黄绿三点地址栏 + 2× 真实截图 + 底部微反光阴影，GSAP 做 \`rotateX / y\` 轻微浮起。
+  - \`agent-cursor\`：SVG 鼠标箭头沿 GSAP 坐标点移动至 DOM \`centerXPercent / centerYPercent\`，到达瞬间触发点击波纹圆环（\`scale: 0.3 -> 2.2, opacity: 0.9 -> 0\`）。
+- **文字与标题动效**：
+  - \`bottom-up-letters\`：外层 \`overflow: hidden\`，内层逐词 \`yPercent: 110 -> 0\`（\`stagger: 0.06, ease: "power4.out"\`）。
+  - \`blur-in\`：标题入场 \`opacity: 0 -> 1, filter: "blur(14px)" -> "blur(0px)", scale: 1.04 -> 1\`。
+- **质感叠层（Overlays）**：
+  - \`aurora\`：2–3 个大圆径向渐变 div，用 GSAP 缓慢漂移 \`x/y/scale\` 营造呼吸光影（不抢主体）。
+  - \`lt-clean-bar\`：左下角 4px 主题色竖条先垂直展开，随后右侧主副标题水平滑出。`,
+  },
+  {
+    slug: "deep-style-sampling",
+    title: "五大爆款视频风格语法（Style Sampling 精炼）",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["talking-head", "data-story", "product-promo"],
+    sourceAttribution: "heygen-com/style-sampling (5 Proven Series Grammars)",
+    summary: "拆解 5 种经验证的高留存系列风格（拼贴解说、财经深度、动画科普、3D品牌拆解、3D暗黑纪实）的视觉与节奏语法。",
+    priority: 55,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 5 大爆款系列风格语法（严禁照搬原作者肖像/声音/台标，只复用结构与镜头语法）
+1. **拼贴解说（Collage Explainer · Vox 风格）**：暖米色/纸质纹理底 + 剪纸感图层叠加 + 粗黑标题配荧光笔划重点 + 档案照片/地图标注推进 + 节奏明快（每 3–4 秒切换一个视觉证据）。
+2. **中文财经深度讲解（Finance Explainer · 深度科普风格）**：干净深色或浅灰信息底 + 右侧/角落主讲人画中画 + 左侧动态折线图、国家/行业数据卡片与通俗类比图标，强调「数字先大后细、结论一屏一句话」。
+3. **扁平矢量动画科普（Animated Science · Kurzgesagt 风格）**：高饱和度宇宙/蓝紫/暖橙色板 + 几何矢量 SVG 角色与器官/星体 + 丝滑 GSAP 弹性位移与缩放 + 强对比极简字幕。
+4. **3D 品牌/设计拆解（3D Brand Explainer）**：统一微缩/工业白模空间舞台 + 关键物体高亮材质 + 俯视与平视机位切换 + 极简无衬线数据标注线（Callout Lines）。
+5. **暗黑纪实/悬疑推理（3D True Crime）**：低照度冷青/琥珀双色光 + 案件时间线轴 + 地图路线推进 + 证据卡片高亮 + 低沉氛围铺底音。`,
+  },
+  {
+    slug: "deep-reverse-any-video",
+    title: "参考视频逐帧复刻法（Reverse Any Video）",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["all"],
+    sourceAttribution: "heygen-com/reverse-any-video",
+    summary: "当用户要求「照着这个视频做一个 / 复刻节奏」时的精准分层、切点计算与视觉对齐方法论。",
+    priority: 58,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 复刻参考视频的核心步骤
+1. **严格按帧定时间**：切点时间以 \`frame / fps\` 向下取整（如 30fps 下第 83 帧 = \`2.766s\`），避免四舍五入导致晚一帧闪画面。
+2. **四层拆解重建**：
+   - **纯图形/文字/UI/图表/字幕**：全部用干净的 HyperFrames HTML + SVG + GSAP 重建，保证 4K 矢量锐利；
+   - **局部真实图片/产品图/品牌 Logo**：通过用户上传或 \`capture_webpage\` / \`ai_generate_image\` 作为 \`asset://<id>\` 嵌入，绝不手画粗糙假 Logo；
+   - **声画分离**：配音与 BGM 全部进 FFmpeg 独立音轨，先提取鼓点再对齐每个切镜与弹字帧；
+   - **抽帧对照修差异**：重建完立刻调 \`qa_render_contact_sheet\` 对照关键时间点的字号、留白、配色与入场方向，微调 1–2 轮即达高度还原。`,
+  },
   {
     slug: "deep-model-seedance",
     title: "Seedance 1.5 / 2.0 / 2.5 提示词与多镜语法",

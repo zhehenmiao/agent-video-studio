@@ -166,7 +166,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
             kind: "motion-card",
             cardId: "chapter-title-card",
             props: {
-              eyebrow: "AGENT VIDEO STUDIO · MCP + REMOTION",
+              eyebrow: "AGENT VIDEO STUDIO v2.0 · HYPERFRAMES",
               title: "让 AI Agent 帮你导演电影感视频",
               subtitle: "结构化 JSON 时间轴 · 浏览器实时同步 · 本机 4K 极速导出",
               align: "center",
@@ -271,7 +271,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
               lines: [
                 { text: "外部 AI Agent 通过 MCP 直接编排每一个镜头", startSec: 0.3, endSec: 3.4 },
                 { text: "打开网页工作台即可实时看到多轨时间轴自动组装", startSec: 3.6, endSec: 7.3 },
-                { text: "内置 Remotion 动效卡让中文排版与图表像素级精准", startSec: 7.6, endSec: 11.3 },
+                { text: "纯 HyperFrames 零编译动效与 FFmpeg 独立混音像素级精准", startSec: 7.6, endSec: 11.3 },
                 { text: "随时锁定人工微调 视觉抽帧自检 并用本机 4K 导出", startSec: 11.6, endSec: 14.8 },
               ],
               fontSize: 42,

@@ -419,7 +419,7 @@ export const CARD_CATALOG: MotionCardDefinition[] = [
       accentColor: "#6366f1",
       highlightIndex: 0,
       bars: [
-        { label: "声明式 JSON + Remotion 动效卡", value: 96 },
+        { label: "HyperFrames 零编译动效引擎", value: 96 },
         { label: "纯代码从零手写生成", value: 74 },
         { label: "原生 FFmpeg 滤镜拼接", value: 58 },
         { label: "纯生成式 T2V 模型直出文字界面", value: 31 },
@@ -898,69 +898,31 @@ h1 { margin: 0 0 28px; font-size: 56px; font-weight: 800; }
   },
   {
     id: "custom-tsx-card",
-    name: "AI 运行时 TSX 编程卡（Remotion 原生级）",
+    name: "自定义动效节点（早期存档兼容）",
     category: "general",
     description:
-      "用 Sucrase 1ms 实时转译标准 React/Remotion TSX 代码并由 ErrorBoundary 隔离：直接调用 spring/interpolate/Easing/AbsoluteFill/Img/Icons 及 globalFrame/beatIntensity/theme/assetUrl，零编译秒预览且 4K 确定性渲染。",
+      "用于向后兼容早期工程存档的自定义节点；v2.0 新工程统一使用原生 HyperFrames HTML/CSS/GSAP 合成。",
     recommendedDurationSec: 5,
-    tags: ["tsx", "react", "remotion", "code", "sandbox", "编程", "自定义", "动效"],
+    tags: ["code", "sandbox", "hyperframes", "自定义", "动效"],
     defaultProps: {
-      code: `// 直接编写标准 React / Remotion TSX！无需 import，以下变量已全局注入：
-// React, AbsoluteFill, Img, spring, interpolate, interpolateColors, Easing,
-// EASE_OUT, EASE_IN, EASE_IN_OUT, Icons, rand, assetUrl,
-// frame, globalFrame, fps, durationInFrames, progress, width, height,
-// beatIntensity (0~1 音乐鼓点脉冲), theme, markers, captions, data
-export default function Scene({ frame, fps, progress, beatIntensity, theme, Icons, spring, interpolate, data }) {
-  const enter = spring({ frame, fps, config: { damping: 14, stiffness: 150 } });
-  const barWidth = interpolate(progress, [0.1, 0.85], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const pulse = 1 + beatIntensity * 0.04;
-
-  return (
-    <div style={{
-      width: 1180,
-      padding: "56px 64px",
-      borderRadius: 28,
-      background: "rgba(12, 18, 32, 0.88)",
-      border: \`1.5px solid \${theme.accentColor}66\`,
-      boxShadow: \`0 36px 100px rgba(0,0,0,0.6), 0 0 \${40 + beatIntensity * 50}px \${theme.accentColor}33\`,
-      transform: \`translateY(\${(1 - enter) * 40}px) scale(\${pulse})\`,
-      opacity: enter,
-      fontFamily: theme.fontBody,
-      color: theme.textColor,
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, color: theme.secondaryAccent, fontFamily: theme.fontMono, fontSize: 20, fontWeight: 700, letterSpacing: 2, marginBottom: 20 }}>
-        <Icons.Sparkles size={24} />
-        RUNTIME REMOTION TSX · F{frame} · BEAT {(beatIntensity * 100).toFixed(0)}%
-      </div>
-      <h1 style={{ margin: "0 0 16px", fontSize: 58, fontWeight: 900, lineHeight: 1.15 }}>
-        {data.headline || "AI 直接编写 Remotion TSX 动效"}
-      </h1>
-      <p style={{ margin: "0 0 36px", fontSize: 26, color: theme.mutedTextColor }}>
-        {data.subtitle || "Sucrase 1ms 热转译 · ErrorBoundary 隔离永不挂全站 · 原生 4K 逐帧渲染"}
-      </p>
-      <div style={{ height: 14, borderRadius: 99, background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
-        <div style={{ width: \`\${barWidth}%\`, height: "100%", borderRadius: 99, background: \`linear-gradient(90deg, \${theme.accentColor}, \${theme.secondaryAccent})\` }} />
-      </div>
-    </div>
-  );
-}`,
+      code: "// v2.0 工程请直接使用 HyperFrames composition_set 编写确定性 HTML/CSS/GSAP 画面",
       css: "",
       preloadAssetIds: [],
       customData: {
-        headline: "AI 直接编写 Remotion TSX 动效",
-        subtitle: "Sucrase 1ms 热转译 · ErrorBoundary 隔离永不挂全站 · 原生 4K 逐帧渲染",
+        headline: "HyperFrames v2.0 零编译动效引擎",
+        subtitle: "纯 HTML + CSS + 暂停态 GSAP · 自动护栏质检 · 原生 4K 渲染",
       },
     },
     fields: [
       {
         key: "code",
-        label: "Remotion TSX 组件源码（export default function Scene(...)）",
+        label: "自定义动效源码",
         type: "textarea",
-        description: "支持标准 JSX/TSX 语法，直接调用注入的 spring/interpolate/Easing/Icons/globalFrame/beatIntensity/theme/assetUrl",
+        description: "v2.0 工程已全面升级为 HyperFrames 顶层合成",
       },
-      { key: "css", label: "附加 Scoped CSS（可选）", type: "textarea", description: "禁止 @keyframes 与 transition，纯静态样式" },
-      { key: "customData", label: "传入参数 data（JSON）", type: "json", description: "在组件中通过 data.xxx 读取" },
-      { key: "preloadAssetIds", label: "需提前预加载的素材 ID 数组（JSON）", type: "json", description: "自动触发 delayRender 防止 4K 导出首帧闪白" },
+      { key: "css", label: "附加 CSS（可选）", type: "textarea", description: "禁止 @keyframes 与 transition" },
+      { key: "customData", label: "传入参数 data（JSON）", type: "json", description: "自定义参数" },
+      { key: "preloadAssetIds", label: "素材 ID 数组（JSON）", type: "json", description: "关联素材" },
     ],
   },
 ];
