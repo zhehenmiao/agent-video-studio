@@ -84,6 +84,15 @@ export const TimelineOperationSchema: z.ZodType<
       clipId: z.string().min(1),
     }),
     z.object({
+      type: z.literal("clip.split"),
+      clipId: z.string().min(1),
+      atFrame: z.number().int().min(1),
+    }),
+    z.object({
+      type: z.literal("clip.duplicate"),
+      clipId: z.string().min(1),
+    }),
+    z.object({
       type: z.literal("asset.upsert"),
       asset: MediaAssetSchema,
     }),
@@ -167,6 +176,15 @@ export type TimelineOperation =
     }
   | {
       type: "clip.delete";
+      clipId: string;
+    }
+  | {
+      type: "clip.split";
+      clipId: string;
+      atFrame: number;
+    }
+  | {
+      type: "clip.duplicate";
       clipId: string;
     }
   | {
@@ -403,6 +421,59 @@ function applySingle(
       assertNotLockedForAgent(actor, loc.clip.locked, "CLIP_LOCKED", `Clip "${loc.clip.name}"`);
       loc.track.clips.splice(loc.clipIndex, 1);
       return `删除片段「${loc.clip.name}」`;
+    }
+
+    case "clip.split": {
+      const loc = findClipLocation(draft, op.clipId);
+      if (!loc) {
+        throw new TimelineCommandError("CLIP_NOT_FOUND", `Clip "${op.clipId}" not found.`);
+      }
+      assertNotLockedForAgent(actor, loc.track.locked, "TRACK_LOCKED", `Track "${loc.track.name}"`);
+      assertNotLockedForAgent(actor, loc.clip.locked, "CLIP_LOCKED", `Clip "${loc.clip.name}"`);
+      const splitOffset = op.atFrame - loc.clip.fromFrame;
+      if (splitOffset <= 2 || splitOffset >= loc.clip.durationInFrames - 2) {
+        throw new TimelineCommandError(
+          "VALIDATION_ERROR",
+          "播放头必须位于片段内部（距首尾至少 3 帧）才能切割。",
+        );
+      }
+      const leftClip = {
+        ...structuredClone(loc.clip),
+        durationInFrames: splitOffset,
+      };
+      const rightClip = {
+        ...structuredClone(loc.clip),
+        id: makeClipId(),
+        name: `${loc.clip.name} (2)`,
+        fromFrame: op.atFrame,
+        durationInFrames: loc.clip.durationInFrames - splitOffset,
+        trimStartFrame: (loc.clip.trimStartFrame ?? 0) + splitOffset,
+      };
+      loc.track.clips.splice(loc.clipIndex, 1, leftClip, rightClip);
+      loc.track.clips.sort((a, b) => a.fromFrame - b.fromFrame);
+      return `在第 ${op.atFrame} 帧切割片段「${loc.clip.name}」`;
+    }
+
+    case "clip.duplicate": {
+      const loc = findClipLocation(draft, op.clipId);
+      if (!loc) {
+        throw new TimelineCommandError("CLIP_NOT_FOUND", `Clip "${op.clipId}" not found.`);
+      }
+      assertNotLockedForAgent(actor, loc.track.locked, "TRACK_LOCKED", `Track "${loc.track.name}"`);
+      const copy = {
+        ...structuredClone(loc.clip),
+        id: makeClipId(),
+        name: `${loc.clip.name} 副本`,
+        locked: false,
+        fromFrame: loc.clip.fromFrame + loc.clip.durationInFrames,
+      };
+      loc.track.clips.push(copy);
+      loc.track.clips.sort((a, b) => a.fromFrame - b.fromFrame);
+      const endFrame = copy.fromFrame + copy.durationInFrames;
+      if (endFrame > draft.meta.durationInFrames) {
+        draft.meta.durationInFrames = endFrame;
+      }
+      return `复制片段「${loc.clip.name}」`;
     }
 
     case "asset.upsert": {

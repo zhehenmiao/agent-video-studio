@@ -1,5 +1,16 @@
-import React, { useEffect, useState } from "react";
-import { Lock, Trash2, Unlock, Sliders, Palette } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Copy,
+  Crosshair,
+  Download,
+  Lock,
+  Palette,
+  Sliders,
+  Trash2,
+  Unlock,
+  Upload,
+  Volume2,
+} from "lucide-react";
 import {
   CARD_MAP,
   type CardFieldSpec,
@@ -12,8 +23,14 @@ import {
 interface InspectorPanelProps {
   project: TimelineProject;
   selectedClip: Clip | null;
+  pickingCoords: boolean;
+  onTogglePickCoords: () => void;
   onApplyOp: (op: TimelineOperation, toolName?: string) => void;
   onClearSelection: () => void;
+  onCloneProject: () => void;
+  onDeleteProject: () => void;
+  onExportJson: () => void;
+  onImportJson: (raw: unknown) => void;
 }
 
 const TRANSITION_TYPES: Array<{ label: string; value: TransitionSpec["type"] }> = [
@@ -66,10 +83,17 @@ const JsonFieldEditor: React.FC<{
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   project,
   selectedClip,
+  pickingCoords,
+  onTogglePickCoords,
   onApplyOp,
   onClearSelection,
+  onCloneProject,
+  onDeleteProject,
+  onExportJson,
+  onImportJson,
 }) => {
   const fps = project.meta.fps;
+  const importRef = useRef<HTMLInputElement>(null);
 
   if (!selectedClip) {
     const theme = project.meta.theme;
@@ -218,6 +242,56 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--studio-border)" }}>
+            <div className="text-[11px] font-semibold tracking-wider opacity-65">工程管理与备份</div>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                try {
+                  const parsed = JSON.parse(await f.text());
+                  onImportJson(parsed);
+                } catch {
+                  // handled upstream
+                }
+                e.target.value = "";
+              }}
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                onClick={onCloneProject}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border hover:bg-white/8 text-[11px] cursor-pointer"
+                style={{ borderColor: "var(--studio-border)" }}
+              >
+                <Copy className="w-3 h-3" /> 克隆工程
+              </button>
+              <button
+                onClick={onExportJson}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border hover:bg-white/8 text-[11px] cursor-pointer"
+                style={{ borderColor: "var(--studio-border)" }}
+              >
+                <Download className="w-3 h-3" /> 导出 JSON
+              </button>
+              <button
+                onClick={() => importRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border hover:bg-white/8 text-[11px] cursor-pointer"
+                style={{ borderColor: "var(--studio-border)" }}
+              >
+                <Upload className="w-3 h-3" /> 导入 JSON
+              </button>
+              <button
+                onClick={onDeleteProject}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border border-rose-500/35 text-rose-300 hover:bg-rose-500/15 text-[11px] cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" /> 删除工程
+              </button>
+            </div>
           </div>
 
           <div
@@ -537,6 +611,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </label>
         </div>
 
+        {(selectedClip.kind === "audio" || selectedClip.kind === "video") && (
+          <div className="pt-3 border-t space-y-2.5" style={{ borderColor: "var(--studio-border)" }}>
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+              <Volume2 className="w-3.5 h-3.5" /> 音频音量与淡入淡出
+            </div>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px] opacity-75">
+                <span>音量倍率</span>
+                <span className="font-mono">{Math.round((selectedClip.volume ?? 1) * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.05}
+                value={selectedClip.volume ?? 1}
+                onChange={(e) => patchClip({ volume: Number(e.target.value) })}
+                className="w-full accent-emerald-500 cursor-pointer"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="opacity-65">淡入（帧）</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={selectedClip.fadeInFrames ?? 0}
+                  onChange={(e) => patchClip({ fadeInFrames: Math.max(0, Number(e.target.value)) })}
+                  className="w-full rounded-md px-2 py-1 border font-mono"
+                  style={{
+                    backgroundColor: "var(--studio-bg)",
+                    borderColor: "var(--studio-border)",
+                  }}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="opacity-65">淡出（帧）</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={selectedClip.fadeOutFrames ?? 0}
+                  onChange={(e) =>
+                    patchClip({ fadeOutFrames: Math.max(0, Number(e.target.value)) })
+                  }
+                  className="w-full rounded-md px-2 py-1 border font-mono"
+                  style={{
+                    backgroundColor: "var(--studio-bg)",
+                    borderColor: "var(--studio-border)",
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
         {cardDef && (
           <div className="pt-3 border-t space-y-3" style={{ borderColor: "var(--studio-border)" }}>
             <div>
@@ -545,6 +676,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
               <div className="text-[11px] opacity-60 mt-0.5">{cardDef.description}</div>
             </div>
+
+            {selectedClip.cardId === "spotlight-focus-callout" && (
+              <button
+                onClick={onTogglePickCoords}
+                className={`w-full py-2 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  pickingCoords
+                    ? "border-cyan-400 bg-cyan-500/25 text-cyan-200"
+                    : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                }`}
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                {pickingCoords ? "正在拾取…请点击左侧画布位置" : "在画布上点选聚光目标坐标"}
+              </button>
+            )}
+
             {cardDef.fields.map(renderField)}
           </div>
         )}

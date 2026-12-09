@@ -234,6 +234,38 @@ export class StudioStore {
     return Number(res.changes) > 0;
   }
 
+  cloneProject(sourceId: string, newName?: string, actor: Actor = "human"): TimelineProject | null {
+    const src = this.getProject(sourceId);
+    if (!src) return null;
+    const now = new Date().toISOString();
+    const id = `proj-${crypto.randomBytes(4).toString("hex")}`;
+    const cloned: TimelineProject = {
+      ...structuredClone(src),
+      id,
+      name: newName?.trim() || `${src.name} 副本`,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.insertProject(cloned, actor, "project_clone", `克隆自「${src.name}」`);
+    return cloned;
+  }
+
+  importProject(raw: unknown, actor: Actor = "human"): TimelineProject {
+    const parsed = TimelineProjectSchema.parse(raw);
+    const now = new Date().toISOString();
+    const id = `import-${crypto.randomBytes(4).toString("hex")}`;
+    const imported: TimelineProject = {
+      ...parsed,
+      id,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.insertProject(imported, actor, "project_import", `导入工程「${imported.name}」`);
+    return imported;
+  }
+
   applyOperation(
     projectId: string,
     op: TimelineOperation,

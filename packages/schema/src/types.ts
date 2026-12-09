@@ -86,6 +86,8 @@ export const ClipSchema = z.object({
   props: z.record(z.unknown()).default({}),
   trimStartFrame: z.number().int().min(0).default(0),
   volume: z.number().min(0).max(2).default(1),
+  fadeInFrames: z.number().int().min(0).max(180).default(0),
+  fadeOutFrames: z.number().int().min(0).max(180).default(0),
   opacity: z.number().min(0).max(1).default(1),
   transitionIn: TransitionSpecSchema.optional(),
   transitionOut: TransitionSpecSchema.optional(),

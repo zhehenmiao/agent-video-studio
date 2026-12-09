@@ -280,6 +280,34 @@ export function createStudioMcpServer(deps: {
   );
 
   server.tool(
+    "clip_split",
+    "Split an unlocked clip into two clips at a given frame.",
+    { projectId: z.string().min(1), clipId: z.string().min(1), atFrame: z.number().int().min(1) },
+    async ({ projectId, clipId, atFrame }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "clip.split", clipId, atFrame }, "clip_split");
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "clip_duplicate",
+    "Duplicate a clip immediately after itself on the same unlocked track.",
+    { projectId: z.string().min(1), clipId: z.string().min(1) },
+    async ({ projectId, clipId }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "clip.duplicate", clipId }, "clip_duplicate");
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
     "timeline_batch_apply",
     "Atomically apply multiple timeline operations in one versioned transaction (all succeed or all roll back).",
     {

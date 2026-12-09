@@ -106,6 +106,18 @@ export const studioApi = {
       method: "DELETE",
     }),
 
+  cloneProject: (id: string, name?: string) =>
+    apiFetch<{ project: TimelineProject }>(`/api/v1/projects/${encodeURIComponent(id)}/clone`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+
+  importProject: (projectJson: unknown) =>
+    apiFetch<{ project: TimelineProject }>("/api/v1/projects/import", {
+      method: "POST",
+      body: JSON.stringify(projectJson),
+    }),
+
   applyOperation: (projectId: string, operation: TimelineOperation, toolName = "ui_edit") =>
     apiFetch<{ project: TimelineProject; entry: HistoryEntry }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/operations`,

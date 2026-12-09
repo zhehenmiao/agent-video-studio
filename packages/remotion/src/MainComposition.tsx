@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence } from "remotion";
+import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, interpolate } from "remotion";
 import type { Clip, TimelineProject } from "@studio/schema";
 import { CardRenderContext, ClipTransitionWrapper, resolveAssetUrl } from "./utils.js";
 import {
@@ -24,6 +24,19 @@ import {
   ComparisonSplitCard,
   KpiCounterCard,
 } from "./cards/DataCards.js";
+import {
+  AudioSpectrumBarsCard,
+  CardWall3dCard,
+  ChatBubbleDialogCard,
+  CodeTerminalTyperCard,
+  DonutMetricRingCard,
+  HighlighterAnnotationCard,
+  OutroCtaCard,
+  SplitScreenDualCard,
+  TimelineMilestoneCard,
+  WebpageScrollTourCard,
+} from "./cards/AdvancedCards.js";
+import { CustomHtmlCard } from "./cards/CustomSandboxCard.js";
 
 const CARD_RENDERERS: Record<string, React.FC<CardRenderContext>> = {
   "ambient-backdrop": AmbientBackdropCard,
@@ -40,7 +53,36 @@ const CARD_RENDERERS: Record<string, React.FC<CardRenderContext>> = {
   "kpi-counter-card": KpiCounterCard,
   "bar-chart-animated": BarChartAnimatedCard,
   "comparison-split-card": ComparisonSplitCard,
+  "webpage-scroll-tour": WebpageScrollTourCard,
+  "highlighter-annotation": HighlighterAnnotationCard,
+  "card-wall-3d": CardWall3dCard,
+  "code-terminal-typer": CodeTerminalTyperCard,
+  "timeline-milestone": TimelineMilestoneCard,
+  "donut-metric-ring": DonutMetricRingCard,
+  "split-screen-dual": SplitScreenDualCard,
+  "chat-bubble-dialog": ChatBubbleDialogCard,
+  "audio-spectrum-bars": AudioSpectrumBarsCard,
+  "outro-cta-card": OutroCtaCard,
+  "custom-html-card": CustomHtmlCard,
 };
+
+function computeVolumeAtFrame(clip: Clip, f: number, trackMuted: boolean): number {
+  if (trackMuted) return 0;
+  const base = clip.volume ?? 1;
+  let env = 1;
+  const fadeIn = clip.fadeInFrames ?? 0;
+  const fadeOut = clip.fadeOutFrames ?? 0;
+  if (fadeIn > 0 && f < fadeIn) {
+    env *= interpolate(f, [0, fadeIn], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  }
+  if (fadeOut > 0 && f > clip.durationInFrames - fadeOut) {
+    env *= interpolate(f, [clip.durationInFrames - fadeOut, clip.durationInFrames], [1, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+  }
+  return Math.max(0, base * env);
+}
 
 export interface MainCompositionProps {
   project: TimelineProject;
@@ -92,7 +134,7 @@ const ClipContent: React.FC<{
         <OffthreadVideo
           src={resolved.url}
           startFrom={clip.trimStartFrame ?? 0}
-          volume={trackMuted ? 0 : (clip.volume ?? 1)}
+          volume={(f) => computeVolumeAtFrame(clip, f, trackMuted)}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
       </ClipTransitionWrapper>
@@ -119,7 +161,7 @@ const ClipContent: React.FC<{
       <Audio
         src={resolved.url}
         startFrom={clip.trimStartFrame ?? 0}
-        volume={clip.volume ?? 1}
+        volume={(f) => computeVolumeAtFrame(clip, f, trackMuted)}
       />
     );
   }
@@ -164,7 +206,12 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   project,
   assetBaseUrl = "",
 }) => {
-  const { fps } = project.meta;
+  const { fps, width, height } = project.meta;
+  // Auto-scale logical 1080p layout onto 4K (3840x2160 / 2160x3840) at native 4K vector crispness
+  const baseW = width >= height ? 1920 : 1080;
+  const baseH = width >= height ? 1080 : 1920;
+  const scaleFactor =
+    width > baseW || height > baseH ? Math.min(width / baseW, height / baseH) : 1;
 
   return (
     <AbsoluteFill
@@ -173,28 +220,40 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
         overflow: "hidden",
       }}
     >
-      {project.tracks
-        .filter((track) => !track.hidden)
-        .map((track) => (
-          <React.Fragment key={track.id}>
-            {track.clips.map((clip) => (
-              <Sequence
-                key={clip.id}
-                name={clip.name}
-                from={clip.fromFrame}
-                durationInFrames={clip.durationInFrames}
-                premountFor={fps}
-              >
-                <ClipContent
-                  clip={clip}
-                  project={project}
-                  assetBaseUrl={assetBaseUrl}
-                  trackMuted={track.muted}
-                />
-              </Sequence>
-            ))}
-          </React.Fragment>
-        ))}
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: scaleFactor > 1 ? width / scaleFactor : "100%",
+          height: scaleFactor > 1 ? height / scaleFactor : "100%",
+          transform: scaleFactor > 1 ? `scale(${scaleFactor})` : undefined,
+          transformOrigin: "top left",
+        }}
+      >
+        {project.tracks
+          .filter((track) => !track.hidden)
+          .map((track) => (
+            <React.Fragment key={track.id}>
+              {track.clips.map((clip) => (
+                <Sequence
+                  key={clip.id}
+                  name={clip.name}
+                  from={clip.fromFrame}
+                  durationInFrames={clip.durationInFrames}
+                  premountFor={fps}
+                >
+                  <ClipContent
+                    clip={clip}
+                    project={project}
+                    assetBaseUrl={assetBaseUrl}
+                    trackMuted={track.muted}
+                  />
+                </Sequence>
+              ))}
+            </React.Fragment>
+          ))}
+      </div>
     </AbsoluteFill>
   );
 };

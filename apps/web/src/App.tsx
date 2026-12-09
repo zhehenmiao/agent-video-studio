@@ -65,6 +65,7 @@ export const App: React.FC = () => {
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [pickingCoords, setPickingCoords] = useState(false);
 
   const playerRef = useRef<PlayerRef>(null);
 
@@ -205,7 +206,16 @@ export const App: React.FC = () => {
     playerRef.current?.seekTo(frame);
   }, []);
 
-  // Keyboard shortcuts
+  const selectedClip: Clip | null = useMemo(() => {
+    if (!project || !selectedClipId) return null;
+    for (const track of project.tracks) {
+      const found = track.clips.find((c) => c.id === selectedClipId);
+      if (found) return found;
+    }
+    return null;
+  }, [project, selectedClipId]);
+
+  // Keyboard shortcuts (Space, Arrows, Ctrl+Z/Shift+Z, S split, Ctrl+D duplicate, Delete, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -213,10 +223,30 @@ export const App: React.FC = () => {
         target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       if (inInput) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      if (e.key === "Escape" && pickingCoords) {
+        setPickingCoords(false);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) void handleRedo();
         else void handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d" && selectedClip) {
+        e.preventDefault();
+        void handleApplyOp({ type: "clip.duplicate", clipId: selectedClip.id }, "clip_duplicate");
+      } else if (e.key.toLowerCase() === "s" && !e.metaKey && !e.ctrlKey && selectedClip) {
+        if (
+          currentFrame > selectedClip.fromFrame + 2 &&
+          currentFrame < selectedClip.fromFrame + selectedClip.durationInFrames - 2
+        ) {
+          e.preventDefault();
+          void handleApplyOp(
+            { type: "clip.split", clipId: selectedClip.id, atFrame: currentFrame },
+            "clip_split",
+          );
+        }
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && !selectedClip.locked) {
+        e.preventDefault();
+        void handleApplyOp({ type: "clip.delete", clipId: selectedClip.id }, "clip_delete");
+        setSelectedClipId(null);
       } else if (e.code === "Space") {
         e.preventDefault();
         if (isPlaying) playerRef.current?.pause();
@@ -231,16 +261,60 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [currentFrame, handleRedo, handleUndo, isPlaying, project, seekTo]);
+  }, [
+    currentFrame,
+    handleApplyOp,
+    handleRedo,
+    handleUndo,
+    isPlaying,
+    pickingCoords,
+    project,
+    seekTo,
+    selectedClip,
+  ]);
 
-  const selectedClip: Clip | null = useMemo(() => {
-    if (!project || !selectedClipId) return null;
-    for (const track of project.tracks) {
-      const found = track.clips.find((c) => c.id === selectedClipId);
-      if (found) return found;
+  const handleCloneProject = async () => {
+    if (!project) return;
+    const res = await studioApi.cloneProject(project.id);
+    const list = await studioApi.listProjects();
+    setProjects(list.projects);
+    setSelectedClipId(null);
+    await loadProject(res.project.id);
+    flashToast(`已克隆工程「${res.project.name}」`, "info");
+  };
+
+  const handleDeleteProject = async () => {
+    if (!project) return;
+    if (!window.confirm(`确定要永久删除工程「${project.name}」吗？`)) return;
+    await studioApi.deleteProject(project.id);
+    setSelectedClipId(null);
+    await bootstrap();
+    flashToast("已删除工程", "info");
+  };
+
+  const handleExportJson = () => {
+    if (!project) return;
+    const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.id}-v${project.version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJson = async (raw: unknown) => {
+    try {
+      const res = await studioApi.importProject(raw);
+      const list = await studioApi.listProjects();
+      setProjects(list.projects);
+      setSelectedClipId(null);
+      await loadProject(res.project.id);
+      flashToast(`已导入工程「${res.project.name}」`, "info");
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : "导入失败", "error");
     }
-    return null;
-  }, [project, selectedClipId]);
+  };
 
   const handleCreateProject = async (opts: {
     name: string;
@@ -458,6 +532,37 @@ export const App: React.FC = () => {
                       <div className="absolute inset-[10%] border border-dashed border-amber-400/45" />
                     </div>
                   )}
+
+                  {pickingCoords && selectedClip && (
+                    <div
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const xPct = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+                        const yPct = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+                        void handleApplyOp(
+                          {
+                            type: "clip.update",
+                            clipId: selectedClip.id,
+                            patch: {
+                              props: {
+                                ...selectedClip.props,
+                                targetXPercent: Math.max(5, Math.min(95, xPct)),
+                                targetYPercent: Math.max(5, Math.min(95, yPct)),
+                              },
+                            },
+                          },
+                          "canvas_pick_coords",
+                        );
+                        setPickingCoords(false);
+                        flashToast(`已拾取聚光坐标：X=${xPct}%，Y=${yPct}%`, "info");
+                      }}
+                      className="absolute inset-0 z-40 cursor-crosshair bg-cyan-500/10 border-2 border-cyan-400 flex items-start justify-center pt-3"
+                    >
+                      <span className="px-3 py-1 rounded-full bg-slate-950/90 border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-lg">
+                        点击画布任意位置拾取聚光中心坐标（按 ESC 取消）
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {toast && (
@@ -549,8 +654,17 @@ export const App: React.FC = () => {
             <InspectorPanel
               project={project}
               selectedClip={selectedClip}
+              pickingCoords={pickingCoords}
+              onTogglePickCoords={() => setPickingCoords((v) => !v)}
               onApplyOp={handleApplyOp}
-              onClearSelection={() => setSelectedClipId(null)}
+              onClearSelection={() => {
+                setSelectedClipId(null);
+                setPickingCoords(false);
+              }}
+              onCloneProject={() => void handleCloneProject()}
+              onDeleteProject={() => void handleDeleteProject()}
+              onExportJson={handleExportJson}
+              onImportJson={(raw) => void handleImportJson(raw)}
             />
           </div>
 

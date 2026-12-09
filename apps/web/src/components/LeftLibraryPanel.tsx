@@ -46,6 +46,8 @@ const TOOL_LABELS: Record<string, string> = {
   track_toggle_muted: "轨道静音切换",
   track_add: "新增轨道",
   clip_delete: "删除片段",
+  clip_split: "切割片段",
+  clip_duplicate: "复制片段",
   asset_upload: "上传素材",
   asset_chunk_upload: "分片上传素材",
   asset_import_url: "导入远程素材",
@@ -63,6 +65,60 @@ const CATEGORIES: Array<{ id: "all" | CardCategory; label: string }> = [
   { id: "product", label: "产品" },
   { id: "data", label: "数据" },
 ];
+
+const CATEGORY_ACCENT: Record<CardCategory, [string, string]> = {
+  general: ["#6366f1", "#22d3ee"],
+  "talking-head": ["#ec4899", "#8b5cf6"],
+  product: ["#3b82f6", "#06b6d4"],
+  data: ["#10b981", "#22d3ee"],
+};
+
+const CardMiniThumb: React.FC<{ card: MotionCardDefinition }> = ({ card }) => {
+  const [c1, c2] = CATEGORY_ACCENT[card.category];
+  return (
+    <div
+      className="h-12 w-full rounded-md border border-white/10 overflow-hidden relative flex items-center justify-center mb-2"
+      style={{
+        background: `radial-gradient(circle at 20% 25%, ${c1}38 0%, transparent 60%), radial-gradient(circle at 85% 80%, ${c2}30 0%, transparent 58%), #090c14`,
+      }}
+    >
+      {card.category === "data" ? (
+        <div className="flex items-end gap-1.5 h-7">
+          <div className="w-2.5 h-3 rounded-t bg-slate-500/50" />
+          <div className="w-2.5 h-5 rounded-t bg-slate-400/60" />
+          <div className="w-2.5 h-7 rounded-t" style={{ background: `linear-gradient(180deg, ${c2}, ${c1})` }} />
+          <div className="w-2.5 h-4 rounded-t bg-slate-500/50" />
+        </div>
+      ) : card.category === "product" ? (
+        <div className="w-20 h-8 rounded border border-white/20 bg-slate-900/90 p-1 flex flex-col gap-1">
+          <div className="flex gap-0.5">
+            <span className="w-1 h-1 rounded-full bg-rose-400" />
+            <span className="w-1 h-1 rounded-full bg-amber-400" />
+            <span className="w-1 h-1 rounded-full bg-emerald-400" />
+          </div>
+          <div className="flex-1 rounded-sm" style={{ background: `linear-gradient(90deg, ${c1}55, ${c2}33)` }} />
+        </div>
+      ) : card.category === "talking-head" ? (
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-full border-2" style={{ borderColor: c1, backgroundColor: `${c2}33` }} />
+          <div className="space-y-1">
+            <div className="w-14 h-1.5 rounded bg-white/70" />
+            <div className="w-10 h-1 rounded bg-white/30" />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-1">
+          <div className="w-8 h-1 rounded-full" style={{ background: `linear-gradient(90deg, ${c1}, ${c2})` }} />
+          <div className="w-16 h-2 rounded bg-white/80" />
+          <div className="w-11 h-1 rounded bg-white/30" />
+        </div>
+      )}
+      <span className="absolute right-1.5 bottom-1 text-[9px] font-mono opacity-60">
+        {card.recommendedDurationSec}s
+      </span>
+    </div>
+  );
+};
 
 export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
   project,
@@ -219,7 +275,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索 14 张内置动效卡..."
+                placeholder={`搜索 ${CARD_CATALOG.length} 张内置动效卡...`}
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-md border text-xs"
                 style={{
                   backgroundColor: "var(--studio-bg)",
@@ -254,6 +310,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                   borderColor: "var(--studio-border)",
                 }}
               >
+                <CardMiniThumb card={card} />
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0" title={`卡片 ID: ${card.id}`}>
                     <div className="text-xs font-semibold truncate">{card.name}</div>

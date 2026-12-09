@@ -254,6 +254,27 @@ async function main() {
     return { ok: true };
   });
 
+  app.post("/api/v1/projects/:id/clone", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { name?: string };
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    const cloned = store.cloneProject(id, body.name, actor);
+    if (!cloned) return reply.code(404).send({ error: "Project not found" });
+    hub.broadcastProject(cloned);
+    return reply.code(201).send({ project: cloned });
+  });
+
+  app.post("/api/v1/projects/import", async (request, reply) => {
+    try {
+      const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+      const project = store.importProject(request.body, actor);
+      hub.broadcastProject(project);
+      return reply.code(201).send({ project });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/v1/projects/:id/operations", async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as {

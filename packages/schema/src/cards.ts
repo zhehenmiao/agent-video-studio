@@ -470,6 +470,311 @@ export const CARD_CATALOG: MotionCardDefinition[] = [
       { key: "accentColor", label: "右栏强调色", type: "color", description: "推荐侧高亮颜色" },
     ],
   },
+
+  // ── 5. 高阶电影感新卡 (10) + 零编译自定义沙箱逃生舱 (1) ─────────────────
+  {
+    id: "webpage-scroll-tour",
+    name: "网页长图滚动巡游",
+    category: "product",
+    description: "像手持摄影机一样匀速滚过全页长截图，在关键停靠点自动缓速展示，告别死板贴图。",
+    recommendedDurationSec: 6,
+    tags: ["webpage", "scroll", "tour", "网页", "长图", "滚动"],
+    defaultProps: {
+      assetId: "",
+      title: "全页长图滚动巡游",
+      url: "https://example.com/docs",
+      startScrollPct: 0,
+      endScrollPct: 68,
+      pauseMiddle: true,
+      accentColor: "#6366f1",
+    },
+    fields: [
+      { key: "assetId", label: "全页长截图素材", type: "asset", assetKind: "image", description: "Playwright 2x 全页长图" },
+      { key: "title", label: "顶部胶囊标题", type: "text", description: "浮动在窗口上方的镜头说明" },
+      { key: "url", label: "浏览器地址", type: "text", description: "窗口地址栏显示的链接" },
+      { key: "startScrollPct", label: "起始滚动位置（%）", type: "number", description: "0–90%", min: 0, max: 90, step: 2 },
+      { key: "endScrollPct", label: "结束滚动位置（%）", type: "number", description: "0–95%", min: 0, max: 95, step: 2 },
+      { key: "pauseMiddle", label: "中段停顿呼吸", type: "boolean", description: "在滚到一半时停靠 1 秒方便阅读" },
+      { key: "accentColor", label: "强调色", type: "color", description: "边框与胶囊强调色" },
+    ],
+  },
+  {
+    id: "highlighter-annotation",
+    name: "荧光笔高亮 / 手绘圈注",
+    category: "talking-head",
+    description: "大号阅读文本卡片，带真实荧光笔横扫高亮或手绘红圈/下划线动态勾勒重点词。",
+    recommendedDurationSec: 4.5,
+    tags: ["highlight", "scribble", "underline", "荧光笔", "圈注", "手绘"],
+    defaultProps: {
+      kicker: "重点标注",
+      sentence: "真正让视频有电影感的不是炫技特效，而是信息落定后的呼吸节奏。",
+      targetPhrase: "信息落定后的呼吸节奏",
+      styleMode: "highlighter",
+      accentColor: "#facc15",
+    },
+    fields: [
+      { key: "kicker", label: "顶部眉标", type: "text", description: "小分类标签" },
+      { key: "sentence", label: "完整句子", type: "textarea", description: "展示在卡片中的核心段落" },
+      { key: "targetPhrase", label: "要标注的重点词", type: "text", description: "必须完整出现在上方句子中" },
+      {
+        key: "styleMode",
+        label: "标注样式",
+        type: "select",
+        description: "荧光笔 / 手绘圆圈 / 手绘下划线",
+        options: [
+          { label: "荧光笔横扫", value: "highlighter" },
+          { label: "手绘椭圆圈注", value: "circle" },
+          { label: "手绘波浪下划线", value: "underline" },
+        ],
+      },
+      { key: "accentColor", label: "笔触颜色", type: "color", description: "荧光笔或墨水颜色" },
+    ],
+  },
+  {
+    id: "card-wall-3d",
+    name: "3D 立体滚动卡片墙",
+    category: "product",
+    description: "斜视角 3D 透视多列无限滚动卡片墙，适合展示生态矩阵、用户评价或功能合集。",
+    recommendedDurationSec: 5,
+    tags: ["3d", "wall", "ticker", "卡片墙", "矩阵"],
+    defaultProps: {
+      heading: "开放生态 · 全协议兼容",
+      accentColor: "#6366f1",
+      speed: 1,
+      cards: [
+        { tag: "MCP", title: "Claude Code", desc: "Streamable HTTP 直连" },
+        { tag: "MCP", title: "Antigravity", desc: "自动发现 23 个视频工具" },
+        { tag: "MCP", title: "Cursor", desc: "自然语言编排时间轴" },
+        { tag: "TTS", title: "BreezeBlue", desc: "语音克隆与中文语气词" },
+        { tag: "TTS", title: "Edge-TTS", desc: "免 Key 字级时间戳对齐" },
+        { tag: "4K", title: "本机 Worker", desc: "32 核满速 4K 渲染回传" },
+      ],
+    },
+    fields: [
+      { key: "heading", label: "居中浮层标题", type: "text", description: "叠在 3D 墙前方的核心标题" },
+      { key: "accentColor", label: "强调色", type: "color", description: "标签与边框高亮色" },
+      { key: "speed", label: "滚动速度", type: "number", description: "0.3 到 3 倍速", min: 0.3, max: 3, step: 0.1 },
+      { key: "cards", label: "墙面卡片数据（JSON）", type: "json", description: "数组：{ tag, title, desc }" },
+    ],
+  },
+  {
+    id: "code-terminal-typer",
+    name: "代码打字机终端",
+    category: "product",
+    description: "macOS 风格深色终端，逐字打出命令并依次弹出彩色执行日志，开发者产品宣传必备。",
+    recommendedDurationSec: 5,
+    tags: ["code", "terminal", "cli", "代码", "终端", "打字机"],
+    defaultProps: {
+      title: "bash — agent-video-studio",
+      command: "docker compose up -d --build && npm run worker",
+      outputLines: [
+        "✓ Fastify API + MCP Server listening on :3000",
+        "✓ Local 4K Worker connected (3840x2160 CRF 18)",
+        "✓ Rendered launch-demo-4k.mp4 in 14.2s",
+      ],
+      accentColor: "#22d3ee",
+    },
+    fields: [
+      { key: "title", label: "终端标题栏", type: "text", description: "窗口顶部文字" },
+      { key: "command", label: "输入命令", type: "text", description: "带打字机效果逐字打出的命令" },
+      { key: "outputLines", label: "执行输出行（JSON）", type: "json", description: "命令打完后逐行弹出的字符串数组" },
+      { key: "accentColor", label: "光标与高亮色", type: "color", description: "命令提示符与光标颜色" },
+    ],
+  },
+  {
+    id: "timeline-milestone",
+    name: "发展轴 / 里程碑时间线",
+    category: "data",
+    description: "横向流光进度线串联 3–5 个关键节点，逐个点亮呈现演进历程或工作流步骤。",
+    recommendedDurationSec: 5,
+    tags: ["timeline", "roadmap", "steps", "里程碑", "流程"],
+    defaultProps: {
+      heading: "四步完成 AI 自动化成片",
+      accentColor: "#6366f1",
+      steps: [
+        { step: "01", title: "意图拆解", desc: "Agent 读取脚本与素材清单" },
+        { step: "02", title: "多轨编排", desc: "批量写入动效卡与字级字幕" },
+        { step: "03", title: "视觉自检", desc: "抽帧拼图排查遮挡与排版" },
+        { step: "04", title: "4K 交付", desc: "本机 Worker 满速渲染出片" },
+      ],
+    },
+    fields: [
+      { key: "heading", label: "主标题", type: "text", description: "流程/历程标题" },
+      { key: "accentColor", label: "进度线强调色", type: "color", description: "连线与节点发光色" },
+      { key: "steps", label: "节点数组（JSON）", type: "json", description: "3–5 项：{ step, title, desc }" },
+    ],
+  },
+  {
+    id: "donut-metric-ring",
+    name: "环形占比 / 进度图",
+    category: "data",
+    description: "SVG 平滑弹性描边圆环 + 中心等宽滚动百分比 + 右侧多维图例说明。",
+    recommendedDurationSec: 4,
+    tags: ["donut", "ring", "pie", "环形图", "占比", "数据"],
+    defaultProps: {
+      title: "4K 自动化制作时间占比",
+      percentage: 86,
+      centerLabel: "时间节省",
+      accentColor: "#22d3ee",
+      details: [
+        { label: "AI 自动搭建粗剪与字幕", value: "86%" },
+        { label: "人工在网页锁定微调", value: "10%" },
+        { label: "本机 4K 渲染导出", value: "4%" },
+      ],
+    },
+    fields: [
+      { key: "title", label: "图表标题", type: "text", description: "主标题" },
+      { key: "percentage", label: "主环百分比（0–100）", type: "number", description: "圆环填充进度", min: 0, max: 100, step: 1 },
+      { key: "centerLabel", label: "环内副标", type: "text", description: "百分比下方短词" },
+      { key: "accentColor", label: "圆环强调色", type: "color", description: "进度环高亮色" },
+      { key: "details", label: "右侧明细（JSON）", type: "json", description: "数组：{ label, value }" },
+    ],
+  },
+  {
+    id: "split-screen-dual",
+    name: "双画面 60/40 分屏讲解",
+    category: "talking-head",
+    description: "左侧展示产品截图或实拍视频，右侧呈现结构化要点清单，经典科普/测评布局。",
+    recommendedDurationSec: 5,
+    tags: ["split", "layout", "explainer", "分屏", "科普", "讲解"],
+    defaultProps: {
+      assetId: "",
+      tag: "核心拆解",
+      title: "为什么选择混合编排架构",
+      bullets: [
+        "网页端实时预览零服务器 CPU 占用",
+        "所有参数与轨道均支持人工一键防覆盖锁",
+        "本机 32 核直接承担 4K 高码率渲染",
+      ],
+      accentColor: "#6366f1",
+    },
+    fields: [
+      { key: "assetId", label: "左侧媒体素材（图片/视频）", type: "asset", assetKind: "image", description: "留空时显示内置界面示意" },
+      { key: "tag", label: "右侧小标签", type: "text", description: "分类标签" },
+      { key: "title", label: "右侧标题", type: "text", description: "要点主标题" },
+      { key: "bullets", label: "右侧要点列表（JSON）", type: "json", description: "字符串数组" },
+      { key: "accentColor", label: "强调色", type: "color", description: "序号点与边框色" },
+    ],
+  },
+  {
+    id: "chat-bubble-dialog",
+    name: "AI 对话气泡弹出",
+    category: "talking-head",
+    description: "模拟微信 / AI 助手真实聊天界面，消息气泡按时间错峰弹出，生动演示对话场景。",
+    recommendedDurationSec: 5,
+    tags: ["chat", "dialog", "message", "对话", "气泡", "微信"],
+    defaultProps: {
+      header: "Agent 导演对话演示",
+      accentColor: "#6366f1",
+      messages: [
+        { role: "user", text: "帮我做一条 15 秒 4K 产品宣传片，突出实时同步和剪映导出。" },
+        { role: "assistant", text: "收到！已通过 MCP 创建工程，并自动编排 4 个动效镜头与同步字幕。" },
+        { role: "user", text: "第 2 幕标题我手动微调并锁定了，帮我直接渲 4K 吧！" },
+        { role: "assistant", text: "已避开锁定片段，本机 4K Worker 正在渲染中…" },
+      ],
+    },
+    fields: [
+      { key: "header", label: "窗口顶部标题", type: "text", description: "聊天窗名称" },
+      { key: "accentColor", label: "助手气泡强调色", type: "color", description: "发送侧高亮颜色" },
+      { key: "messages", label: "对话消息（JSON）", type: "json", description: "数组：{ role: 'user'|'assistant', text }" },
+    ],
+  },
+  {
+    id: "audio-spectrum-bars",
+    name: "律动音频频谱条",
+    category: "general",
+    description: "确定性多频段跳动可视化频谱条，搭配播客口播或 BGM 背景极具律动感。",
+    recommendedDurationSec: 6,
+    tags: ["audio", "spectrum", "visualizer", "频谱", "播客", "音乐"],
+    defaultProps: {
+      label: "正在播报 · 声浪可视化",
+      barCount: 36,
+      position: "bottom",
+      accentColor: "#22d3ee",
+      intensity: 1,
+    },
+    fields: [
+      { key: "label", label: "左侧小标签", type: "text", description: "可选状态文字" },
+      { key: "barCount", label: "频谱柱数量", type: "number", description: "12–64 根", min: 12, max: 64, step: 4 },
+      {
+        key: "position",
+        label: "布局位置",
+        type: "select",
+        description: "居中或底部悬浮",
+        options: [
+          { label: "底部声浪条", value: "bottom" },
+          { label: "画面居中主视觉", value: "center" },
+        ],
+      },
+      { key: "accentColor", label: "频谱主色", type: "color", description: "声浪渐变色" },
+      { key: "intensity", label: "跳动幅度", type: "number", description: "0.3 到 2.0", min: 0.3, max: 2, step: 0.1 },
+    ],
+  },
+  {
+    id: "outro-cta-card",
+    name: "电影感片尾关注引导卡",
+    category: "general",
+    description: "收尾定格卡片，含品牌徽标、核心口号、网址/社交账号胶囊与呼吸光环。",
+    recommendedDurationSec: 4,
+    tags: ["outro", "cta", "ending", "片尾", "关注", "一键三连"],
+    defaultProps: {
+      brandMark: "AV",
+      headline: "立即体验 Agent 视频制作台",
+      ctaText: "点赞 · 关注 · 获取开源地址",
+      handle: "github.com/zhehenmiao/agent-video-studio",
+      accentColor: "#6366f1",
+    },
+    fields: [
+      { key: "brandMark", label: "徽标文字（1–3字）", type: "text", description: "圆角图标内的缩写" },
+      { key: "headline", label: "收尾主口号", type: "text", description: "大标题文案" },
+      { key: "ctaText", label: "行动引导按钮", type: "text", description: "高亮胶囊文字" },
+      { key: "handle", label: "网址 / 社交账号", type: "text", description: "底部等宽地址栏" },
+      { key: "accentColor", label: "品牌强调色", type: "color", description: "徽标与光晕主色" },
+    ],
+  },
+  {
+    id: "custom-html-card",
+    name: "自定义 HTML/SVG 沙箱卡",
+    category: "general",
+    description:
+      "零编译逃生舱：支持 Agent 传入 HTML/CSS/SVG 与 {{progress}}/{{frame}} 插值或帧函数，秒级实时预览且兼容 4K 渲染。",
+    recommendedDurationSec: 4,
+    tags: ["custom", "html", "svg", "sandbox", "自定义", "逃生舱"],
+    defaultProps: {
+      html: `<div class="box">
+  <div class="tag">CUSTOM SANDBOX · F{{frame}}</div>
+  <h1>自定义 HTML / SVG 零编译渲染</h1>
+  <div class="bar"><div class="fill" style="width: {{progressPct}}%"></div></div>
+</div>`,
+      css: `.box {
+  width: 1120px; padding: 56px 64px; border-radius: 28px;
+  background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(34,211,238,0.45);
+  box-shadow: 0 32px 90px rgba(0,0,0,0.55); font-family: Inter, sans-serif; color: #f8fafc;
+}
+.tag { font-family: monospace; color: #22d3ee; font-size: 20px; letter-spacing: 0.16em; margin-bottom: 18px; }
+h1 { margin: 0 0 28px; font-size: 56px; font-weight: 800; }
+.bar { height: 14px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.fill { height: 100%; background: linear-gradient(90deg, #6366f1, #22d3ee); }`,
+      renderScript: "",
+      customData: {},
+    },
+    fields: [
+      {
+        key: "html",
+        label: "HTML / SVG 模板",
+        type: "textarea",
+        description: "支持 {{frame}}、{{fps}}、{{sec}}、{{progress}}、{{progressPct}}、{{width}}、{{height}}",
+      },
+      { key: "css", label: "Scoped CSS 样式", type: "textarea", description: "作用于当前自定义卡片容器" },
+      {
+        key: "renderScript",
+        label: "帧渲染脚本（可选 JS 函数体）",
+        type: "textarea",
+        description: "入参 (frame, fps, durationInFrames, progress, width, height, data)，返回 HTML 字符串",
+      },
+      { key: "customData", label: "传入数据（JSON）", type: "json", description: "供 renderScript 读取的 data 对象" },
+    ],
+  },
 ];
 
 export const CARD_MAP: Record<string, MotionCardDefinition> = Object.fromEntries(
