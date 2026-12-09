@@ -1,0 +1,483 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  CARD_CATALOG,
+  getCardDefinition,
+  TimelineCommandError,
+  TimelineOperation,
+  TimelineOperationSchema,
+} from "@studio/schema";
+import type { StudioStore } from "./db.js";
+import type { RealtimeHub } from "./hub.js";
+import type { RenderQueue } from "./render-queue.js";
+import { config } from "./config.js";
+
+function ok(data: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+  };
+}
+
+function fail(err: unknown) {
+  const payload =
+    err instanceof TimelineCommandError
+      ? { error: err.message, code: err.code }
+      : { error: err instanceof Error ? err.message : String(err) };
+  return {
+    isError: true,
+    content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+export function createStudioMcpServer(deps: {
+  store: StudioStore;
+  hub: RealtimeHub;
+  renderQueue: RenderQueue;
+  importUrlAsset: (projectId: string, url: string, name?: string) => Promise<unknown>;
+}) {
+  const { store, hub, renderQueue, importUrlAsset } = deps;
+
+  const server = new McpServer({
+    name: "agent-video-studio",
+    version: "0.1.0",
+  });
+
+  const applyAgentOp = (projectId: string, op: TimelineOperation, toolName: string) => {
+    const result = store.applyOperation(projectId, op, "agent", toolName);
+    hub.broadcastProject(result.project, result.entry);
+    return result;
+  };
+
+  // ── Projects ────────────────────────────────────────────────────────────
+  server.tool("project_list", "List all video projects on this Studio server.", {}, async () =>
+    ok({ projects: store.listProjects(), webUrl: config.publicBaseUrl }),
+  );
+
+  server.tool(
+    "project_create",
+    "Create a new video project (blank or launch demo template).",
+    {
+      name: z.string().min(1),
+      template: z.enum(["blank", "demo"]).optional(),
+      width: z.number().int().min(320).max(3840).optional(),
+      height: z.number().int().min(320).max(3840).optional(),
+      fps: z.number().int().min(15).max(60).optional(),
+      durationInFrames: z.number().int().min(30).max(108000).optional(),
+    },
+    async (args) => {
+      try {
+        const project = store.createProject(args, "agent");
+        hub.broadcastProject(project);
+        return ok({
+          project,
+          previewUrl: `${config.publicBaseUrl}/?project=${project.id}`,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "project_get",
+    "Fetch the full TimelineProject JSON for a given projectId.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const project = store.getProject(projectId);
+      if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+      return ok({ project, previewUrl: `${config.publicBaseUrl}/?project=${project.id}` });
+    },
+  );
+
+  server.tool(
+    "project_update_meta",
+    "Update project name, dimensions, fps, durationInFrames, or theme tokens.",
+    {
+      projectId: z.string().min(1),
+      name: z.string().min(1).optional(),
+      description: z.string().optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      fps: z.number().int().optional(),
+      durationInFrames: z.number().int().optional(),
+      theme: z.record(z.unknown()).optional(),
+    },
+    async ({ projectId, name, description, width, height, fps, durationInFrames, theme }) => {
+      try {
+        const res = applyAgentOp(
+          projectId,
+          {
+            type: "project.updateMeta",
+            name,
+            description,
+            meta: {
+              ...(width !== undefined ? { width } : {}),
+              ...(height !== undefined ? { height } : {}),
+              ...(fps !== undefined ? { fps } : {}),
+              ...(durationInFrames !== undefined ? { durationInFrames } : {}),
+              ...(theme ? { theme: theme as never } : {}),
+            },
+          },
+          "project_update_meta",
+        );
+        return ok({ version: res.project.version, meta: res.project.meta, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── Catalog ─────────────────────────────────────────────────────────────
+  server.tool(
+    "catalog_list_cards",
+    "List all built-in motion cards, categories, tags, and default props.",
+    {
+      category: z.enum(["general", "talking-head", "product", "data"]).optional(),
+    },
+    async ({ category }) => {
+      const cards = category
+        ? CARD_CATALOG.filter((c) => c.category === category)
+        : CARD_CATALOG;
+      return ok({
+        count: cards.length,
+        cards: cards.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: c.category,
+          description: c.description,
+          recommendedDurationSec: c.recommendedDurationSec,
+          tags: c.tags,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "catalog_get_card_schema",
+    "Get exact props fields and defaults for a specific motion cardId.",
+    { cardId: z.string().min(1) },
+    async ({ cardId }) => {
+      const def = getCardDefinition(cardId);
+      if (!def) return fail(new Error(`Unknown cardId "${cardId}".`));
+      return ok(def);
+    },
+  );
+
+  // ── Tracks & Clips ──────────────────────────────────────────────────────
+  server.tool(
+    "track_upsert",
+    "Create or update a timeline track (backdrop, video, motion, subtitle, audio).",
+    {
+      projectId: z.string().min(1),
+      id: z.string().min(1),
+      type: z.enum(["backdrop", "video", "motion", "subtitle", "audio"]),
+      name: z.string().min(1),
+      index: z.number().int().min(0).optional(),
+    },
+    async ({ projectId, id, type, name, index }) => {
+      try {
+        const res = applyAgentOp(
+          projectId,
+          { type: "track.upsert", track: { id, type, name }, index },
+          "track_upsert",
+        );
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "track_delete",
+    "Delete an unlocked track by trackId.",
+    { projectId: z.string().min(1), trackId: z.string().min(1) },
+    async ({ projectId, trackId }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "track.delete", trackId }, "track_delete");
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "clip_add",
+    "Add a motion-card, video, image, audio, or subtitle-block clip onto an unlocked track.",
+    {
+      projectId: z.string().min(1),
+      trackId: z.string().min(1),
+      name: z.string().min(1),
+      kind: z.enum(["motion-card", "video", "image", "audio", "subtitle-block"]),
+      fromFrame: z.number().int().min(0),
+      durationInFrames: z.number().int().min(1),
+      cardId: z.string().optional(),
+      assetId: z.string().optional(),
+      props: z.record(z.unknown()).optional(),
+      transitionIn: z
+        .object({
+          type: z.enum(["none", "fade", "slide-up", "slide-left", "zoom", "wipe"]),
+          durationInFrames: z.number().int().min(0).max(90),
+        })
+        .optional(),
+      transitionOut: z
+        .object({
+          type: z.enum(["none", "fade", "slide-up", "slide-left", "zoom", "wipe"]),
+          durationInFrames: z.number().int().min(0).max(90),
+        })
+        .optional(),
+    },
+    async ({ projectId, trackId, ...clip }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "clip.add", trackId, clip }, "clip_add");
+        return ok({
+          version: res.project.version,
+          summary: res.entry.summary,
+          durationInFrames: res.project.meta.durationInFrames,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "clip_update",
+    "Update timing, props, transitions, or track of an unlocked clip.",
+    {
+      projectId: z.string().min(1),
+      clipId: z.string().min(1),
+      targetTrackId: z.string().optional(),
+      patch: z.record(z.unknown()),
+    },
+    async ({ projectId, clipId, targetTrackId, patch }) => {
+      try {
+        const res = applyAgentOp(
+          projectId,
+          { type: "clip.update", clipId, targetTrackId, patch: patch as never },
+          "clip_update",
+        );
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "clip_delete",
+    "Delete an unlocked clip by clipId.",
+    { projectId: z.string().min(1), clipId: z.string().min(1) },
+    async ({ projectId, clipId }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "clip.delete", clipId }, "clip_delete");
+        return ok({ version: res.project.version, summary: res.entry.summary });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "timeline_batch_apply",
+    "Atomically apply multiple timeline operations in one versioned transaction (all succeed or all roll back).",
+    {
+      projectId: z.string().min(1),
+      operations: z.array(z.record(z.unknown())).min(1).max(100),
+    },
+    async ({ projectId, operations }) => {
+      try {
+        const parsed = TimelineOperationSchema.parse({
+          type: "batch",
+          operations,
+        });
+        const res = applyAgentOp(projectId, parsed, "timeline_batch_apply");
+        return ok({
+          version: res.project.version,
+          summary: res.entry.summary,
+          durationInFrames: res.project.meta.durationInFrames,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "captions_set",
+    "Set word-level timestamp captions on a project (drives word-sync-subtitles card).",
+    {
+      projectId: z.string().min(1),
+      captions: z.array(
+        z.object({
+          text: z.string(),
+          startMs: z.number().nonnegative(),
+          endMs: z.number().nonnegative(),
+          highlight: z.boolean().optional(),
+        }),
+      ),
+    },
+    async ({ projectId, captions }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "captions.set", captions }, "captions_set");
+        return ok({ version: res.project.version, count: captions.length });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "markers_set",
+    "Set chapter, beat, or cue markers on the project timeline.",
+    {
+      projectId: z.string().min(1),
+      markers: z.array(
+        z.object({
+          id: z.string().min(1),
+          frame: z.number().int().nonnegative(),
+          label: z.string(),
+          kind: z.enum(["beat", "chapter", "cue"]).default("cue"),
+          color: z.string().optional(),
+        }),
+      ),
+    },
+    async ({ projectId, markers }) => {
+      try {
+        const res = applyAgentOp(projectId, { type: "markers.set", markers }, "markers_set");
+        return ok({ version: res.project.version, count: markers.length });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── History ─────────────────────────────────────────────────────────────
+  server.tool(
+    "history_list",
+    "List recent human and agent edits for a project.",
+    { projectId: z.string().min(1), limit: z.number().int().min(1).max(100).optional() },
+    async ({ projectId, limit }) => ok({ entries: store.listHistory(projectId, limit ?? 30) }),
+  );
+
+  server.tool(
+    "history_undo",
+    "Undo the latest change on a project.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const restored = store.stepHistory(projectId, "undo");
+      if (!restored) return fail(new Error(`Project "${projectId}" not found.`));
+      hub.broadcastProject(restored);
+      return ok({ version: restored.version });
+    },
+  );
+
+  server.tool(
+    "history_redo",
+    "Redo a previously undone change on a project.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const restored = store.stepHistory(projectId, "redo");
+      if (!restored) return fail(new Error(`Project "${projectId}" not found.`));
+      hub.broadcastProject(restored);
+      return ok({ version: restored.version });
+    },
+  );
+
+  // ── Assets ──────────────────────────────────────────────────────────────
+  server.tool(
+    "asset_list",
+    "List all registered media assets on a project.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const project = store.getProject(projectId);
+      if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+      return ok({ assets: Object.values(project.assets) });
+    },
+  );
+
+  server.tool(
+    "asset_import_url",
+    "Have the Studio server download a remote image/video/audio URL directly into project assets (bypasses Cloudflare 100MB upload cap).",
+    {
+      projectId: z.string().min(1),
+      url: z.string().url(),
+      name: z.string().optional(),
+    },
+    async ({ projectId, url, name }) => {
+      try {
+        const asset = await importUrlAsset(projectId, url, name);
+        return ok({ asset });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── Visual QA & Async Render ────────────────────────────────────────────
+  server.tool(
+    "qa_render_still",
+    "Queue a fast single-frame PNG render for visual inspection (async, poll render_status).",
+    { projectId: z.string().min(1), frame: z.number().int().min(0) },
+    async ({ projectId, frame }) => {
+      try {
+        const job = renderQueue.enqueue(projectId, "still", { frame });
+        return ok({ job });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "qa_render_contact_sheet",
+    "Queue a multi-frame contact sheet (up to 8 frames) so the agent can visually audit pacing, layout, and typography.",
+    {
+      projectId: z.string().min(1),
+      count: z.number().int().min(2).max(8).optional(),
+      frames: z.array(z.number().int().min(0)).max(8).optional(),
+    },
+    async ({ projectId, count, frames }) => {
+      try {
+        const job = renderQueue.enqueue(projectId, "contact-sheet", {
+          count: count ?? 8,
+          ...(frames ? { frames } : {}),
+        });
+        return ok({ job });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "render_mp4",
+    "Queue a full H.264 MP4 export in the server's serial render queue (returns immediately to avoid Cloudflare 100s timeout).",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      try {
+        const job = renderQueue.enqueue(projectId, "mp4", {});
+        return ok({ job });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "render_status",
+    "Check progress and output URL of a render or QA job.",
+    { jobId: z.string().min(1) },
+    async ({ jobId }) => {
+      const job = store.getRenderJob(jobId);
+      if (!job) return fail(new Error(`Render job "${jobId}" not found.`));
+      return ok({
+        job,
+        absoluteOutputUrl: job.outputUrl ? `${config.publicBaseUrl}${job.outputUrl}` : null,
+      });
+    },
+  );
+
+  return server;
+}

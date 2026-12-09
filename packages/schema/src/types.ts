@@ -1,0 +1,182 @@
+import { z } from "zod";
+
+export const ThemeTokensSchema = z.object({
+  mode: z.enum(["dark", "light"]).default("dark"),
+  bgColor: z.string().default("#090b10"),
+  surfaceColor: z.string().default("#131722"),
+  textColor: z.string().default("#f4f6fb"),
+  mutedTextColor: z.string().default("#94a3b8"),
+  accentColor: z.string().default("#6366f1"),
+  secondaryAccent: z.string().default("#22d3ee"),
+  fontHeading: z
+    .string()
+    .default("Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif"),
+  fontBody: z
+    .string()
+    .default("Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif"),
+  fontMono: z.string().default("'JetBrains Mono', ui-monospace, monospace"),
+  borderRadius: z.number().min(0).max(48).default(18),
+});
+
+export type ThemeTokens = z.infer<typeof ThemeTokensSchema>;
+
+export const MediaAssetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["video", "image", "audio"]),
+  url: z.string().min(1),
+  localPath: z.string().optional(),
+  mimeType: z.string().default("application/octet-stream"),
+  sizeBytes: z.number().nonnegative().default(0),
+  durationSec: z.number().nonnegative().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  createdAt: z.string(),
+});
+
+export type MediaAsset = z.infer<typeof MediaAssetSchema>;
+
+export const WordCaptionSchema = z.object({
+  text: z.string(),
+  startMs: z.number().nonnegative(),
+  endMs: z.number().nonnegative(),
+  highlight: z.boolean().optional(),
+});
+
+export type WordCaption = z.infer<typeof WordCaptionSchema>;
+
+export const TimelineMarkerSchema = z.object({
+  id: z.string().min(1),
+  frame: z.number().int().nonnegative(),
+  label: z.string(),
+  kind: z.enum(["beat", "chapter", "cue"]).default("cue"),
+  color: z.string().optional(),
+});
+
+export type TimelineMarker = z.infer<typeof TimelineMarkerSchema>;
+
+export const TransitionSpecSchema = z.object({
+  type: z
+    .enum(["none", "fade", "slide-up", "slide-left", "zoom", "wipe"])
+    .default("fade"),
+  durationInFrames: z.number().int().min(0).max(90).default(12),
+});
+
+export type TransitionSpec = z.infer<typeof TransitionSpecSchema>;
+
+export const ClipKindSchema = z.enum([
+  "motion-card",
+  "video",
+  "image",
+  "audio",
+  "subtitle-block",
+]);
+
+export type ClipKind = z.infer<typeof ClipKindSchema>;
+
+export const ClipSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  locked: z.boolean().default(false),
+  fromFrame: z.number().int().min(0),
+  durationInFrames: z.number().int().min(1),
+  kind: ClipKindSchema,
+  cardId: z.string().optional(),
+  assetId: z.string().optional(),
+  props: z.record(z.unknown()).default({}),
+  trimStartFrame: z.number().int().min(0).default(0),
+  volume: z.number().min(0).max(2).default(1),
+  opacity: z.number().min(0).max(1).default(1),
+  transitionIn: TransitionSpecSchema.optional(),
+  transitionOut: TransitionSpecSchema.optional(),
+});
+
+export type Clip = z.infer<typeof ClipSchema>;
+
+export const TrackTypeSchema = z.enum([
+  "backdrop",
+  "video",
+  "motion",
+  "subtitle",
+  "audio",
+]);
+
+export type TrackType = z.infer<typeof TrackTypeSchema>;
+
+export const TrackSchema = z.object({
+  id: z.string().min(1),
+  type: TrackTypeSchema,
+  name: z.string().min(1),
+  locked: z.boolean().default(false),
+  muted: z.boolean().default(false),
+  hidden: z.boolean().default(false),
+  clips: z.array(ClipSchema).default([]),
+});
+
+export type Track = z.infer<typeof TrackSchema>;
+
+export const ProjectMetaSchema = z.object({
+  width: z.number().int().min(320).max(3840).default(1920),
+  height: z.number().int().min(320).max(3840).default(1080),
+  fps: z.number().int().min(15).max(60).default(30),
+  durationInFrames: z.number().int().min(30).max(108000).default(450),
+  theme: ThemeTokensSchema.default({}),
+});
+
+export type ProjectMeta = z.infer<typeof ProjectMetaSchema>;
+
+export const TimelineProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  version: z.number().int().min(1).default(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  meta: ProjectMetaSchema,
+  assets: z.record(MediaAssetSchema).default({}),
+  tracks: z.array(TrackSchema).default([]),
+  captions: z.array(WordCaptionSchema).default([]),
+  markers: z.array(TimelineMarkerSchema).default([]),
+});
+
+export type TimelineProject = z.infer<typeof TimelineProjectSchema>;
+
+export const ActorSchema = z.enum(["human", "agent", "system"]);
+export type Actor = z.infer<typeof ActorSchema>;
+
+export const HistoryEntrySchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  version: z.number().int(),
+  actor: ActorSchema,
+  toolName: z.string(),
+  summary: z.string(),
+  createdAt: z.string(),
+});
+
+export type HistoryEntry = z.infer<typeof HistoryEntrySchema>;
+
+export const RenderJobStatusSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+]);
+
+export type RenderJobStatus = z.infer<typeof RenderJobStatusSchema>;
+
+export const RenderJobSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  kind: z.enum(["mp4", "still", "contact-sheet"]),
+  status: RenderJobStatusSchema,
+  progress: z.number().min(0).max(100),
+  outputPath: z.string().nullable(),
+  outputUrl: z.string().nullable(),
+  error: z.string().nullable(),
+  params: z.record(z.unknown()).default({}),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type RenderJob = z.infer<typeof RenderJobSchema>;

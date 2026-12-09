@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --studio-bg: #090b10;
+  --studio-panel: #10131c;
+  --studio-panel-2: #151a27;
+  --studio-border: rgba(255, 255, 255, 0.08);
+  --studio-text: #f1f5f9;
+  --studio-muted: #8b97ad;
+}
+
+.studio-light {
+  color-scheme: light;
+  --studio-bg: #f3f5fa;
+  --studio-panel: #ffffff;
+  --studio-panel-2: #eef2f8;
+  --studio-border: rgba(15, 23, 42, 0.11);
+  --studio-text: #0f172a;
+  --studio-muted: #5b677d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--studio-bg);
+  color: var(--studio-text);
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp custom scrollbars for timeline & side panels */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}

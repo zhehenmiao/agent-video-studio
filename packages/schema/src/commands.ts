@@ -1,0 +1,448 @@
+import { z } from "zod";
+import {
+  Actor,
+  ClipSchema,
+  MediaAssetSchema,
+  ProjectMetaSchema,
+  TimelineMarkerSchema,
+  TimelineProject,
+  TrackSchema,
+  WordCaptionSchema,
+} from "./types.js";
+import { getCardDefinition } from "./cards.js";
+
+export class TimelineCommandError extends Error {
+  readonly code:
+    | "TRACK_LOCKED"
+    | "CLIP_LOCKED"
+    | "TRACK_NOT_FOUND"
+    | "CLIP_NOT_FOUND"
+    | "INVALID_CARD"
+    | "VALIDATION_ERROR";
+
+  constructor(
+    code: TimelineCommandError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name = "TimelineCommandError";
+    this.code = code;
+  }
+}
+
+export const TimelineOperationSchema: z.ZodType<
+  TimelineOperation,
+  z.ZodTypeDef,
+  unknown
+> = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("project.updateMeta"),
+      name: z.string().min(1).optional(),
+      description: z.string().optional(),
+      meta: ProjectMetaSchema.deepPartial().optional(),
+    }),
+    z.object({
+      type: z.literal("track.upsert"),
+      track: TrackSchema.partial({ clips: true, locked: true, muted: true, hidden: true }),
+      index: z.number().int().min(0).optional(),
+    }),
+    z.object({
+      type: z.literal("track.update"),
+      trackId: z.string().min(1),
+      patch: z.object({
+        name: z.string().min(1).optional(),
+        muted: z.boolean().optional(),
+        hidden: z.boolean().optional(),
+        locked: z.boolean().optional(),
+      }),
+    }),
+    z.object({
+      type: z.literal("track.delete"),
+      trackId: z.string().min(1),
+    }),
+    z.object({
+      type: z.literal("clip.add"),
+      trackId: z.string().min(1),
+      clip: ClipSchema.partial({
+        id: true,
+        locked: true,
+        props: true,
+        trimStartFrame: true,
+        volume: true,
+        opacity: true,
+      }),
+    }),
+    z.object({
+      type: z.literal("clip.update"),
+      clipId: z.string().min(1),
+      targetTrackId: z.string().min(1).optional(),
+      patch: ClipSchema.partial().omit({ id: true }),
+    }),
+    z.object({
+      type: z.literal("clip.delete"),
+      clipId: z.string().min(1),
+    }),
+    z.object({
+      type: z.literal("asset.upsert"),
+      asset: MediaAssetSchema,
+    }),
+    z.object({
+      type: z.literal("asset.delete"),
+      assetId: z.string().min(1),
+    }),
+    z.object({
+      type: z.literal("captions.set"),
+      captions: z.array(WordCaptionSchema),
+    }),
+    z.object({
+      type: z.literal("markers.set"),
+      markers: z.array(TimelineMarkerSchema),
+    }),
+    z.object({
+      type: z.literal("batch"),
+      operations: z.array(TimelineOperationSchema).min(1).max(100),
+    }),
+  ]),
+);
+
+export type TimelineOperation =
+  | {
+      type: "project.updateMeta";
+      name?: string;
+      description?: string;
+      meta?: {
+        width?: number;
+        height?: number;
+        fps?: number;
+        durationInFrames?: number;
+        theme?: Partial<TimelineProject["meta"]["theme"]>;
+      };
+    }
+  | {
+      type: "track.upsert";
+      track: {
+        id: string;
+        type: TimelineProject["tracks"][number]["type"];
+        name: string;
+        locked?: boolean;
+        muted?: boolean;
+        hidden?: boolean;
+        clips?: TimelineProject["tracks"][number]["clips"];
+      };
+      index?: number;
+    }
+  | {
+      type: "track.update";
+      trackId: string;
+      patch: {
+        name?: string;
+        muted?: boolean;
+        hidden?: boolean;
+        locked?: boolean;
+      };
+    }
+  | {
+      type: "track.delete";
+      trackId: string;
+    }
+  | {
+      type: "clip.add";
+      trackId: string;
+      clip: Omit<
+        Partial<TimelineProject["tracks"][number]["clips"][number]>,
+        "name" | "fromFrame" | "durationInFrames" | "kind"
+      > & {
+        name: string;
+        fromFrame: number;
+        durationInFrames: number;
+        kind: TimelineProject["tracks"][number]["clips"][number]["kind"];
+      };
+    }
+  | {
+      type: "clip.update";
+      clipId: string;
+      targetTrackId?: string;
+      patch: Partial<Omit<TimelineProject["tracks"][number]["clips"][number], "id">>;
+    }
+  | {
+      type: "clip.delete";
+      clipId: string;
+    }
+  | {
+      type: "asset.upsert";
+      asset: TimelineProject["assets"][string];
+    }
+  | {
+      type: "asset.delete";
+      assetId: string;
+    }
+  | {
+      type: "captions.set";
+      captions: TimelineProject["captions"];
+    }
+  | {
+      type: "markers.set";
+      markers: TimelineProject["markers"];
+    }
+  | {
+      type: "batch";
+      operations: TimelineOperation[];
+    };
+
+function cloneProject(project: TimelineProject): TimelineProject {
+  return structuredClone(project);
+}
+
+function makeClipId(prefix = "clip"): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function assertNotLockedForAgent(
+  actor: Actor,
+  locked: boolean,
+  code: "TRACK_LOCKED" | "CLIP_LOCKED",
+  label: string,
+) {
+  if (actor === "agent" && locked) {
+    throw new TimelineCommandError(
+      code,
+      `${label} is locked by human editor and cannot be modified by an agent.`,
+    );
+  }
+}
+
+function findClipLocation(project: TimelineProject, clipId: string) {
+  for (let tIdx = 0; tIdx < project.tracks.length; tIdx++) {
+    const track = project.tracks[tIdx];
+    const cIdx = track.clips.findIndex((c) => c.id === clipId);
+    if (cIdx !== -1) {
+      return { track, trackIndex: tIdx, clip: track.clips[cIdx], clipIndex: cIdx };
+    }
+  }
+  return null;
+}
+
+function applySingle(
+  draft: TimelineProject,
+  op: TimelineOperation,
+  actor: Actor,
+): string {
+  switch (op.type) {
+    case "project.updateMeta": {
+      if (op.name !== undefined) draft.name = op.name;
+      if (op.description !== undefined) draft.description = op.description;
+      if (op.meta) {
+        draft.meta = {
+          ...draft.meta,
+          ...op.meta,
+          theme: {
+            ...draft.meta.theme,
+            ...(op.meta.theme ?? {}),
+          },
+        };
+      }
+      return `Updated project metadata (${draft.name})`;
+    }
+
+    case "track.upsert": {
+      const existingIdx = draft.tracks.findIndex((t) => t.id === op.track.id);
+      if (existingIdx !== -1) {
+        const existing = draft.tracks[existingIdx];
+        assertNotLockedForAgent(actor, existing.locked, "TRACK_LOCKED", `Track "${existing.name}"`);
+        draft.tracks[existingIdx] = {
+          ...existing,
+          ...op.track,
+          clips: op.track.clips ?? existing.clips,
+        };
+        return `Updated track "${op.track.name}"`;
+      }
+      const nextTrack = TrackSchema.parse({
+        locked: false,
+        muted: false,
+        hidden: false,
+        clips: [],
+        ...op.track,
+      });
+      if (op.index !== undefined && op.index <= draft.tracks.length) {
+        draft.tracks.splice(op.index, 0, nextTrack);
+      } else {
+        draft.tracks.push(nextTrack);
+      }
+      return `Added track "${nextTrack.name}" (${nextTrack.type})`;
+    }
+
+    case "track.update": {
+      const track = draft.tracks.find((t) => t.id === op.trackId);
+      if (!track) {
+        throw new TimelineCommandError("TRACK_NOT_FOUND", `Track "${op.trackId}" not found.`);
+      }
+      if (actor === "agent" && op.patch.locked !== undefined) {
+        throw new TimelineCommandError(
+          "TRACK_LOCKED",
+          "Agents cannot change human lock status on a track.",
+        );
+      }
+      assertNotLockedForAgent(actor, track.locked, "TRACK_LOCKED", `Track "${track.name}"`);
+      Object.assign(track, op.patch);
+      return `Updated track "${track.name}"`;
+    }
+
+    case "track.delete": {
+      const idx = draft.tracks.findIndex((t) => t.id === op.trackId);
+      if (idx === -1) {
+        throw new TimelineCommandError("TRACK_NOT_FOUND", `Track "${op.trackId}" not found.`);
+      }
+      const track = draft.tracks[idx];
+      assertNotLockedForAgent(actor, track.locked, "TRACK_LOCKED", `Track "${track.name}"`);
+      if (actor === "agent" && track.clips.some((c) => c.locked)) {
+        throw new TimelineCommandError(
+          "CLIP_LOCKED",
+          `Track "${track.name}" contains locked clips and cannot be deleted by an agent.`,
+        );
+      }
+      draft.tracks.splice(idx, 1);
+      return `Deleted track "${track.name}"`;
+    }
+
+    case "clip.add": {
+      const track = draft.tracks.find((t) => t.id === op.trackId);
+      if (!track) {
+        throw new TimelineCommandError("TRACK_NOT_FOUND", `Track "${op.trackId}" not found.`);
+      }
+      assertNotLockedForAgent(actor, track.locked, "TRACK_LOCKED", `Track "${track.name}"`);
+
+      let mergedProps = op.clip.props ?? {};
+      if (op.clip.kind === "motion-card") {
+        if (!op.clip.cardId) {
+          throw new TimelineCommandError("INVALID_CARD", "motion-card clip requires cardId.");
+        }
+        const def = getCardDefinition(op.clip.cardId);
+        if (!def) {
+          throw new TimelineCommandError("INVALID_CARD", `Unknown motion card "${op.clip.cardId}".`);
+        }
+        mergedProps = { ...def.defaultProps, ...mergedProps };
+      }
+
+      const nextClip = ClipSchema.parse({
+        id: op.clip.id ?? makeClipId(),
+        locked: false,
+        trimStartFrame: 0,
+        volume: 1,
+        opacity: 1,
+        ...op.clip,
+        props: mergedProps,
+      });
+      track.clips.push(nextClip);
+      track.clips.sort((a, b) => a.fromFrame - b.fromFrame);
+      const endFrame = nextClip.fromFrame + nextClip.durationInFrames;
+      if (endFrame > draft.meta.durationInFrames) {
+        draft.meta.durationInFrames = endFrame;
+      }
+      return `Added clip "${nextClip.name}" to "${track.name}"`;
+    }
+
+    case "clip.update": {
+      const loc = findClipLocation(draft, op.clipId);
+      if (!loc) {
+        throw new TimelineCommandError("CLIP_NOT_FOUND", `Clip "${op.clipId}" not found.`);
+      }
+      if (actor === "agent" && op.patch.locked !== undefined) {
+        throw new TimelineCommandError(
+          "CLIP_LOCKED",
+          "Agents cannot change human lock status on a clip.",
+        );
+      }
+      assertNotLockedForAgent(actor, loc.track.locked, "TRACK_LOCKED", `Track "${loc.track.name}"`);
+      assertNotLockedForAgent(actor, loc.clip.locked, "CLIP_LOCKED", `Clip "${loc.clip.name}"`);
+
+      const updated = ClipSchema.parse({
+        ...loc.clip,
+        ...op.patch,
+        props:
+          op.patch.props !== undefined
+            ? { ...loc.clip.props, ...op.patch.props }
+            : loc.clip.props,
+      });
+
+      if (op.targetTrackId && op.targetTrackId !== loc.track.id) {
+        const targetTrack = draft.tracks.find((t) => t.id === op.targetTrackId);
+        if (!targetTrack) {
+          throw new TimelineCommandError(
+            "TRACK_NOT_FOUND",
+            `Target track "${op.targetTrackId}" not found.`,
+          );
+        }
+        assertNotLockedForAgent(
+          actor,
+          targetTrack.locked,
+          "TRACK_LOCKED",
+          `Target track "${targetTrack.name}"`,
+        );
+        loc.track.clips.splice(loc.clipIndex, 1);
+        targetTrack.clips.push(updated);
+        targetTrack.clips.sort((a, b) => a.fromFrame - b.fromFrame);
+      } else {
+        loc.track.clips[loc.clipIndex] = updated;
+        loc.track.clips.sort((a, b) => a.fromFrame - b.fromFrame);
+      }
+
+      const endFrame = updated.fromFrame + updated.durationInFrames;
+      if (endFrame > draft.meta.durationInFrames) {
+        draft.meta.durationInFrames = endFrame;
+      }
+      return `Updated clip "${updated.name}"`;
+    }
+
+    case "clip.delete": {
+      const loc = findClipLocation(draft, op.clipId);
+      if (!loc) {
+        throw new TimelineCommandError("CLIP_NOT_FOUND", `Clip "${op.clipId}" not found.`);
+      }
+      assertNotLockedForAgent(actor, loc.track.locked, "TRACK_LOCKED", `Track "${loc.track.name}"`);
+      assertNotLockedForAgent(actor, loc.clip.locked, "CLIP_LOCKED", `Clip "${loc.clip.name}"`);
+      loc.track.clips.splice(loc.clipIndex, 1);
+      return `Deleted clip "${loc.clip.name}"`;
+    }
+
+    case "asset.upsert": {
+      draft.assets[op.asset.id] = MediaAssetSchema.parse(op.asset);
+      return `Registered asset "${op.asset.name}"`;
+    }
+
+    case "asset.delete": {
+      delete draft.assets[op.assetId];
+      return `Removed asset "${op.assetId}"`;
+    }
+
+    case "captions.set": {
+      draft.captions = op.captions.map((c) => WordCaptionSchema.parse(c));
+      return `Updated ${draft.captions.length} word captions`;
+    }
+
+    case "markers.set": {
+      draft.markers = op.markers.map((m) => TimelineMarkerSchema.parse(m));
+      return `Updated ${draft.markers.length} timeline markers`;
+    }
+
+    case "batch": {
+      const summaries: string[] = [];
+      for (const subOp of op.operations) {
+        summaries.push(applySingle(draft, subOp, actor));
+      }
+      return `Batch (${summaries.length} ops): ${summaries.slice(0, 3).join("; ")}${summaries.length > 3 ? "..." : ""}`;
+    }
+  }
+}
+
+export function applyTimelineOperation(
+  project: TimelineProject,
+  op: TimelineOperation,
+  actor: Actor,
+): { project: TimelineProject; summary: string } {
+  const draft = cloneProject(project);
+  const summary = applySingle(draft, op, actor);
+  draft.version = project.version + 1;
+  draft.updatedAt = new Date().toISOString();
+  return { project: draft, summary };
+}

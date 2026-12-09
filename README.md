@@ -1,24 +1,78 @@
 # Agent Video Studio
 
-An open-source, **Agent-callable hybrid video production studio** built on **Remotion**, **MCP (Model Context Protocol)**, and **REST API** — with a live-synced, dark-mode multi-track web workbench for human fine-tuning and export.
+An open-source, **Agent-callable hybrid video production studio** built on **Remotion**, **MCP (Model Context Protocol)**, and **REST API** — with a live-synced dark multi-track web workbench for human fine-tuning and export.
 
-External AI agents (Claude Code, Antigravity, Cursor, Codex, n8n, custom workflows) orchestrate videos via structured JSON timelines and reusable motion cards, while humans watch updates live in the browser, lock tracks/clips against overwrites, undo any step, and export MP4 or JianYing drafts.
+External AI agents (Claude Code, Antigravity, Cursor, Codex, n8n, custom workflows) orchestrate videos via declarative JSON timelines and 14 built-in motion cards, while humans watch updates live in the browser over WebSocket, lock tracks/clips against agent overwrites, undo any step, and export MP4.
 
-## Core Capabilities
+---
 
-- **Target Video Formats**: Talking-head explainers, product promo demos, and data/infographic motion videos.
-- **Agent-First Interfaces**: Streamable HTTP & stdio **MCP Server**, **REST API**, and a dynamically served **`/skill.md`** ready to drop into any coding agent.
-- **Declarative JSON Timeline + Motion Cards**: Strongly typed Zod schema shared across backend, Remotion renderer, and web editor — plus a Phase 3 escape hatch for custom components.
-- **Live Multi-Track Web Workbench**: Real-time `@remotion/player` preview synced over WebSocket, drag/trim multi-track timeline, schema-driven property inspector, unified Undo/Redo history log, and track/clip human locks.
-- **Built-in Production & QA Toolchain**: Frame stills & 4×2 contact sheets for agent self-review, FFmpeg black-frame/loudness checks, Playwright 2× webpage capture, TTS + word-level captions, royalty-free stock/SFX search, and pluggable AI media providers.
-- **Server-Ready (2 vCPU / 16 GB RAM Friendly)**: Runs locally or on a single Docker host with a serial render queue (`RENDER_CONCURRENCY=1`), persistent SQLite volume, optional Bearer Token auth, and Caddy automatic HTTPS.
+## Key Features (Phase 1)
+
+- **14 Parameterized Motion Cards**: General (`ambient-backdrop`, `chapter-title-card`, `kinetic-headline`), Talking-Head (`host-pip-overlay`, `lower-third-badge`, `callout-quote-card`, `word-sync-subtitles`), Product Promo (`page-cam-25d`, `browser-frame-showcase`, `spotlight-focus-callout`, `feature-bento-grid`), and Data (`kpi-counter-card`, `bar-chart-animated`, `comparison-split-card`).
+- **Agent-First MCP & REST API**: Stateless Streamable HTTP MCP endpoint (`/mcp`), full REST API (`/api/v1/*`), local stdio MCP proxy (`packages/mcp-stdio`), and a dynamically generated **`/skill.md`** ready for any coding agent.
+- **Human-in-the-Loop Protection**: Unified atomic command history stack (Undo/Redo across both human & agent edits) plus per-track and per-clip **Human Lock** toggles that return `TRACK_LOCKED` / `CLIP_LOCKED` to external agents.
+- **Cloudflare Tunnel & 2C16G Server Friendly**:
+  - Async serial render queue (`RENDER_CONCURRENCY=1`) returns a `jobId` in <50ms (never hits Cloudflare's 100s timeout).
+  - Automatic 10MB chunked uploads for files >20MB + server-side `asset_import_url` (never hits Cloudflare's 100MB upload limit).
+  - 25s WebSocket heartbeat keep-alive + `trustProxy: true`.
+  - Uses Node 24's built-in `node:sqlite` (zero native C++ build dependencies) stored in a persistent server volume.
+
+---
+
+## Quick Start (Local Development)
+
+Requires **Node.js >= 22.12** (tested on Node 24).
+
+```bash
+npm install
+npm run build
+npm start
+# Open http://localhost:3000
+```
+
+For hot-reload development (two terminals):
+
+```bash
+npm run dev       # Fastify API + MCP + WS on :3000
+npm run dev:web   # Vite workbench on :5173 (proxies /api, /mcp, /ws, /media -> :3000)
+```
+
+---
+
+## One-Command Server Deployment (2C16G + Cloudflare Tunnel)
+
+1. Clone this repository on your server and create `.env`:
+
+```bash
+git clone https://github.com/zhehenmiao/agent-video-studio.git
+cd agent-video-studio
+cp .env.example .env
+```
+
+2. Edit `.env` with your domain and a strong secret token:
+
+```dotenv
+PUBLIC_BASE_URL=https://video.your-domain.com
+API_TOKEN=replace-with-a-long-random-secret
+RENDER_CONCURRENCY=1
+REMOTION_CONCURRENCY=2
+```
+
+3. Build and start the container (database, uploaded assets, and MP4 renders persist in `./server-data`):
+
+```bash
+docker compose up -d --build
+```
+
+4. Map your domain in **Cloudflare Zero Trust → Networks → Tunnels → Public Hostname**:
+   - **Service**: `HTTP` → `127.0.0.1:3000`
+   - Verify: `curl https://video.your-domain.com/health`
+
+5. Connect your AI Agents:
+   - Open `https://video.your-domain.com` → click **Connect Agent** to copy the Streamable HTTP MCP config JSON or fetch `https://video.your-domain.com/skill.md`.
+
+---
 
 ## Architecture & Roadmap
 
-See [docs/architecture.md](./docs/architecture.md) for the full technical design, data model, MCP tool catalog, and Phase 1–3 implementation roadmap.
-
-## Deployment Notes (Server + Domain)
-
-- Runtime database (`SQLite`), uploaded assets, and rendered MP4s are stored outside Git in `DATA_DIR` (mounted as a persistent Docker volume on the server).
-- Never commit `.env` or runtime database files into this public repository.
-- Configure `PUBLIC_BASE_URL=https://your-domain.com` and a strong `API_TOKEN` before exposing the service publicly.
+See [docs/architecture.md](./docs/architecture.md) for the full design and Phase 2–3 roadmap (Playwright 2× capture, TTS + word-level timestamps, stock/SFX/beat sync, custom component escape hatch, and JianYing draft export).

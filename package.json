@@ -1,0 +1,19 @@
+{
+  "name": "agent-video-studio",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@studio/server",
+    "dev:web": "npm run dev --workspace=@studio/web",
+    "build": "npm run build --workspace=@studio/schema && npm run build --workspace=@studio/remotion && npm run build --workspace=@studio/web && npm run build --workspace=@studio/server && npm run build --workspace=@studio/mcp-stdio",
+    "start": "npm run start --workspace=@studio/server",
+    "typecheck": "npm run typecheck --workspace=@studio/schema && npm run typecheck --workspace=@studio/remotion && npm run typecheck --workspace=@studio/server && npm run typecheck --workspace=@studio/web"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

@@ -1,0 +1,469 @@
+import { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
+import {
+  Actor,
+  applyTimelineOperation,
+  createBlankProject,
+  createShowcaseDemoProject,
+  HistoryEntry,
+  RenderJob,
+  RenderJobStatus,
+  TimelineOperation,
+  TimelineProject,
+  TimelineProjectSchema,
+} from "@studio/schema";
+import { config } from "./config.js";
+
+export class StudioStore {
+  private readonly db: DatabaseSync;
+
+  constructor(dbPath = config.dbPath) {
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.migrate();
+    this.seedIfEmpty();
+  }
+
+  private migrate() {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        data_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS history (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_history_project_version
+        ON history(project_id, version DESC);
+
+      CREATE TABLE IF NOT EXISTS render_jobs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        progress REAL NOT NULL DEFAULT 0,
+        output_path TEXT,
+        output_url TEXT,
+        error TEXT,
+        params_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_render_jobs_project
+        ON render_jobs(project_id, created_at DESC);
+    `);
+  }
+
+  private seedIfEmpty() {
+    const row = this.db
+      .prepare("SELECT COUNT(*) as count FROM projects")
+      .get() as { count: number };
+    if (row.count === 0) {
+      const demo = createShowcaseDemoProject("demo-launch");
+      this.insertProject(demo, "system", "seed", "Initialized showcase launch demo");
+    }
+  }
+
+  private insertProject(
+    project: TimelineProject,
+    actor: Actor,
+    toolName: string,
+    summary: string,
+  ) {
+    const json = JSON.stringify(project);
+    this.db
+      .prepare(
+        `INSERT INTO projects (id, name, description, version, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        project.id,
+        project.name,
+        project.description,
+        project.version,
+        json,
+        project.createdAt,
+        project.updatedAt,
+      );
+
+    this.db
+      .prepare(
+        `INSERT INTO history (id, project_id, version, actor, tool_name, summary, snapshot_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        crypto.randomUUID(),
+        project.id,
+        project.version,
+        actor,
+        toolName,
+        summary,
+        json,
+        project.createdAt,
+      );
+  }
+
+  listProjects(): Array<{
+    id: string;
+    name: string;
+    description: string;
+    version: number;
+    width: number;
+    height: number;
+    fps: number;
+    durationInFrames: number;
+    updatedAt: string;
+  }> {
+    const rows = this.db
+      .prepare(
+        "SELECT id, name, description, version, data_json, updated_at FROM projects ORDER BY updated_at DESC",
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      description: string;
+      version: number;
+      data_json: string;
+      updated_at: string;
+    }>;
+
+    return rows.map((r) => {
+      const parsed = JSON.parse(r.data_json) as TimelineProject;
+      return {
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        version: r.version,
+        width: parsed.meta.width,
+        height: parsed.meta.height,
+        fps: parsed.meta.fps,
+        durationInFrames: parsed.meta.durationInFrames,
+        updatedAt: r.updated_at,
+      };
+    });
+  }
+
+  getProject(id: string): TimelineProject | null {
+    const row = this.db
+      .prepare("SELECT data_json FROM projects WHERE id = ?")
+      .get(id) as { data_json: string } | undefined;
+    if (!row) return null;
+    return TimelineProjectSchema.parse(JSON.parse(row.data_json));
+  }
+
+  createProject(
+    params: {
+      name: string;
+      template?: "blank" | "demo";
+      width?: number;
+      height?: number;
+      fps?: number;
+      durationInFrames?: number;
+    },
+    actor: Actor = "human",
+  ): TimelineProject {
+    const slug = params.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 24);
+    const id = `${slug || "proj"}-${crypto.randomBytes(3).toString("hex")}`;
+    const project =
+      params.template === "demo"
+        ? { ...createShowcaseDemoProject(id), name: params.name }
+        : createBlankProject(id, params.name, {
+            width: params.width,
+            height: params.height,
+            fps: params.fps,
+            durationInFrames: params.durationInFrames,
+          });
+
+    this.insertProject(
+      project,
+      actor,
+      "project_create",
+      `Created project "${project.name}"`,
+    );
+    return project;
+  }
+
+  deleteProject(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  applyOperation(
+    projectId: string,
+    op: TimelineOperation,
+    actor: Actor,
+    toolName: string,
+  ): { project: TimelineProject; entry: HistoryEntry } {
+    const current = this.getProject(projectId);
+    if (!current) {
+      throw new Error(`Project "${projectId}" not found.`);
+    }
+
+    const { project: next, summary } = applyTimelineOperation(current, op, actor);
+    const json = JSON.stringify(next);
+
+    // Discard any forward redo snapshots beyond current version when branching
+    this.db
+      .prepare("DELETE FROM history WHERE project_id = ? AND version > ?")
+      .run(projectId, current.version);
+
+    this.db
+      .prepare(
+        `UPDATE projects
+         SET name = ?, description = ?, version = ?, data_json = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(next.name, next.description, next.version, json, next.updatedAt, projectId);
+
+    const entry: HistoryEntry = {
+      id: crypto.randomUUID(),
+      projectId,
+      version: next.version,
+      actor,
+      toolName,
+      summary,
+      createdAt: next.updatedAt,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO history (id, project_id, version, actor, tool_name, summary, snapshot_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.id,
+        entry.projectId,
+        entry.version,
+        entry.actor,
+        entry.toolName,
+        entry.summary,
+        json,
+        entry.createdAt,
+      );
+
+    return { project: next, entry };
+  }
+
+  listHistory(projectId: string, limit = 50): HistoryEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id, version, actor, tool_name, summary, created_at
+         FROM history WHERE project_id = ?
+         ORDER BY version DESC LIMIT ?`,
+      )
+      .all(projectId, limit) as Array<{
+      id: string;
+      project_id: string;
+      version: number;
+      actor: Actor;
+      tool_name: string;
+      summary: string;
+      created_at: string;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      version: r.version,
+      actor: r.actor,
+      toolName: r.tool_name,
+      summary: r.summary,
+      createdAt: r.created_at,
+    }));
+  }
+
+  stepHistory(projectId: string, direction: "undo" | "redo"): TimelineProject | null {
+    const current = this.getProject(projectId);
+    if (!current) return null;
+
+    const targetRow =
+      direction === "undo"
+        ? (this.db
+            .prepare(
+              `SELECT snapshot_json, version FROM history
+               WHERE project_id = ? AND version < ?
+               ORDER BY version DESC LIMIT 1`,
+            )
+            .get(projectId, current.version) as
+            | { snapshot_json: string; version: number }
+            | undefined)
+        : (this.db
+            .prepare(
+              `SELECT snapshot_json, version FROM history
+               WHERE project_id = ? AND version > ?
+               ORDER BY version ASC LIMIT 1`,
+            )
+            .get(projectId, current.version) as
+            | { snapshot_json: string; version: number }
+            | undefined);
+
+    if (!targetRow) return current;
+
+    const restored = TimelineProjectSchema.parse(JSON.parse(targetRow.snapshot_json));
+    restored.version = targetRow.version;
+    restored.updatedAt = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `UPDATE projects
+         SET name = ?, description = ?, version = ?, data_json = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        restored.name,
+        restored.description,
+        restored.version,
+        JSON.stringify(restored),
+        restored.updatedAt,
+        projectId,
+      );
+
+    return restored;
+  }
+
+  // ── Render Jobs ─────────────────────────────────────────────────────────
+
+  createRenderJob(
+    projectId: string,
+    kind: RenderJob["kind"],
+    params: Record<string, unknown> = {},
+  ): RenderJob {
+    const now = new Date().toISOString();
+    const job: RenderJob = {
+      id: `job_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
+      projectId,
+      kind,
+      status: "queued",
+      progress: 0,
+      outputPath: null,
+      outputUrl: null,
+      error: null,
+      params,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO render_jobs
+         (id, project_id, kind, status, progress, output_path, output_url, error, params_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        job.id,
+        job.projectId,
+        job.kind,
+        job.status,
+        job.progress,
+        job.outputPath,
+        job.outputUrl,
+        job.error,
+        JSON.stringify(job.params),
+        job.createdAt,
+        job.updatedAt,
+      );
+
+    return job;
+  }
+
+  updateRenderJob(
+    id: string,
+    patch: Partial<{
+      status: RenderJobStatus;
+      progress: number;
+      outputPath: string | null;
+      outputUrl: string | null;
+      error: string | null;
+    }>,
+  ): RenderJob | null {
+    const existing = this.getRenderJob(id);
+    if (!existing) return null;
+    const next: RenderJob = {
+      ...existing,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.db
+      .prepare(
+        `UPDATE render_jobs
+         SET status = ?, progress = ?, output_path = ?, output_url = ?, error = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        next.status,
+        next.progress,
+        next.outputPath,
+        next.outputUrl,
+        next.error,
+        next.updatedAt,
+        id,
+      );
+    return next;
+  }
+
+  getRenderJob(id: string): RenderJob | null {
+    const row = this.db
+      .prepare("SELECT * FROM render_jobs WHERE id = ?")
+      .get(id) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return this.mapJobRow(row);
+  }
+
+  listRenderJobs(projectId?: string, limit = 25): RenderJob[] {
+    const rows = projectId
+      ? (this.db
+          .prepare(
+            "SELECT * FROM render_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
+          )
+          .all(projectId, limit) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare("SELECT * FROM render_jobs ORDER BY created_at DESC LIMIT ?")
+          .all(limit) as Array<Record<string, unknown>>);
+    return rows.map((r) => this.mapJobRow(r));
+  }
+
+  listQueuedJobs(): RenderJob[] {
+    const rows = this.db
+      .prepare("SELECT * FROM render_jobs WHERE status = 'queued' ORDER BY created_at ASC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapJobRow(r));
+  }
+
+  private mapJobRow(r: Record<string, unknown>): RenderJob {
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      kind: r.kind as RenderJob["kind"],
+      status: r.status as RenderJobStatus,
+      progress: Number(r.progress ?? 0),
+      outputPath: (r.output_path as string | null) ?? null,
+      outputUrl: (r.output_url as string | null) ?? null,
+      error: (r.error as string | null) ?? null,
+      params: JSON.parse(String(r.params_json ?? "{}")),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+}
