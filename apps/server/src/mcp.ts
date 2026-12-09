@@ -11,6 +11,7 @@ import {
   WorkflowStepStatusSchema,
 } from "@studio/schema";
 import { compileMergedWorkflowSkill } from "./workflow-skills.js";
+import { generateSkillMarkdown } from "./skill-template.js";
 import type { StudioStore } from "./db.js";
 import type { RealtimeHub } from "./hub.js";
 import type { RenderQueue } from "./render-queue.js";
@@ -64,10 +65,40 @@ export function createStudioMcpServer(deps: {
 }) {
   const { store, hub, renderQueue, settings, importUrlAsset, exportJianyingZip } = deps;
 
-  const server = new McpServer({
-    name: "agent-video-studio",
-    version: "2.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "agent-video-studio",
+      version: "2.0.0",
+    },
+    {
+      instructions: [
+        "You are connected to Agent Video Studio v2.0 — a pure HyperFrames (HTML + CSS + paused GSAP Timeline) video production studio with Independent FFmpeg Multi-Track Audio and 3 Anti-Breakage Guardrails.",
+        "ALWAYS follow this workflow when creating or editing videos for the user:",
+        "1. Pick the best matching workflow (product-promo | talking-head | data-story | ai-drama | freeform) and call `workflow_get_guide` FIRST to load the live SQLite-fused Director Skill (also use `skill_search` / `skill_get` for deep modules such as `deep-hyperframes-recipes`, `deep-style-sampling`, `deep-reverse-any-video`, `deep-model-seedance`, `deep-model-kling`, `deep-model-veo`).",
+        "2. Create or inspect a project via `workflow_create_project` or `composition_get`, and update stage progress via `workflow_update_step`.",
+        "3. Prepare real media & audio before visuals: `capture_webpage` (2x screenshot + DOM % coords), `tts_synthesize` (auto-adds FFmpeg voice track + word captions), `stock_search_media`, `sfx_search`, `ai_generate_image`, `ai_generate_video`, `audio_upsert` (independent FFmpeg voice/bgm/sfx tracks with -14 LUFS mix), and `audio_extract_beats` (extracts BGM beat timestamps into `window.__beats`).",
+        "4. Write deterministic visuals via `composition_set({ projectId, html, css, script, runRuntimeAudit: true })` using `.clip[data-start][data-duration]`, `asset://<assetId>`, and `const tl = gsap.timeline({ paused: true }); window.__timelines['main'] = tl;`. NEVER use setTimeout/setInterval/requestAnimationFrame/Date.now()/Math.random()/CSS @keyframes/transition/animation/repeat:-1.",
+        "5. Guardrail #1 Auto-Repair: if `composition_set` returns `ok: false`, read every error and `Fix:` hint, repair your code immediately, and re-submit until `ok: true` before replying to the user.",
+        "6. Before final delivery, call `qa_render_contact_sheet` to visually verify layout, then deliver via `render_mp4` (1080p/2K/4K H.264/H.265/VP9-Alpha) or `export_jianying_draft`.",
+      ].join("\n"),
+    },
+  );
+
+  // Expose live master Skill guide as a native MCP Resource so any MCP client can read it directly
+  server.resource(
+    "studio-skill-guide",
+    "studio://skill.md",
+    { mimeType: "text/markdown", description: "Master Agent Video Studio v2.0 HyperFrames Director Skill & Tool Reference" },
+    async () => ({
+      contents: [
+        {
+          uri: "studio://skill.md",
+          mimeType: "text/markdown",
+          text: generateSkillMarkdown(config.publicBaseUrl),
+        },
+      ],
+    }),
+  );
 
   const applyAgentOp = (projectId: string, op: TimelineOperation, toolName: string) => {
     const result = store.applyOperation(projectId, op, "agent", toolName);
