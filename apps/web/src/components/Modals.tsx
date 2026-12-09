@@ -216,7 +216,7 @@ export const ExportAndQaModal: React.FC<{
                 <div className="font-semibold">
                   {workerOnline
                     ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
-                    : "等待本机 4K 渲染 Worker 上线（当前服务器为 remote-only 模式）"}
+                    : "等待本机 4K 渲染 Worker 上线（当前服务器为仅本机渲染模式）"}
                 </div>
                 <div className="text-[11px] opacity-80 mt-0.5">
                   {workerOnline
@@ -277,8 +277,12 @@ export const ExportAndQaModal: React.FC<{
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono uppercase px-1.5 py-0.5 rounded bg-white/10 text-[10px]">
-                        {job.kind}
+                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">
+                        {job.kind === "mp4"
+                          ? "MP4 成片"
+                          : job.kind === "still"
+                            ? "单帧 PNG"
+                            : "4×2 拼图"}
                       </span>
                       <span className="font-mono text-[11px] opacity-70">{job.id}</span>
                     </div>

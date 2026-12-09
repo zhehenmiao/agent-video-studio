@@ -49,7 +49,7 @@ const JsonFieldEditor: React.FC<{
             setErr(null);
             onCommit(parsed);
           } catch (e) {
-            setErr(e instanceof Error ? e.message : "Invalid JSON");
+            setErr(e instanceof Error ? `JSON 格式错误：${e.message}` : "JSON 格式无效");
           }
         }}
         className="w-full rounded-md px-2 py-1.5 text-[11px] font-mono border focus:outline-none focus:border-indigo-500"
@@ -369,7 +369,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <option value="">（使用内置预览 / 无素材）</option>
             {assets.map((a) => (
               <option key={a.id} value={a.id}>
-                [{a.kind}] {a.name}
+                [{a.kind === "video" ? "视频" : a.kind === "audio" ? "音频" : "图片"}] {a.name}
               </option>
             ))}
           </select>

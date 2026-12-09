@@ -242,7 +242,7 @@ function applySingle(
           },
         };
       }
-      return `Updated project metadata (${draft.name})`;
+      return `更新工程设置（${draft.name}）`;
     }
 
     case "track.upsert": {
@@ -255,7 +255,7 @@ function applySingle(
           ...op.track,
           clips: op.track.clips ?? existing.clips,
         };
-        return `Updated track "${op.track.name}"`;
+        return `更新轨道「${op.track.name}」`;
       }
       const nextTrack = TrackSchema.parse({
         locked: false,
@@ -269,7 +269,7 @@ function applySingle(
       } else {
         draft.tracks.push(nextTrack);
       }
-      return `Added track "${nextTrack.name}" (${nextTrack.type})`;
+      return `新增轨道「${nextTrack.name}」`;
     }
 
     case "track.update": {
@@ -285,7 +285,7 @@ function applySingle(
       }
       assertNotLockedForAgent(actor, track.locked, "TRACK_LOCKED", `Track "${track.name}"`);
       Object.assign(track, op.patch);
-      return `Updated track "${track.name}"`;
+      return `更新轨道「${track.name}」`;
     }
 
     case "track.delete": {
@@ -302,7 +302,7 @@ function applySingle(
         );
       }
       draft.tracks.splice(idx, 1);
-      return `Deleted track "${track.name}"`;
+      return `删除轨道「${track.name}」`;
     }
 
     case "clip.add": {
@@ -339,7 +339,7 @@ function applySingle(
       if (endFrame > draft.meta.durationInFrames) {
         draft.meta.durationInFrames = endFrame;
       }
-      return `Added clip "${nextClip.name}" to "${track.name}"`;
+      return `向「${track.name}」添加片段「${nextClip.name}」`;
     }
 
     case "clip.update": {
@@ -391,7 +391,7 @@ function applySingle(
       if (endFrame > draft.meta.durationInFrames) {
         draft.meta.durationInFrames = endFrame;
       }
-      return `Updated clip "${updated.name}"`;
+      return `修改片段「${updated.name}」`;
     }
 
     case "clip.delete": {
@@ -402,27 +402,27 @@ function applySingle(
       assertNotLockedForAgent(actor, loc.track.locked, "TRACK_LOCKED", `Track "${loc.track.name}"`);
       assertNotLockedForAgent(actor, loc.clip.locked, "CLIP_LOCKED", `Clip "${loc.clip.name}"`);
       loc.track.clips.splice(loc.clipIndex, 1);
-      return `Deleted clip "${loc.clip.name}"`;
+      return `删除片段「${loc.clip.name}」`;
     }
 
     case "asset.upsert": {
       draft.assets[op.asset.id] = MediaAssetSchema.parse(op.asset);
-      return `Registered asset "${op.asset.name}"`;
+      return `导入素材「${op.asset.name}」`;
     }
 
     case "asset.delete": {
       delete draft.assets[op.assetId];
-      return `Removed asset "${op.assetId}"`;
+      return `移除素材「${op.assetId}」`;
     }
 
     case "captions.set": {
       draft.captions = op.captions.map((c) => WordCaptionSchema.parse(c));
-      return `Updated ${draft.captions.length} word captions`;
+      return `更新 ${draft.captions.length} 条字级字幕`;
     }
 
     case "markers.set": {
       draft.markers = op.markers.map((m) => TimelineMarkerSchema.parse(m));
-      return `Updated ${draft.markers.length} timeline markers`;
+      return `更新 ${draft.markers.length} 个时间轴标记`;
     }
 
     case "batch": {
@@ -430,7 +430,7 @@ function applySingle(
       for (const subOp of op.operations) {
         summaries.push(applySingle(draft, subOp, actor));
       }
-      return `Batch (${summaries.length} ops): ${summaries.slice(0, 3).join("; ")}${summaries.length > 3 ? "..." : ""}`;
+      return `批量操作（${summaries.length} 项）：${summaries.slice(0, 3).join("；")}${summaries.length > 3 ? "…" : ""}`;
     }
   }
 }

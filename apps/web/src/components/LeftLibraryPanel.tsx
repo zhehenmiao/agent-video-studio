@@ -31,6 +31,31 @@ interface LeftLibraryPanelProps {
   onAssetUploaded: (project: TimelineProject) => void;
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  seed: "系统初始化",
+  ui_edit: "界面编辑",
+  timeline_drag: "时间轴拖拽",
+  inspector_prop: "修改卡片参数",
+  inspector_clip: "修改片段设置",
+  inspector_project: "修改工程设置",
+  library_add_card: "添加动效卡",
+  library_add_asset: "添加素材片段",
+  clip_toggle_lock: "片段锁定切换",
+  track_toggle_locked: "轨道锁定切换",
+  track_toggle_hidden: "轨道显隐切换",
+  track_toggle_muted: "轨道静音切换",
+  track_add: "新增轨道",
+  clip_delete: "删除片段",
+  asset_upload: "上传素材",
+  asset_chunk_upload: "分片上传素材",
+  asset_import_url: "导入远程素材",
+  project_create: "创建工程",
+  clip_add: "Agent 添加片段",
+  clip_update: "Agent 修改片段",
+  timeline_batch_apply: "Agent 批量编排",
+  project_update_meta: "Agent 更新工程",
+};
+
 const CATEGORIES: Array<{ id: "all" | CardCategory; label: string }> = [
   { id: "all", label: "全部" },
   { id: "general", label: "通用" },
@@ -230,9 +255,11 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                 }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0" title={`卡片 ID: ${card.id}`}>
                     <div className="text-xs font-semibold truncate">{card.name}</div>
-                    <div className="font-mono text-[10px] opacity-45 truncate">{card.id}</div>
+                    <div className="text-[10px] opacity-45 truncate">
+                      建议时长 {card.recommendedDurationSec} 秒
+                    </div>
                   </div>
                   <button
                     onClick={() => addCardToTimeline(card)}
@@ -379,7 +406,9 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                   <span className="font-mono text-[10px] opacity-55">v{item.version}</span>
                 </div>
                 <div className="text-[11px] leading-snug opacity-90">{item.summary}</div>
-                <div className="text-[10px] font-mono opacity-45">{item.toolName}</div>
+                <div className="text-[10px] opacity-45">
+                  {TOOL_LABELS[item.toolName] ?? item.toolName}
+                </div>
               </div>
             );
           })}

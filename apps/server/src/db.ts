@@ -78,7 +78,31 @@ export class StudioStore {
       .get() as { count: number };
     if (row.count === 0) {
       const demo = createShowcaseDemoProject("demo-launch");
-      this.insertProject(demo, "system", "seed", "Initialized showcase launch demo");
+      this.insertProject(demo, "system", "seed", "初始化 15 秒中文演示样片");
+      return;
+    }
+
+    // Auto-upgrade untouched old English demo-launch seed to Chinese on existing servers
+    const existingDemo = this.db
+      .prepare("SELECT name, version FROM projects WHERE id = 'demo-launch'")
+      .get() as { name: string; version: number } | undefined;
+    if (
+      existingDemo &&
+      existingDemo.version === 1 &&
+      existingDemo.name === "Agent Video Studio — Launch Demo"
+    ) {
+      const demo = createShowcaseDemoProject("demo-launch");
+      const json = JSON.stringify(demo);
+      this.db
+        .prepare(
+          `UPDATE projects SET name = ?, description = ?, data_json = ?, updated_at = ? WHERE id = 'demo-launch'`,
+        )
+        .run(demo.name, demo.description, json, demo.updatedAt);
+      this.db
+        .prepare(
+          `UPDATE history SET summary = ?, snapshot_json = ? WHERE project_id = 'demo-launch' AND version = 1`,
+        )
+        .run("初始化 15 秒中文演示样片", json);
     }
   }
 
@@ -200,7 +224,7 @@ export class StudioStore {
       project,
       actor,
       "project_create",
-      `Created project "${project.name}"`,
+      `创建工程「${project.name}」`,
     );
     return project;
   }

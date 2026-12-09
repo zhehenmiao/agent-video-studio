@@ -10,7 +10,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { Clip, TimelineOperation, TimelineProject, Track, TrackType } from "@studio/schema";
+import {
+  CARD_MAP,
+  type Clip,
+  type TimelineOperation,
+  type TimelineProject,
+  type Track,
+  type TrackType,
+} from "@studio/schema";
 
 interface TimelinePanelProps {
   project: TimelineProject;
@@ -307,14 +314,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   style={{ left: sec * fps * pxPerFrame }}
                   className="absolute top-0 bottom-0 border-l border-white/10 pl-1 text-[10px] font-mono opacity-55 flex items-center tabular-nums"
                 >
-                  {sec}s
+                  {sec}秒
                 </div>
               ))}
               {project.markers.map((m) => (
                 <div
                   key={m.id}
                   style={{ left: m.frame * pxPerFrame }}
-                  title={`${m.label} (f${m.frame})`}
+                  title={`${m.label}（第 ${m.frame} 帧）`}
                   className="absolute bottom-0 px-1 py-0.5 text-[9px] font-mono rounded-t bg-cyan-500/25 text-cyan-300 border-l border-cyan-400 pointer-events-none"
                 >
                   {m.label}
@@ -369,11 +376,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium truncate">
                         {clip.locked && <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
                         <span className="truncate">{clip.name}</span>
-                        {clip.cardId && (
-                          <span className="opacity-50 font-mono text-[9px] shrink-0">
-                            {clip.cardId}
-                          </span>
-                        )}
+                        {clip.cardId &&
+                          CARD_MAP[clip.cardId]?.name &&
+                          CARD_MAP[clip.cardId].name !== clip.name && (
+                            <span className="opacity-55 text-[10px] shrink-0">
+                              · {CARD_MAP[clip.cardId].name}
+                            </span>
+                          )}
                       </div>
 
                       {/* Right trim handle */}

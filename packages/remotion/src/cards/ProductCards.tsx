@@ -46,8 +46,8 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
           }}
         />
         <div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>Agent Video Studio</div>
-          <div style={{ fontSize: 12, color: "#64748b" }}>{url ?? "MCP Connected · v0.1"}</div>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>Agent 视频制作台</div>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{url ?? "MCP 已连接 · v0.1"}</div>
         </div>
       </div>
       <div style={{ display: "flex", gap: 10 }}>
@@ -61,7 +61,7 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
             fontWeight: 600,
           }}
         >
-          ● WS Live
+          ● 实时同步
         </div>
         <div
           style={{
@@ -73,7 +73,7 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
             fontWeight: 600,
           }}
         >
-          Export MP4
+          导出 4K MP4
         </div>
       </div>
     </div>
@@ -96,15 +96,15 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
         <div
           style={{
             fontSize: 13,
-            letterSpacing: "0.18em",
+            letterSpacing: "0.14em",
             color: "#22d3ee",
             fontWeight: 700,
           }}
         >
-          1920 × 1080 · 30 FPS · REMONTION PLAYER
+          4K / 1080P · 30 FPS · REMOTION 实时画布
         </div>
         <div style={{ fontSize: 38, fontWeight: 800, textAlign: "center" }}>
-          Declarative Motion Canvas
+          声明式多轨动效引擎
         </div>
         <div style={{ width: "68%", height: 6, borderRadius: 99, backgroundColor: "#1e293b" }}>
           <div
@@ -129,12 +129,12 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
           gap: 12,
         }}
       >
-        <div style={{ fontSize: 13, fontWeight: 700, color: "#94a3b8" }}>AGENT TOOL LOG</div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: "#94a3b8" }}>AGENT 实时调用日志</div>
         {[
-          "clip.add → chapter-title-card",
-          "clip.add → browser-frame-showcase",
-          "clip.add → bar-chart-animated",
-          "qa.render_contact_sheet → PASS",
+          "添加片段 → 电影感章节标题卡",
+          "添加片段 → 浏览器窗口演示",
+          "添加片段 → 动态排行柱状图",
+          "视觉拼图自检 → 全部通过",
         ].map((line, i) => (
           <div
             key={i}
@@ -167,9 +167,9 @@ const StudioPreviewSurface: React.FC<{ accentColor: string; url?: string }> = ({
       }}
     >
       {[
-        { name: "MOTION", color: accentColor, left: "4%", width: "36%" },
-        { name: "OVERLAY", color: "#22d3ee", left: "28%", width: "26%" },
-        { name: "SUBTITLE", color: "#a855f7", left: "0%", width: "92%" },
+        { name: "主场景动效", color: accentColor, left: "4%", width: "36%" },
+        { name: "角标贴纸", color: "#22d3ee", left: "28%", width: "26%" },
+        { name: "同步字幕", color: "#a855f7", left: "0%", width: "92%" },
       ].map((row) => (
         <div key={row.name} style={{ display: "flex", alignItems: "center", gap: 12, flex: 1 }}>
           <div style={{ width: 78, fontSize: 11, color: "#64748b", fontFamily: "monospace" }}>
