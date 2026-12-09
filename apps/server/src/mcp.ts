@@ -2,8 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   AudioTrackItemSchema,
+  CaptionStylePresetSchema,
+  CompositionVariableSchema,
   createHyperframesStarter,
   getWorkflowDefinition,
+  ThemeSkinPresetSchema,
   TimelineCommandError,
   TimelineOperation,
   WORKFLOW_CATALOG,
@@ -30,6 +33,7 @@ import {
   runHyperframesRuntimeAudit,
 } from "./tools/hyperframes-engine.js";
 import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
+import { analyzeReferenceVideo } from "./tools/reference-video.js";
 import fs from "node:fs";
 
 function ok(data: unknown) {
@@ -720,15 +724,18 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "composition_set",
-    "Write or update the project's HyperFrames HTML/CSS/GSAP composition. Automatically runs Guardrail #1 static contract lint (blocking setTimeout/@keyframes/transition/Math.random/repeat:-1) and optional headless Chromium runtime audit. If ok === false, follow the Fix hints and re-submit until ok === true.",
+    "Write or update the project's HyperFrames HTML/CSS/GSAP composition (supports Hypit-style {{varKey}} variables, 6 theme skins, and 5 caption styles). Automatically runs Guardrail #1 static contract lint and optional headless Chromium runtime audit. If ok === false, follow the Fix hints and re-submit until ok === true.",
     {
       projectId: z.string().min(1),
       html: z.string().min(1),
       css: z.string().optional(),
       script: z.string().optional(),
+      variables: z.array(CompositionVariableSchema).optional(),
+      themePreset: ThemeSkinPresetSchema.optional(),
+      captionStyle: CaptionStylePresetSchema.optional(),
       runRuntimeAudit: z.boolean().optional(),
     },
-    async ({ projectId, html, css, script, runRuntimeAudit }) => {
+    async ({ projectId, html, css, script, variables, themePreset, captionStyle, runRuntimeAudit }) => {
       try {
         const project = store.getProject(projectId);
         if (!project) return fail(new Error(`Project "${projectId}" not found.`));
@@ -746,6 +753,9 @@ export function createStudioMcpServer(deps: {
             html,
             css: nextCss,
             script: nextScript,
+            ...(variables !== undefined ? { variables } : {}),
+            ...(themePreset !== undefined ? { themePreset } : {}),
+            ...(captionStyle !== undefined ? { captionStyle } : {}),
             lastLint: lint,
           },
           "composition_set",
@@ -878,6 +888,61 @@ export function createStudioMcpServer(deps: {
           durationSec: extracted.durationSec,
           beatCount: extracted.beats.length,
           beats: extracted.beats,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "composition_patch_vars",
+    "Instant Hypit-style variant generation: update {{varKey}} template variable values (copy, colors, asset://<id>) without touching HTML/CSS/GSAP code.",
+    {
+      projectId: z.string().min(1),
+      values: z.record(z.string()),
+    },
+    async ({ projectId, values }) => {
+      try {
+        const applied = applyAgentOp(
+          projectId,
+          { type: "composition.patchVars", values },
+          "composition_patch_vars",
+        );
+        return ok({
+          version: applied.project.version,
+          variables: applied.project.composition?.variables ?? [],
+          summary: applied.entry.summary,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "reference_analyze_video",
+    "Hypit-style Reference Video Reverse Analyzer: detects shot cuts via FFmpeg, extracts beats/BPM, generates a numbered Reference Shot Sheet PNG, and returns a structured Shot Blueprint for cloning into a variable-driven HyperFrames template.",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+    },
+    async ({ projectId, assetId }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const asset = project.assets[assetId];
+        if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+          return fail(new Error(`Video asset "${assetId}" not found on disk.`));
+        }
+        const analysis = await analyzeReferenceVideo(asset.localPath, projectId);
+        if (analysis.beats.length > 0) {
+          applyAgentOp(projectId, { type: "beats.set", beats: analysis.beats }, "reference_extract_beats");
+        }
+        return ok({
+          ...analysis,
+          contactSheetPath: undefined,
+          absoluteContactSheetUrl: `${config.publicBaseUrl}${analysis.contactSheetUrl}`,
         });
       } catch (err) {
         return fail(err);

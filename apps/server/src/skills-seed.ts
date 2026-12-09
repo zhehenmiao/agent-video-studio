@@ -250,6 +250,33 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 5. **暗黑纪实/悬疑推理（3D True Crime）**：低照度冷青/琥珀双色光 + 案件时间线轴 + 地图路线推进 + 证据卡片高亮 + 低沉氛围铺底音。`,
   },
   {
+    slug: "deep-hypit-viral-clone",
+    title: "爆款视频拆镜复刻与变量模板法（Hypit 精炼）",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["all"],
+    sourceAttribution: "hypit-ai/hypit + JuneYaooo/rea-video (VIDEO.md)",
+    summary: "吸收 Hypit 核心方法论：先拆参考视频切镜/鼓点生成蓝图，再复刻为带 {{变量槽}} 的可批量复用 HyperFrames 模板。",
+    priority: 56,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### Hypit 爆款参考视频复刻四步法
+1. **自动拆镜与节奏测绘**：拿到用户上传的参考视频 \`assetId\` 后，先调用 \`reference_analyze_video({ assetId })\` —— 后端 FFmpeg 会自动切出所有镜头切点时间戳（\`shots\`）、提取音频 BPM 与鼓点（\`beats\`），并拼出带编号的「参考分镜拼图」。
+2. **提取结构蓝图（绝不硬抄原素材）**：观察拼图中每一幕的景别、配色对比、字号层级、转场节奏与停留时长；用简洁的中文写出分镜蓝图，明确每一幕对应的新文案与新素材。
+3. **带「可替换变量槽」的 HyperFrames 模板化复刻**：
+   - 在 \`composition_set\` 时，把核心文案、品牌名、主色、产品截图引用抽离成 \`variables\` 数组，并在 HTML/CSS 中使用 \`{{varKey}}\` 占位符！例如：
+     \`\`\`json
+     "variables": [
+       { "key": "brandName", "label": "品牌名称", "type": "text", "value": "你的品牌" },
+       { "key": "hookTitle", "label": "开场钩子大标题", "type": "text", "value": "3秒讲清核心价值" },
+       { "key": "accentColor", "label": "主强调色", "type": "color", "value": "#38bdf8" },
+       { "key": "heroImage", "label": "主视觉图片", "type": "asset", "value": "asset://xxx" }
+     ]
+     \`\`\`
+   - 这样用户后续想批量做第 2 条、第 3 条同款爆款时，**无需再写任何代码**，只需在左侧「模板变量」卡片里改词换图即可秒出新变体！
+4. **多模态睁眼对照**：复刻完调用 \`qa_visual_inspect\` 亲眼检查 4×2 抽帧图，确保节奏张力、留白与可读性对标甚至超越参考视频。`,
+  },
+  {
     slug: "deep-reverse-any-video",
     title: "参考视频逐帧复刻法（Reverse Any Video）",
     category: "shared-core",

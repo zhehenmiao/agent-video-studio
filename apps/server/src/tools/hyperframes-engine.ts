@@ -151,13 +151,100 @@ export function buildHyperframesDocument(
       : `${base}${asset.url.startsWith("/") ? "" : "/"}${asset.url}`;
   }
 
-  // Rewrite convenience `asset://<assetId>` tokens in HTML/CSS/JS seamlessly
-  const resolveAssetTokens = (str: string) =>
-    str.replace(/asset:\/\/([a-zA-Z0-9_-]+)/g, (_m, id: string) => assetMap[id] || "");
+  // Hypit-style template variable substitution (`{{varKey}}`) BEFORE asset:// resolution
+  const varMap: Record<string, string> = {};
+  for (const v of comp.variables ?? []) {
+    varMap[v.key] = v.value !== "" ? v.value : (v.defaultValue ?? "");
+  }
+  const applyTemplateVars = (str: string) =>
+    str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (m, key: string) =>
+      Object.prototype.hasOwnProperty.call(varMap, key) ? varMap[key] : m,
+    );
 
-  const finalHtml = resolveAssetTokens(comp.html);
-  const finalCss = resolveAssetTokens(comp.css);
-  const finalScript = resolveAssetTokens(comp.script);
+  // Rewrite convenience `asset://<assetId>` tokens in HTML/CSS/JS seamlessly
+  const resolveTokens = (str: string) =>
+    applyTemplateVars(str).replace(
+      /asset:\/\/([a-zA-Z0-9_-]+)/g,
+      (_m, id: string) => assetMap[id] || "",
+    );
+
+  const finalHtml = resolveTokens(comp.html);
+  const finalCss = resolveTokens(comp.css);
+  const finalScript = resolveTokens(comp.script);
+  const themePreset = comp.themePreset || "default";
+  const captionStyle = comp.captionStyle || "glass-pill";
+
+  // 6 curated 1-click theme skins (exposed as --hf-* CSS vars & optional light/film/warm palette adaptation)
+  const THEME_SKINS: Record<
+    string,
+    { bg: string; surface: string; text: string; muted: string; accent: string; accent2: string; filter: string }
+  > = {
+    default: {
+      bg: "#050914",
+      surface: "rgba(15,23,42,0.78)",
+      text: "#f8fafc",
+      muted: "#94a3b8",
+      accent: "#38bdf8",
+      accent2: "#818cf8",
+      filter: "none",
+    },
+    "midnight-indigo": {
+      bg: "#06081a",
+      surface: "rgba(30,27,75,0.72)",
+      text: "#eef2ff",
+      muted: "#a5b4fc",
+      accent: "#6366f1",
+      accent2: "#22d3ee",
+      filter: "saturate(1.08)",
+    },
+    "apple-light": {
+      bg: "#f8fafc",
+      surface: "rgba(255,255,255,0.86)",
+      text: "#0f172a",
+      muted: "#475569",
+      accent: "#2563eb",
+      accent2: "#0ea5e9",
+      filter: "none",
+    },
+    "warm-paper": {
+      bg: "#f5efe6",
+      surface: "rgba(255,250,240,0.88)",
+      text: "#1c1917",
+      muted: "#57534e",
+      accent: "#d97706",
+      accent2: "#ea580c",
+      filter: "sepia(0.14) contrast(1.02)",
+    },
+    "cyber-neon": {
+      bg: "#070312",
+      surface: "rgba(24,8,44,0.82)",
+      text: "#f5f3ff",
+      muted: "#c4b5fd",
+      accent: "#e879f9",
+      accent2: "#22d3ee",
+      filter: "saturate(1.22) contrast(1.06)",
+    },
+    "cinema-gold": {
+      bg: "#0c0a09",
+      surface: "rgba(28,25,23,0.82)",
+      text: "#fafaf9",
+      muted: "#a8a29e",
+      accent: "#f59e0b",
+      accent2: "#fb7185",
+      filter: "contrast(1.08) sepia(0.08)",
+    },
+    "finance-navy": {
+      bg: "#071324",
+      surface: "rgba(12,30,54,0.82)",
+      text: "#f0f9ff",
+      muted: "#7dd3fc",
+      accent: "#10b981",
+      accent2: "#38bdf8",
+      filter: "saturate(1.04)",
+    },
+  };
+  const skin = THEME_SKINS[themePreset] ?? THEME_SKINS.default;
+  const hasExplicitCaptionBar = /id=["']hf-caption-bar["']/.test(finalHtml);
 
   const renderMode = Boolean(options?.renderMode);
 
@@ -197,11 +284,38 @@ export function buildHyperframesDocument(
       overflow: hidden;
       flex-shrink: 0;
       transform-origin: center center;
+      --hf-bg: ${skin.bg};
+      --hf-surface: ${skin.surface};
+      --hf-text: ${skin.text};
+      --hf-muted: ${skin.muted};
+      --hf-accent: ${skin.accent};
+      --hf-accent-2: ${skin.accent2};
+      background: var(--hf-bg);
+      color: var(--hf-text);
+      filter: ${skin.filter};
+    }
+    ${
+      themePreset === "apple-light" || themePreset === "warm-paper"
+        ? `#hf-root .stage { background: ${skin.bg} !important; color: ${skin.text} !important; }
+           #hf-root .card, #hf-root .panel, #hf-root .metric-card { background: ${skin.surface} !important; color: ${skin.text} !important; border-color: rgba(15,23,42,0.12) !important; }`
+        : themePreset !== "default"
+          ? `#hf-root .stage { background: radial-gradient(circle at 25% 20%, ${skin.accent}26, ${skin.bg} 72%) !important; }`
+          : ""
     }
     .clip {
       will-change: opacity, transform;
     }
     ${finalCss}
+    #hf-auto-caption-wrap {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      bottom: 6%;
+      z-index: 9999;
+      text-align: center;
+      pointer-events: none;
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
   </style>
 </head>
 <body>
@@ -209,19 +323,23 @@ export function buildHyperframesDocument(
     <div
       id="hf-root"
       data-composition-id="${comp.compositionId || "main"}"
+      data-theme="${themePreset}"
+      data-caption-style="${captionStyle}"
       data-width="${width}"
       data-height="${height}"
       data-fps="${fps}"
       data-duration="${durationSec}"
     >
       ${finalHtml}
+      ${hasExplicitCaptionBar ? "" : `<div id="hf-auto-caption-wrap"><div id="hf-caption-bar"></div></div>`}
     </div>
   </div>
 
   <script>
     (function () {
       window.__timelines = {};
-      window.__projectMeta = ${safeJson({ width, height, fps, durationSec, theme: project.meta.theme })};
+      window.__vars = ${safeJson(varMap)};
+      window.__projectMeta = ${safeJson({ width, height, fps, durationSec, themePreset, captionStyle, theme: project.meta.theme })};
       window.__beats = ${safeJson(project.beats ?? [])};
       window.__captions = ${safeJson(project.captions ?? [])};
       window.__assets = ${safeJson(assetMap)};
@@ -282,7 +400,6 @@ export function buildHyperframesDocument(
         var bar = document.getElementById("hf-caption-bar");
         if (!bar || !Array.isArray(window.__captions) || window.__captions.length === 0) return;
         var ms = timeSec * 1000;
-        // Group nearby words into a crisp readable phrase around current ms
         var activeIdx = -1;
         for (var i = 0; i < window.__captions.length; i++) {
           if (ms >= window.__captions[i].startMs && ms <= window.__captions[i].endMs + 120) {
@@ -296,13 +413,31 @@ export function buildHyperframesDocument(
         }
         var winStart = Math.max(0, activeIdx - 3);
         var winEnd = Math.min(window.__captions.length - 1, activeIdx + 3);
+        var styleMode = ${safeJson(captionStyle)};
+        var accent = ${safeJson(skin.accent)};
         var html = "";
         for (var k = winStart; k <= winEnd; k++) {
           var w = window.__captions[k];
           var isNow = k === activeIdx;
-          html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '2px 10px' : '2px 2px') + ';border-radius:8px;background:' + (isNow ? 'rgba(56,189,248,0.28)' : 'transparent') + ';color:' + (isNow ? '#38bdf8' : '#ffffff') + ';">' + w.text + '</span>';
+          if (styleMode === "karaoke-bold") {
+            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '4px 14px' : '4px 4px') + ';border-radius:10px;background:' + (isNow ? '#facc15' : 'transparent') + ';color:' + (isNow ? '#0f172a' : '#ffffff') + ';font-size:46px;font-weight:900;text-shadow:' + (isNow ? 'none' : '0 4px 16px rgba(0,0,0,0.9)') + ';">' + w.text + '</span>';
+          } else if (styleMode === "cinema-bar") {
+            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? '#fde68a' : '#e7e5e4') + ';font-size:34px;font-weight:500;letter-spacing:0.06em;">' + w.text + '</span>';
+          } else if (styleMode === "minimal-clean") {
+            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? accent : '#ffffff') + ';font-size:40px;font-weight:700;text-shadow:0 3px 14px rgba(0,0,0,0.85);">' + w.text + '</span>';
+          } else if (styleMode === "neon-pop") {
+            html += '<span style="display:inline-block;margin:0 5px;padding:' + (isNow ? '3px 12px' : '3px 2px') + ';border-radius:10px;color:' + (isNow ? '#ffffff' : '#e9d5ff') + ';background:' + (isNow ? 'linear-gradient(135deg,#ec4899,#6366f1)' : 'transparent') + ';font-size:44px;font-weight:900;box-shadow:' + (isNow ? '0 0 24px rgba(236,72,153,0.65)' : 'none') + ';">' + w.text + '</span>';
+          } else {
+            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '2px 10px' : '2px 2px') + ';border-radius:8px;background:' + (isNow ? 'rgba(56,189,248,0.28)' : 'transparent') + ';color:' + (isNow ? accent : '#ffffff') + ';font-size:38px;font-weight:700;">' + w.text + '</span>';
+          }
         }
-        bar.innerHTML = '<span style="display:inline-block;padding:10px 24px;border-radius:16px;background:rgba(5,9,18,0.72);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.14);">' + html + '</span>';
+        if (styleMode === "cinema-bar") {
+          bar.innerHTML = '<div style="display:inline-block;padding:10px 34px;background:rgba(0,0,0,0.78);border-top:1px solid rgba(255,255,255,0.16);border-bottom:1px solid rgba(255,255,255,0.16);">' + html + '</div>';
+        } else if (styleMode === "minimal-clean" || styleMode === "karaoke-bold") {
+          bar.innerHTML = '<div style="display:inline-block;padding:6px 18px;">' + html + '</div>';
+        } else {
+          bar.innerHTML = '<span style="display:inline-block;padding:10px 24px;border-radius:16px;background:rgba(5,9,18,0.74);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.16);">' + html + '</span>';
+        }
       }
 
       function seekVideos(timeSec) {

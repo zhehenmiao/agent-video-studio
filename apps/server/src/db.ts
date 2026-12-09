@@ -131,13 +131,43 @@ export class StudioStore {
 
       CREATE INDEX IF NOT EXISTS idx_director_messages_project
         ON director_messages(project_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS share_links (
+        token TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        allow_comments INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_share_links_project
+        ON share_links(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS review_comments (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        share_token TEXT,
+        author_name TEXT NOT NULL DEFAULT '审片人',
+        time_sec REAL NOT NULL DEFAULT 0,
+        x_percent REAL,
+        y_percent REAL,
+        content TEXT NOT NULL,
+        resolved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_review_comments_project
+        ON review_comments(project_id, created_at DESC);
     `);
     this.seedBuiltinSkillsIfMissing();
     this.autoUpgradeSkillsForV2();
   }
 
   private autoUpgradeSkillsForV2() {
-    const targetVersion = "2.0.0-hyperframes";
+    const targetVersion = "2.1.0-hyperframes-hypit";
     const row = this.db
       .prepare("SELECT value_json FROM studio_settings WHERE key = 'skills_schema_version'")
       .get() as { value_json: string } | undefined;
@@ -547,6 +577,59 @@ export class StudioStore {
       );
 
     return restored;
+  }
+
+  restoreHistoryVersion(projectId: string, targetVersion: number): { project: TimelineProject; entry: HistoryEntry } | null {
+    const current = this.getProject(projectId);
+    if (!current) return null;
+    const row = this.db
+      .prepare("SELECT snapshot_json FROM history WHERE project_id = ? AND version = ?")
+      .get(projectId, targetVersion) as { snapshot_json: string } | undefined;
+    if (!row) return null;
+
+    const snapshot = TimelineProjectSchema.parse(JSON.parse(row.snapshot_json));
+    const nextVersion = current.version + 1;
+    const now = new Date().toISOString();
+    const restored: TimelineProject = {
+      ...snapshot,
+      id: projectId,
+      version: nextVersion,
+      updatedAt: now,
+    };
+
+    const entry: HistoryEntry = {
+      id: `hist_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
+      projectId,
+      version: nextVersion,
+      actor: "human",
+      toolName: "history_restore",
+      summary: `一键恢复到历史版本 v${targetVersion}`,
+      createdAt: now,
+    };
+
+    this.db
+      .prepare(
+        `UPDATE projects SET name = ?, description = ?, version = ?, data_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(restored.name, restored.description, restored.version, JSON.stringify(restored), now, projectId);
+
+    this.db
+      .prepare(
+        `INSERT INTO history (id, project_id, version, actor, tool_name, summary, snapshot_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.id,
+        entry.projectId,
+        entry.version,
+        entry.actor,
+        entry.toolName,
+        entry.summary,
+        JSON.stringify(restored),
+        entry.createdAt,
+      );
+
+    return { project: restored, entry };
   }
 
   // ── Render Jobs ─────────────────────────────────────────────────────────
@@ -996,6 +1079,150 @@ export class StudioStore {
   clearDirectorMessages(projectId: string): void {
     this.db.prepare("DELETE FROM director_messages WHERE project_id = ?").run(projectId);
   }
+
+  // ── Client Read-Only Share Links & Timestamped Review Comments ──────────
+
+  createShareLink(projectId: string, opts?: { title?: string; allowComments?: boolean }): ShareLinkRecord {
+    const token = crypto.randomBytes(16).toString("base64url");
+    const now = new Date().toISOString();
+    const title = (opts?.title || "").trim();
+    const allowComments = opts?.allowComments !== false;
+    this.db
+      .prepare(
+        `INSERT INTO share_links (token, project_id, title, allow_comments, created_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(token, projectId, title, allowComments ? 1 : 0, now);
+    return { token, projectId, title, allowComments, createdAt: now, revokedAt: null };
+  }
+
+  listShareLinks(projectId: string): ShareLinkRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM share_links WHERE project_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+      )
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      token: String(r.token),
+      projectId: String(r.project_id),
+      title: String(r.title ?? ""),
+      allowComments: Number(r.allow_comments ?? 1) === 1,
+      createdAt: String(r.created_at),
+      revokedAt: r.revoked_at ? String(r.revoked_at) : null,
+    }));
+  }
+
+  getActiveShareLink(token: string): ShareLinkRecord | null {
+    const r = this.db
+      .prepare("SELECT * FROM share_links WHERE token = ? AND revoked_at IS NULL")
+      .get(token) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return {
+      token: String(r.token),
+      projectId: String(r.project_id),
+      title: String(r.title ?? ""),
+      allowComments: Number(r.allow_comments ?? 1) === 1,
+      createdAt: String(r.created_at),
+      revokedAt: null,
+    };
+  }
+
+  revokeShareLink(projectId: string, token: string): boolean {
+    const res = this.db
+      .prepare("UPDATE share_links SET revoked_at = ? WHERE project_id = ? AND token = ?")
+      .run(new Date().toISOString(), projectId, token);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  listReviewComments(projectId: string): ReviewCommentRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM review_comments WHERE project_id = ? ORDER BY created_at DESC LIMIT 100")
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      projectId: String(r.project_id),
+      shareToken: r.share_token ? String(r.share_token) : null,
+      authorName: String(r.author_name ?? "审片人"),
+      timeSec: Number(r.time_sec ?? 0),
+      xPercent: r.x_percent !== null && r.x_percent !== undefined ? Number(r.x_percent) : null,
+      yPercent: r.y_percent !== null && r.y_percent !== undefined ? Number(r.y_percent) : null,
+      content: String(r.content ?? ""),
+      resolved: Number(r.resolved ?? 0) === 1,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  addReviewComment(input: {
+    projectId: string;
+    shareToken?: string | null;
+    authorName?: string;
+    timeSec: number;
+    xPercent?: number | null;
+    yPercent?: number | null;
+    content: string;
+  }): ReviewCommentRecord {
+    const id = `rc_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const now = new Date().toISOString();
+    const authorName = (input.authorName || "客户审片").trim().slice(0, 32) || "客户审片";
+    const timeSec = Number(Math.max(0, input.timeSec || 0).toFixed(2));
+    const xPercent = typeof input.xPercent === "number" ? Number(input.xPercent.toFixed(1)) : null;
+    const yPercent = typeof input.yPercent === "number" ? Number(input.yPercent.toFixed(1)) : null;
+    const content = input.content.trim().slice(0, 600);
+    this.db
+      .prepare(
+        `INSERT INTO review_comments (id, project_id, share_token, author_name, time_sec, x_percent, y_percent, content, resolved, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      )
+      .run(id, input.projectId, input.shareToken ?? null, authorName, timeSec, xPercent, yPercent, content, now);
+    return {
+      id,
+      projectId: input.projectId,
+      shareToken: input.shareToken ?? null,
+      authorName,
+      timeSec,
+      xPercent,
+      yPercent,
+      content,
+      resolved: false,
+      createdAt: now,
+    };
+  }
+
+  setReviewCommentResolved(projectId: string, commentId: string, resolved: boolean): boolean {
+    const res = this.db
+      .prepare("UPDATE review_comments SET resolved = ? WHERE project_id = ? AND id = ?")
+      .run(resolved ? 1 : 0, projectId, commentId);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  deleteReviewComment(projectId: string, commentId: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM review_comments WHERE project_id = ? AND id = ?")
+      .run(projectId, commentId);
+    return Number(res.changes ?? 0) > 0;
+  }
+}
+
+export interface ShareLinkRecord {
+  token: string;
+  projectId: string;
+  title: string;
+  allowComments: boolean;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface ReviewCommentRecord {
+  id: string;
+  projectId: string;
+  shareToken: string | null;
+  authorName: string;
+  timeSec: number;
+  xPercent: number | null;
+  yPercent: number | null;
+  content: string;
+  resolved: boolean;
+  createdAt: string;
 }
 
 export interface DirectorToolEvent {

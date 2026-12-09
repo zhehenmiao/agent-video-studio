@@ -12,10 +12,13 @@ import {
   ActorSchema,
   AudioTrackItemSchema,
   buildJianyingDraft,
+  CaptionStylePresetSchema,
   CARD_CATALOG,
+  CompositionVariableSchema,
   createHyperframesStarter,
   getCardDefinition,
   MediaAsset,
+  ThemeSkinPresetSchema,
   TimelineCommandError,
   TimelineOperationSchema,
   WORKFLOW_CATALOG,
@@ -51,6 +54,7 @@ import {
   runHyperframesRuntimeAudit,
 } from "./tools/hyperframes-engine.js";
 import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
+import { analyzeReferenceVideo } from "./tools/reference-video.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -499,6 +503,7 @@ async function main() {
       project,
       history: store.listHistory(id, 40),
       renderJobs: store.listRenderJobs(id, 15),
+      comments: store.listReviewComments(id),
     };
   });
 
@@ -526,6 +531,9 @@ async function main() {
       html?: string;
       css?: string;
       script?: string;
+      variables?: unknown[];
+      themePreset?: string;
+      captionStyle?: string;
       runRuntimeAudit?: boolean;
       actor?: string;
     };
@@ -537,6 +545,17 @@ async function main() {
     const nextHtml = typeof body.html === "string" ? body.html : current.html;
     const nextCss = typeof body.css === "string" ? body.css : current.css;
     const nextScript = typeof body.script === "string" ? body.script : current.script;
+    const nextVariables = Array.isArray(body.variables)
+      ? body.variables.map((v) => CompositionVariableSchema.parse(v))
+      : undefined;
+    const nextThemePreset =
+      typeof body.themePreset === "string"
+        ? ThemeSkinPresetSchema.catch("default").parse(body.themePreset)
+        : undefined;
+    const nextCaptionStyle =
+      typeof body.captionStyle === "string"
+        ? CaptionStylePresetSchema.catch("glass-pill").parse(body.captionStyle)
+        : undefined;
 
     const lint = lintHyperframesComposition({ html: nextHtml, css: nextCss, script: nextScript });
     const applied = store.applyOperation(
@@ -546,6 +565,9 @@ async function main() {
         html: nextHtml,
         css: nextCss,
         script: nextScript,
+        ...(nextVariables !== undefined ? { variables: nextVariables } : {}),
+        ...(nextThemePreset !== undefined ? { themePreset: nextThemePreset } : {}),
+        ...(nextCaptionStyle !== undefined ? { captionStyle: nextCaptionStyle } : {}),
         lastLint: lint,
       },
       actor,
@@ -662,6 +684,211 @@ async function main() {
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  // ── Hypit-Style Reference Video Reverse Analyzer ───────────────────────
+  app.post("/api/v1/projects/:id/tools/analyze-reference", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as { assetId?: string };
+    const asset = body.assetId ? project.assets[body.assetId] : undefined;
+    if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+      return reply.code(400).send({ error: "未找到指定的参考视频素材，请先上传 MP4 视频" });
+    }
+    try {
+      const analysis = await analyzeReferenceVideo(asset.localPath, id);
+      let updatedProject = project;
+      if (analysis.beats.length > 0) {
+        const applied = store.applyOperation(
+          id,
+          { type: "beats.set", beats: analysis.beats },
+          "human",
+          "reference_analyze_video",
+        );
+        hub.broadcastProject(applied.project, applied.entry);
+        updatedProject = applied.project;
+      }
+      return {
+        ...analysis,
+        contactSheetPath: undefined,
+        project: updatedProject,
+      };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ── One-Click Historical Version Restore ───────────────────────────────
+  app.post("/api/v1/projects/:id/history/:version/restore", async (request, reply) => {
+    const { id, version } = request.params as { id: string; version: string };
+    const targetVer = Number(version);
+    if (!Number.isInteger(targetVer) || targetVer < 1) {
+      return reply.code(400).send({ error: "无效的版本号" });
+    }
+    const restored = store.restoreHistoryVersion(id, targetVer);
+    if (!restored) return reply.code(404).send({ error: `未找到历史版本 v${targetVer}` });
+    hub.broadcastProject(restored.project, restored.entry);
+    return {
+      project: restored.project,
+      entry: restored.entry,
+      history: store.listHistory(id, 40),
+    };
+  });
+
+  // ── Client Read-Only Share Links & Review Comments (Owner Auth) ────────
+  app.get("/api/v1/projects/:id/shares", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    return { shares: store.listShareLinks(id) };
+  });
+
+  app.post("/api/v1/projects/:id/shares", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as { title?: string; allowComments?: boolean };
+    const share = store.createShareLink(id, {
+      title: body.title || project.name,
+      allowComments: body.allowComments !== false,
+    });
+    return reply.code(201).send({ share });
+  });
+
+  app.delete("/api/v1/projects/:id/shares/:token", async (request, reply) => {
+    const { id, token } = request.params as { id: string; token: string };
+    const ok = store.revokeShareLink(id, token);
+    if (!ok) return reply.code(404).send({ error: "分享链接不存在" });
+    return { ok: true };
+  });
+
+  app.get("/api/v1/projects/:id/comments", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    return { comments: store.listReviewComments(id) };
+  });
+
+  app.post("/api/v1/projects/:id/comments", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      authorName?: string;
+      timeSec?: number;
+      xPercent?: number;
+      yPercent?: number;
+      content?: string;
+    };
+    if (!body.content?.trim()) return reply.code(400).send({ error: "评论内容不能为空" });
+    const comment = store.addReviewComment({
+      projectId: id,
+      authorName: body.authorName || "导演本人",
+      timeSec: Number(body.timeSec ?? 0),
+      xPercent: typeof body.xPercent === "number" ? body.xPercent : null,
+      yPercent: typeof body.yPercent === "number" ? body.yPercent : null,
+      content: body.content,
+    });
+    hub.broadcastComment(id, comment);
+    return reply.code(201).send({ comment });
+  });
+
+  app.patch("/api/v1/projects/:id/comments/:commentId", async (request, reply) => {
+    const { id, commentId } = request.params as { id: string; commentId: string };
+    const body = (request.body ?? {}) as { resolved?: boolean };
+    const ok = store.setReviewCommentResolved(id, commentId, Boolean(body.resolved));
+    if (!ok) return reply.code(404).send({ error: "评论不存在" });
+    return { ok: true, comments: store.listReviewComments(id) };
+  });
+
+  app.delete("/api/v1/projects/:id/comments/:commentId", async (request, reply) => {
+    const { id, commentId } = request.params as { id: string; commentId: string };
+    const ok = store.deleteReviewComment(id, commentId);
+    if (!ok) return reply.code(404).send({ error: "评论不存在" });
+    return { ok: true, comments: store.listReviewComments(id) };
+  });
+
+  // ── Public Read-Only Client Share Endpoints (Completely Isolated from API_TOKEN) ──
+  app.get("/api/public/share/:token", async (request, reply) => {
+    const { token } = request.params as { token: string };
+    const share = store.getActiveShareLink(token);
+    if (!share) return reply.code(404).send({ error: "审片链接不存在或已被导演撤销" });
+    const project = store.getProject(share.projectId);
+    if (!project) return reply.code(404).send({ error: "关联工程不存在" });
+    const completedRenders = store
+      .listRenderJobs(project.id, 10)
+      .filter((j) => j.status === "completed" && j.kind === "mp4" && j.outputUrl)
+      .map((j) => ({ id: j.id, outputUrl: j.outputUrl, updatedAt: j.updatedAt }));
+    const audioPreviewTracks = (project.audioTracks ?? [])
+      .filter((t) => !t.muted && project.assets[t.assetId])
+      .map((t) => ({
+        id: t.id,
+        url: project.assets[t.assetId].url,
+        startSec: t.startSec,
+        trimStartSec: t.trimStartSec ?? 0,
+        durationSec: t.durationSec ?? project.assets[t.assetId].durationSec,
+        volume: t.volume,
+      }));
+    return {
+      share: {
+        token: share.token,
+        title: share.title || project.name,
+        allowComments: share.allowComments,
+        createdAt: share.createdAt,
+      },
+      project: {
+        id: project.id,
+        name: project.name,
+        version: project.version,
+        meta: {
+          width: project.meta.width,
+          height: project.meta.height,
+          fps: project.meta.fps,
+          durationInFrames: project.meta.durationInFrames,
+        },
+        beats: project.beats ?? [],
+        audioPreviewTracks,
+      },
+      completedRenders,
+      comments: share.allowComments ? store.listReviewComments(project.id) : [],
+    };
+  });
+
+  app.get("/api/public/share/:token/preview.html", async (request, reply) => {
+    const { token } = request.params as { token: string };
+    const share = store.getActiveShareLink(token);
+    if (!share) return reply.code(404).send("审片链接不存在或已撤销");
+    const project = store.getProject(share.projectId);
+    if (!project) return reply.code(404).send("工程不存在");
+    const html = buildHyperframesDocument(project, { assetBaseUrl: "", renderMode: false });
+    return reply
+      .header("Cache-Control", "no-store")
+      .type("text/html; charset=utf-8")
+      .send(html);
+  });
+
+  app.post("/api/public/share/:token/comments", async (request, reply) => {
+    const { token } = request.params as { token: string };
+    const share = store.getActiveShareLink(token);
+    if (!share) return reply.code(404).send({ error: "审片链接不存在或已撤销" });
+    if (!share.allowComments) return reply.code(403).send({ error: "该分享链接未开启评论" });
+    const body = (request.body ?? {}) as {
+      authorName?: string;
+      timeSec?: number;
+      xPercent?: number;
+      yPercent?: number;
+      content?: string;
+    };
+    if (!body.content?.trim()) return reply.code(400).send({ error: "请填写修改意见内容" });
+    const comment = store.addReviewComment({
+      projectId: share.projectId,
+      shareToken: share.token,
+      authorName: body.authorName || "客户审片",
+      timeSec: Number(body.timeSec ?? 0),
+      xPercent: typeof body.xPercent === "number" ? body.xPercent : null,
+      yPercent: typeof body.yPercent === "number" ? body.yPercent : null,
+      content: body.content,
+    });
+    hub.broadcastComment(share.projectId, comment);
+    return reply.code(201).send({ comment });
   });
 
   app.delete("/api/v1/projects/:id", async (request, reply) => {

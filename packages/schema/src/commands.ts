@@ -2,10 +2,16 @@ import { z } from "zod";
 import {
   Actor,
   AudioTrackItemSchema,
+  CaptionStylePreset,
+  CaptionStylePresetSchema,
   ClipSchema,
+  CompositionVariable,
+  CompositionVariableSchema,
   HyperframesLintReportSchema,
   MediaAssetSchema,
   ProjectMetaSchema,
+  ThemeSkinPreset,
+  ThemeSkinPresetSchema,
   TimelineMarkerSchema,
   TimelineProject,
   TrackSchema,
@@ -127,7 +133,19 @@ export const TimelineOperationSchema: z.ZodType<
       html: z.string().optional(),
       css: z.string().optional(),
       script: z.string().optional(),
+      variables: z.array(CompositionVariableSchema).optional(),
+      themePreset: ThemeSkinPresetSchema.optional(),
+      captionStyle: CaptionStylePresetSchema.optional(),
       lastLint: HyperframesLintReportSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("composition.patchVars"),
+      values: z.record(z.string()),
+    }),
+    z.object({
+      type: z.literal("composition.setStyle"),
+      themePreset: ThemeSkinPresetSchema.optional(),
+      captionStyle: CaptionStylePresetSchema.optional(),
     }),
     z.object({
       type: z.literal("audio.upsert"),
@@ -257,11 +275,23 @@ export type TimelineOperation =
       html?: string;
       css?: string;
       script?: string;
+      variables?: CompositionVariable[];
+      themePreset?: ThemeSkinPreset;
+      captionStyle?: CaptionStylePreset;
       lastLint?: TimelineProject["composition"] extends infer C
         ? C extends { lastLint?: infer L }
           ? L
           : never
         : never;
+    }
+  | {
+      type: "composition.patchVars";
+      values: Record<string, string>;
+    }
+  | {
+      type: "composition.setStyle";
+      themePreset?: ThemeSkinPreset;
+      captionStyle?: CaptionStylePreset;
     }
   | {
       type: "audio.upsert";
@@ -611,15 +641,62 @@ function applySingle(
         html: "",
         css: "",
         script: "",
+        variables: [],
+        themePreset: "default" as const,
+        captionStyle: "glass-pill" as const,
       };
       draft.composition = {
         compositionId: op.compositionId ?? prev.compositionId ?? "main",
         html: op.html !== undefined ? op.html : prev.html,
         css: op.css !== undefined ? op.css : prev.css,
         script: op.script !== undefined ? op.script : prev.script,
+        variables: op.variables !== undefined ? op.variables : (prev.variables ?? []),
+        themePreset: op.themePreset ?? prev.themePreset ?? "default",
+        captionStyle: op.captionStyle ?? prev.captionStyle ?? "glass-pill",
         lastLint: op.lastLint !== undefined ? op.lastLint : prev.lastLint,
       };
       return "更新 HyperFrames 画面代码 (HTML / CSS / GSAP)";
+    }
+
+    case "composition.patchVars": {
+      const prev = draft.composition ?? {
+        compositionId: "main",
+        html: "",
+        css: "",
+        script: "",
+        variables: [],
+        themePreset: "default" as const,
+        captionStyle: "glass-pill" as const,
+      };
+      const existingVars = prev.variables ?? [];
+      const nextVars = existingVars.map((v) =>
+        op.values[v.key] !== undefined ? { ...v, value: op.values[v.key] } : v,
+      );
+      for (const [k, val] of Object.entries(op.values)) {
+        if (!nextVars.some((v) => v.key === k)) {
+          nextVars.push({ key: k, label: k, type: "text", value: val });
+        }
+      }
+      draft.composition = { ...prev, variables: nextVars };
+      return `更新模板变量（${Object.keys(op.values).join(" / ")}）`;
+    }
+
+    case "composition.setStyle": {
+      const prev = draft.composition ?? {
+        compositionId: "main",
+        html: "",
+        css: "",
+        script: "",
+        variables: [],
+        themePreset: "default" as const,
+        captionStyle: "glass-pill" as const,
+      };
+      draft.composition = {
+        ...prev,
+        themePreset: op.themePreset ?? prev.themePreset ?? "default",
+        captionStyle: op.captionStyle ?? prev.captionStyle ?? "glass-pill",
+      };
+      return `切换画面风格 / 字幕样式`;
     }
 
     case "audio.upsert": {

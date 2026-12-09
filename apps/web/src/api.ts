@@ -104,6 +104,7 @@ export const studioApi = {
       project: TimelineProject;
       history: HistoryEntry[];
       renderJobs: RenderJob[];
+      comments: ReviewCommentItem[];
     }>(`/api/v1/projects/${encodeURIComponent(id)}`),
 
   deleteProject: (id: string) =>
@@ -202,6 +203,93 @@ export const studioApi = {
       headers: { "X-Studio-Actor": "human" },
       body: JSON.stringify(body),
     }),
+
+  analyzeReferenceVideo: (projectId: string, assetId: string) =>
+    apiFetch<ReferenceAnalysisResult>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tools/analyze-reference`,
+      {
+        method: "POST",
+        headers: { "X-Studio-Actor": "human" },
+        body: JSON.stringify({ assetId }),
+      },
+    ),
+
+  restoreHistoryVersion: (projectId: string, version: number) =>
+    apiFetch<{
+      project: TimelineProject;
+      entry: HistoryEntry;
+      history: HistoryEntry[];
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/history/${version}/restore`, {
+      method: "POST",
+    }),
+
+  listShareLinks: (projectId: string) =>
+    apiFetch<{ shares: ShareLinkItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/shares`,
+    ),
+
+  createShareLink: (projectId: string, body?: { title?: string; allowComments?: boolean }) =>
+    apiFetch<{ share: ShareLinkItem }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/shares`,
+      { method: "POST", body: JSON.stringify(body ?? {}) },
+    ),
+
+  revokeShareLink: (projectId: string, token: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/shares/${encodeURIComponent(token)}`,
+      { method: "DELETE" },
+    ),
+
+  listComments: (projectId: string) =>
+    apiFetch<{ comments: ReviewCommentItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/comments`,
+    ),
+
+  addComment: (
+    projectId: string,
+    body: { authorName?: string; timeSec: number; xPercent?: number; yPercent?: number; content: string },
+  ) =>
+    apiFetch<{ comment: ReviewCommentItem }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/comments`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  setCommentResolved: (projectId: string, commentId: string, resolved: boolean) =>
+    apiFetch<{ ok: boolean; comments: ReviewCommentItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: "PATCH", body: JSON.stringify({ resolved }) },
+    ),
+
+  deleteComment: (projectId: string, commentId: string) =>
+    apiFetch<{ ok: boolean; comments: ReviewCommentItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: "DELETE" },
+    ),
+
+  getPublicShare: async (token: string): Promise<PublicSharePayload> => {
+    const res = await fetch(`/api/public/share/${encodeURIComponent(token)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<PublicSharePayload>;
+  },
+
+  postPublicComment: async (
+    token: string,
+    body: { authorName?: string; timeSec: number; xPercent?: number; yPercent?: number; content: string },
+  ): Promise<{ comment: ReviewCommentItem }> => {
+    const res = await fetch(`/api/public/share/${encodeURIComponent(token)}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<{ comment: ReviewCommentItem }>;
+  },
 
   /** Automatically uses 10MB chunked upload for files > 20MB to stay well under Cloudflare 100MB cap */
   async uploadAsset(
@@ -744,11 +832,70 @@ export interface StudioClientSettings {
   };
 }
 
+export interface ShareLinkItem {
+  token: string;
+  projectId: string;
+  title: string;
+  allowComments: boolean;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface ReviewCommentItem {
+  id: string;
+  projectId: string;
+  shareToken: string | null;
+  authorName: string;
+  timeSec: number;
+  xPercent: number | null;
+  yPercent: number | null;
+  content: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface ReferenceAnalysisResult {
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  shotCount: number;
+  shots: Array<{ index: number; startSec: number; endSec: number; durationSec: number; midSec: number }>;
+  estimatedBpm: number;
+  beats: number[];
+  contactSheetUrl: string;
+  blueprintMarkdown: string;
+  project: TimelineProject;
+}
+
+export interface PublicSharePayload {
+  share: { token: string; title: string; allowComments: boolean; createdAt: string };
+  project: {
+    id: string;
+    name: string;
+    version: number;
+    meta: { width: number; height: number; fps: number; durationInFrames: number };
+    beats: number[];
+    audioPreviewTracks: Array<{
+      id: string;
+      url: string;
+      startSec: number;
+      trimStartSec: number;
+      durationSec?: number;
+      volume: number;
+    }>;
+  };
+  completedRenders: Array<{ id: string; outputUrl: string; updatedAt: string }>;
+  comments: ReviewCommentItem[];
+}
+
 export function createStudioWebSocket(
   projectId: string,
   handlers: {
     onProject: (project: TimelineProject, entry?: HistoryEntry) => void;
     onRenderJob: (job: RenderJob) => void;
+    onComment?: (comment: ReviewCommentItem) => void;
     onStatusChange: (connected: boolean) => void;
   },
 ): () => void {
@@ -781,6 +928,8 @@ export function createStudioWebSocket(
           handlers.onProject(msg.project, msg.historyEntry);
         } else if (msg.type === "render.updated" && msg.job) {
           handlers.onRenderJob(msg.job);
+        } else if (msg.type === "comment.added" && msg.comment) {
+          handlers.onComment?.(msg.comment);
         }
       } catch {
         // ignore non-json

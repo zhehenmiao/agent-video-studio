@@ -1,16 +1,23 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Bot,
   Clapperboard,
+  Copy,
+  Download,
   Film,
   Moon,
+  MoreHorizontal,
+  Pencil,
   Plus,
   Redo2,
   Settings,
+  Share2,
   Sun,
   Terminal,
+  Trash2,
   Undo2,
+  Upload,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -27,6 +34,7 @@ import {
   createStudioWebSocket,
   studioApi,
   type ProjectSummary,
+  type ReviewCommentItem,
   type ServerInfo,
 } from "./api";
 import { AssetBoxPanel } from "./components/AssetBoxPanel";
@@ -37,13 +45,30 @@ import { WorkflowLobbyModal } from "./components/WorkflowLobbyModal";
 import { WorkflowGuideBar } from "./components/WorkflowGuideBar";
 import { SkillLibraryModal } from "./components/SkillLibraryModal";
 import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
+import { ShareReviewModal } from "./components/ShareReviewModal";
+import { PublicShareView } from "./components/PublicShareView";
+
+function getShareRouteToken(): string | null {
+  const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
+  return m ? m[1] : null;
+}
 
 export const App: React.FC = () => {
+  const shareToken = getShareRouteToken();
+  if (shareToken) {
+    return <PublicShareView token={shareToken} />;
+  }
+
+  return <DirectorConsoleApp />;
+};
+
+const DirectorConsoleApp: React.FC = () => {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<TimelineProject | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [renderJobs, setRenderJobs] = useState<RenderJob[]>([]);
+  const [comments, setComments] = useState<ReviewCommentItem[]>([]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
   const [lightUi, setLightUi] = useState(false);
@@ -58,7 +83,8 @@ export const App: React.FC = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showWorkflowLobby, setShowWorkflowLobby] = useState(false);
   const [showSkillLibrary, setShowSkillLibrary] = useState(false);
-  // Director Review Console: AI Director right pane is OPEN by default!
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
     null,
@@ -69,6 +95,8 @@ export const App: React.FC = () => {
     aiKind?: "image" | "video";
     nonce: number;
   }>({ nonce: 0 });
+
+  const importJsonRef = useRef<HTMLInputElement>(null);
 
   const flashToast = useCallback(
     (text: string, tone: "info" | "agent" | "error" = "info") => {
@@ -92,6 +120,7 @@ export const App: React.FC = () => {
         setProject(data.project);
         setHistory(data.history);
         setRenderJobs(data.renderJobs);
+        setComments(data.comments ?? []);
         setCurrentFrame(0);
         setAuthNeeded(false);
         const url = new URL(window.location.href);
@@ -140,7 +169,7 @@ export const App: React.FC = () => {
     void bootstrap();
   }, [bootstrap]);
 
-  // WebSocket live synchronization
+  // WebSocket live synchronization (project updates, renders, AND live client review comments!)
   useEffect(() => {
     if (!project?.id) return;
     return createStudioWebSocket(project.id, {
@@ -161,6 +190,10 @@ export const App: React.FC = () => {
         if (job.status === "completed") {
           flashToast(`渲染任务已完成（${job.kind.toUpperCase()}）`, "info");
         }
+      },
+      onComment: (comment) => {
+        setComments((prev) => [comment, ...prev.filter((c) => c.id !== comment.id)]);
+        flashToast(`收到「${comment.authorName}」的新审片意见（${comment.timeSec}s）`, "agent");
       },
       onStatusChange: setWsConnected,
     });
@@ -196,7 +229,6 @@ export const App: React.FC = () => {
     setHistory(res.history);
   }, [project]);
 
-  // Global Undo/Redo shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -223,6 +255,61 @@ export const App: React.FC = () => {
     const list = await studioApi.listProjects();
     setProjects(list.projects);
     await loadProject(res.project.id);
+  };
+
+  const handleRenameProject = async () => {
+    if (!project) return;
+    setShowProjectMenu(false);
+    const nextName = window.prompt("输入新的工程名称：", project.name)?.trim();
+    if (!nextName || nextName === project.name) return;
+    await handleApplyOp({ type: "project.updateMeta", name: nextName }, "ui_rename_project");
+    const list = await studioApi.listProjects();
+    setProjects(list.projects);
+    flashToast(`已重命名为「${nextName}」`, "info");
+  };
+
+  const handleCloneProject = async () => {
+    if (!project) return;
+    setShowProjectMenu(false);
+    const res = await studioApi.cloneProject(project.id);
+    const list = await studioApi.listProjects();
+    setProjects(list.projects);
+    await loadProject(res.project.id);
+    flashToast(`已克隆工程「${res.project.name}」`, "info");
+  };
+
+  const handleDeleteProject = async () => {
+    if (!project) return;
+    setShowProjectMenu(false);
+    if (!window.confirm(`确定要永久删除工程「${project.name}」吗？`)) return;
+    await studioApi.deleteProject(project.id);
+    await bootstrap();
+    flashToast("已删除工程", "info");
+  };
+
+  const handleExportJson = () => {
+    if (!project) return;
+    setShowProjectMenu(false);
+    const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.id}-v${project.version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = await studioApi.importProject(parsed);
+      const list = await studioApi.listProjects();
+      setProjects(list.projects);
+      await loadProject(res.project.id);
+      flashToast(`已导入工程「${res.project.name}」`, "info");
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : "JSON 导入失败", "error");
+    }
   };
 
   const handleWorkflowQuickAction = (action: WorkflowQuickAction) => {
@@ -303,9 +390,21 @@ export const App: React.FC = () => {
       className={`h-screen w-screen flex flex-col overflow-hidden ${lightUi ? "studio-light" : ""}`}
       style={{ backgroundColor: "var(--studio-bg)", color: "var(--studio-text)" }}
     >
+      <input
+        ref={importJsonRef}
+        type="file"
+        accept="application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleImportJsonFile(f);
+          e.target.value = "";
+        }}
+      />
+
       {/* ── Top Compact Director Console Bar (Pane 4) ──────────────────── */}
       <header
-        className="h-12 shrink-0 px-3 border-b flex items-center justify-between gap-2.5"
+        className="h-12 shrink-0 px-3 border-b flex items-center justify-between gap-2"
         style={{
           backgroundColor: "var(--studio-panel)",
           borderColor: "var(--studio-border)",
@@ -318,16 +417,13 @@ export const App: React.FC = () => {
           <span className="font-bold text-xs tracking-tight hidden sm:inline">
             Agent 视频导演台
           </span>
-          <span className="hidden lg:inline-flex px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px] border border-indigo-500/30">
-            v2.0
-          </span>
 
           <span className="opacity-25">/</span>
 
           <select
             value={project?.id ?? ""}
             onChange={(e) => void loadProject(e.target.value)}
-            className="max-w-48 rounded-md px-2 py-1 border text-xs font-medium truncate"
+            className="max-w-44 rounded-md px-2 py-1 border text-xs font-medium truncate"
             style={{
               backgroundColor: "var(--studio-panel-2)",
               borderColor: "var(--studio-border)",
@@ -349,16 +445,79 @@ export const App: React.FC = () => {
             <Plus className="w-3.5 h-3.5" />
           </button>
 
+          {/* Compact Project Actions Menu (Rename / Clone / Export JSON / Import JSON / Delete) */}
+          {project && (
+            <div className="relative">
+              <button
+                onClick={() => setShowProjectMenu((v) => !v)}
+                title="工程管理（重命名 / 克隆 / 导入导出 / 删除）"
+                className="p-1.5 rounded-md border hover:border-indigo-500/60 transition cursor-pointer"
+                style={{ borderColor: "var(--studio-border)" }}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+              {showProjectMenu && (
+                <div
+                  className="absolute left-0 top-9 z-50 w-44 rounded-xl border shadow-2xl p-1.5 space-y-0.5 text-xs"
+                  style={{
+                    backgroundColor: "var(--studio-panel)",
+                    borderColor: "var(--studio-border)",
+                  }}
+                >
+                  <button
+                    onClick={() => void handleRenameProject()}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5 opacity-70" />
+                    重命名工程
+                  </button>
+                  <button
+                    onClick={() => void handleCloneProject()}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 opacity-70" />
+                    克隆一份副本
+                  </button>
+                  <button
+                    onClick={handleExportJson}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 opacity-70" />
+                    导出工程 JSON
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowProjectMenu(false);
+                      importJsonRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 opacity-70" />
+                    导入工程 JSON
+                  </button>
+                  <div className="my-1 border-t" style={{ borderColor: "var(--studio-border)" }} />
+                  <button
+                    onClick={() => void handleDeleteProject()}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-400 text-left cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    删除当前工程
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {project && (
             <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded bg-white/5 font-mono text-[10px] opacity-60 tabular-nums">
-              {project.meta.width}×{project.meta.height} · {project.meta.fps}fps · v{project.version}
+              {project.meta.width}×{project.meta.height} · v{project.version}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5">
           <div
-            className={`hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium ${
+            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium ${
               wsConnected
                 ? "bg-emerald-500/12 text-emerald-400 border border-emerald-500/30"
                 : "bg-amber-500/12 text-amber-300 border border-amber-500/30"
@@ -392,7 +551,7 @@ export const App: React.FC = () => {
           <button
             onClick={() => setShowWorkflowLobby(true)}
             title="4 大视频工作流大厅"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
           >
             <Clapperboard className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">工作流</span>
@@ -401,7 +560,7 @@ export const App: React.FC = () => {
           <button
             onClick={() => setShowSkillLibrary(true)}
             title="SQLite Skill 数据库知识库"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22 text-xs font-semibold transition cursor-pointer"
           >
             <BookOpen className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Skill 库</span>
@@ -410,7 +569,7 @@ export const App: React.FC = () => {
           <button
             onClick={() => setShowSettingsModal(true)}
             title="设置中心（API 密钥与大模型）"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
             style={{ borderColor: "var(--studio-border)" }}
           >
             <Settings className="w-3.5 h-3.5" />
@@ -420,16 +579,27 @@ export const App: React.FC = () => {
           <button
             onClick={() => setShowConnectModal(true)}
             title="接入外部 Agent MCP"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">连接 MCP</span>
+            <span className="hidden lg:inline">MCP</span>
           </button>
+
+          {project && (
+            <button
+              onClick={() => setShowShareModal(true)}
+              title="生成免登录客户审片分享链接"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 text-sky-200 hover:bg-sky-500/22 text-xs font-semibold transition cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">分享审片</span>
+            </button>
+          )}
 
           <button
             onClick={() => setShowAiDirector((v) => !v)}
             title="展开 / 收起右侧 AI 导演对话"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
               showAiDirector
                 ? "border-purple-400 bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow"
                 : "border-purple-500/45 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
@@ -441,7 +611,7 @@ export const App: React.FC = () => {
 
           <button
             onClick={() => setShowExportModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
           >
             <Film className="w-3.5 h-3.5" />
             导出 MP4
@@ -490,12 +660,20 @@ export const App: React.FC = () => {
           />
 
           <div className="flex-1 flex overflow-hidden">
-            {/* Pane 1: Left Asset Box & Independent FFmpeg Audio + AI Media Tools */}
+            {/* Pane 1: Left Asset Box, Hypit Template Variables, Reference Reverse & History/Comments */}
             <AssetBoxPanel
               project={project}
               history={history}
+              comments={comments}
               currentFrame={currentFrame}
+              onJumpToFrame={setCurrentFrame}
+              onApplyOp={handleApplyOp}
               onProjectUpdated={setProject}
+              onHistoryRestored={(nextProject, nextHistory) => {
+                setProject(nextProject);
+                setHistory(nextHistory);
+              }}
+              onCommentsUpdated={setComments}
               onOpenSettings={() => setShowSettingsModal(true)}
               onSendToDirector={dispatchToDirector}
               onToast={flashToast}
@@ -505,9 +683,10 @@ export const App: React.FC = () => {
               navNonce={leftNav.nonce}
             />
 
-            {/* Pane 2: Center Large HyperFrames Review Player */}
+            {/* Pane 2: Center Large HyperFrames Review Player (Scene Strip + Click-to-Annotate + Style/Caption) */}
             <HyperframesPlayer
               project={project}
+              comments={comments}
               currentFrame={currentFrame}
               onFrameChange={setCurrentFrame}
               onApplyOp={handleApplyOp}
@@ -516,7 +695,7 @@ export const App: React.FC = () => {
               onToast={flashToast}
             />
 
-            {/* Pane 3: Right AI Director Chat / MCP Entry (Open by Default!) */}
+            {/* Pane 3: Right AI Director Chat / MCP Entry */}
             {showAiDirector && (
               <AiDirectorDrawer
                 project={project}
@@ -554,6 +733,16 @@ export const App: React.FC = () => {
             setShowConnectModal(false);
             void bootstrap();
           }}
+        />
+      )}
+
+      {showShareModal && project && (
+        <ShareReviewModal
+          projectId={project.id}
+          projectName={project.name}
+          publicBaseUrl={serverInfo?.publicBaseUrl || window.location.origin}
+          onClose={() => setShowShareModal(false)}
+          onToast={flashToast}
         />
       )}
 

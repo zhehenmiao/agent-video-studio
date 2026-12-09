@@ -159,11 +159,43 @@ export const HyperframesLintReportSchema = z.object({
 });
 export type HyperframesLintReport = z.infer<typeof HyperframesLintReportSchema>;
 
+export const CompositionVariableSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  type: z.enum(["text", "color", "asset"]).default("text"),
+  value: z.string().default(""),
+  defaultValue: z.string().optional(),
+});
+export type CompositionVariable = z.infer<typeof CompositionVariableSchema>;
+
+export const CaptionStylePresetSchema = z.enum([
+  "glass-pill",
+  "karaoke-bold",
+  "cinema-bar",
+  "minimal-clean",
+  "neon-pop",
+]);
+export type CaptionStylePreset = z.infer<typeof CaptionStylePresetSchema>;
+
+export const ThemeSkinPresetSchema = z.enum([
+  "default",
+  "midnight-indigo",
+  "apple-light",
+  "warm-paper",
+  "cyber-neon",
+  "cinema-gold",
+  "finance-navy",
+]);
+export type ThemeSkinPreset = z.infer<typeof ThemeSkinPresetSchema>;
+
 export const HyperframesCompositionSchema = z.object({
   compositionId: z.string().default("main"),
   html: z.string().default(""),
   css: z.string().default(""),
   script: z.string().default(""),
+  variables: z.array(CompositionVariableSchema).default([]),
+  themePreset: ThemeSkinPresetSchema.default("default"),
+  captionStyle: CaptionStylePresetSchema.default("glass-pill"),
   lastLint: HyperframesLintReportSchema.optional(),
 });
 export type HyperframesComposition = z.infer<typeof HyperframesCompositionSchema>;

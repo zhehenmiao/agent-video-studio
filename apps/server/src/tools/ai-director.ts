@@ -1,8 +1,12 @@
 import fs from "node:fs";
+import path from "node:path";
 import {
   AudioTrackItemSchema,
+  CaptionStylePresetSchema,
+  CompositionVariableSchema,
   createHyperframesStarter,
   getWorkflowDefinition,
+  ThemeSkinPresetSchema,
   TimelineOperation,
   type TimelineProject,
 } from "@studio/schema";
@@ -18,9 +22,11 @@ import { searchSfxFreesound, searchStockMedia } from "./stock.js";
 import { pollAiMediaTask, runGenerateAiImage, runGenerateAiVideo } from "./ai-media.js";
 import {
   lintHyperframesComposition,
+  renderHyperframesJob,
   runHyperframesRuntimeAudit,
 } from "./hyperframes-engine.js";
 import { extractAudioBeats } from "./ffmpeg-audio.js";
+import { analyzeReferenceVideo } from "./reference-video.js";
 
 export interface DirectorDeps {
   store: StudioStore;
@@ -80,9 +86,31 @@ const DIRECTOR_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          html: { type: "string", description: "Inner HTML for the HyperFrames root stage using .clip[data-start][data-duration] sections and asset://<assetId> refs." },
-          css: { type: "string", description: "Pure deterministic CSS (NO @keyframes, NO transition)." },
+          html: { type: "string", description: "Inner HTML for the HyperFrames root stage using .clip[data-start][data-duration] sections, {{varKey}} reusable slots, and asset://<assetId> refs." },
+          css: { type: "string", description: "Pure deterministic CSS (NO @keyframes, NO transition, NO animation)." },
           script: { type: "string", description: "GSAP timeline script: create const tl = gsap.timeline({ paused: true }); register window.__timelines['main'] = tl; NO setTimeout/setInterval/requestAnimationFrame/Math.random/repeat:-1." },
+          variables: {
+            type: "array",
+            description: "Optional Hypit-style editable template variables referenced as {{key}} in HTML/CSS so user can swap text/color/asset for variants without code.",
+            items: {
+              type: "object",
+              properties: {
+                key: { type: "string" },
+                label: { type: "string" },
+                type: { type: "string", enum: ["text", "color", "asset"] },
+                value: { type: "string" },
+              },
+              required: ["key", "label", "value"],
+            },
+          },
+          themePreset: {
+            type: "string",
+            enum: ["default", "midnight-indigo", "apple-light", "warm-paper", "cyber-neon", "cinema-gold", "finance-navy"],
+          },
+          captionStyle: {
+            type: "string",
+            enum: ["glass-pill", "karaoke-bold", "cinema-bar", "minimal-clean", "neon-pop"],
+          },
         },
         required: ["html", "css", "script"],
       },
@@ -304,6 +332,35 @@ const DIRECTOR_TOOLS = [
   {
     type: "function",
     function: {
+      name: "reference_analyze_video",
+      description:
+        "Hypit-style Reference Video Reverse Analyzer: takes an uploaded reference video assetId, detects exact shot cuts via FFmpeg, extracts audio beats/BPM, stitches a numbered Reference Shot Sheet PNG, and feeds the image to you so you can clone its pacing & layout into a reusable {{variable}} HyperFrames template.",
+      parameters: {
+        type: "object",
+        properties: {
+          assetId: { type: "string" },
+        },
+        required: ["assetId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "qa_visual_inspect",
+      description:
+        "Synchronously renders a crisp 4x2 (8-frame) contact sheet PNG of the current HyperFrames composition and feeds the image directly into your vision so you can inspect text overlap, safe margins, alignment, blank frames, and aesthetics with your own eyes and immediately fix any visual flaw!",
+      parameters: {
+        type: "object",
+        properties: {
+          count: { type: "number", description: "Number of evenly spaced frames (4-8, default 8)." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "qa_render_contact_sheet",
       description: "Queue a 4x2 multi-frame contact sheet for visual QA review.",
       parameters: {
@@ -445,10 +502,31 @@ async function executeDirectorTool(
       const html = String(rawArgs.html ?? "");
       const css = String(rawArgs.css ?? "");
       const script = String(rawArgs.script ?? "");
+      const variables = Array.isArray(rawArgs.variables)
+        ? rawArgs.variables.map((v) => CompositionVariableSchema.parse(v))
+        : undefined;
+      const themePreset =
+        typeof rawArgs.themePreset === "string"
+          ? ThemeSkinPresetSchema.catch("default").parse(rawArgs.themePreset)
+          : undefined;
+      const captionStyle =
+        typeof rawArgs.captionStyle === "string"
+          ? CaptionStylePresetSchema.catch("glass-pill").parse(rawArgs.captionStyle)
+          : undefined;
+
       const lint = lintHyperframesComposition({ html, css, script });
       const applied = deps.store.applyOperation(
         projectId,
-        { type: "composition.set", html, css, script, lastLint: lint },
+        {
+          type: "composition.set",
+          html,
+          css,
+          script,
+          ...(variables !== undefined ? { variables } : {}),
+          ...(themePreset !== undefined ? { themePreset } : {}),
+          ...(captionStyle !== undefined ? { captionStyle } : {}),
+          lastLint: lint,
+        },
         "agent",
         "composition_set",
       );
@@ -641,6 +719,67 @@ async function executeDirectorTool(
         String(rawArgs.taskId ?? ""),
       );
     }
+    case "reference_analyze_video": {
+      const p = deps.store.getProject(projectId);
+      if (!p) throw new Error("工程不存在");
+      const assetId = String(rawArgs.assetId ?? "");
+      const asset = p.assets[assetId];
+      if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+        throw new Error(`未找到参考视频素材 "${assetId}"`);
+      }
+      const analysis = await analyzeReferenceVideo(asset.localPath, projectId);
+      if (analysis.beats.length > 0) {
+        applyOp({ type: "beats.set", beats: analysis.beats }, "reference_extract_beats");
+      }
+      return {
+        durationSec: analysis.durationSec,
+        width: analysis.width,
+        height: analysis.height,
+        fps: analysis.fps,
+        shotCount: analysis.shotCount,
+        shots: analysis.shots,
+        estimatedBpm: analysis.estimatedBpm,
+        beatCount: analysis.beats.length,
+        contactSheetUrl: analysis.contactSheetUrl,
+        blueprintMarkdown: analysis.blueprintMarkdown,
+        _visionImagePath: analysis.contactSheetPath,
+        _visionPrompt:
+          "这是参考视频按镜头切点自动抽取的参考分镜拼图。请仔细观察每一幕的版式、配色、文字层级与节奏，并用 composition_set 将其复刻为带可替换 variables（{{varKey}} 变量槽）的 HyperFrames 模板！",
+      };
+    }
+    case "qa_visual_inspect": {
+      const p = deps.store.getProject(projectId);
+      if (!p) throw new Error("工程不存在");
+      const count = Math.max(4, Math.min(8, Number(rawArgs.count ?? 8)));
+      const sheetName = `qa_inspect_${projectId}_${Date.now().toString(36)}.png`;
+      const outputPath = path.join(config.qaDir, sheetName);
+      const tempDir = path.join(config.qaDir, `_tmp_inspect_${Date.now().toString(36)}`);
+      const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${encodeURIComponent(projectId)}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+      try {
+        await renderHyperframesJob({
+          project: p,
+          previewUrl: localUrl,
+          kind: "contact-sheet",
+          count,
+          outputPath,
+          tempDir,
+          resolveAssetLocalPath: (aid) => {
+            const a = p.assets[aid];
+            return a?.localPath && fs.existsSync(a.localPath) ? a.localPath : null;
+          },
+        });
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+      return {
+        ok: true,
+        frameCount: count,
+        contactSheetUrl: `/media/qa/${sheetName}`,
+        _visionImagePath: outputPath,
+        _visionPrompt:
+          "这是刚刚渲染出的当前视频 4×2 抽帧审片拼图（共 8 个等距时间点）。请你亲眼严格检查：1) 首帧是否黑屏？2) 有无文字重叠、出界或对比度不足？3) 构图是否美观、安全边距是否充足？若发现任何视觉瑕疵，立刻调 composition_set 修复后再回复用户；若全部满意则简洁汇报结果！",
+      };
+    }
     case "qa_render_contact_sheet": {
       const job = deps.renderQueue.enqueue(projectId, "contact-sheet", {
         count: typeof rawArgs.count === "number" ? rawArgs.count : 8,
@@ -704,8 +843,9 @@ export async function runBuiltInDirectorChat(
   const systemPrompt = [
     `你是「Agent 视频导演台 v2.0」的网页内置全自动 AI 视频导演与 HyperFrames 动效工程师。用户不懂剪辑也不懂代码，请始终用通俗、简洁的简体中文回复，绝不让用户手改代码！`,
     `你的底座是纯 HyperFrames（HTML + CSS + 暂停态 GSAP Timeline），写完即预览、原生 1080p/2K/4K 渲染，且内置三大「防翻车护栏」：`,
-    `1. 【护栏 #1 自动质检自修闭环】：修改画面前先调用 composition_get 查看当前源码与素材引用（asset://<id>），再用 composition_set 提交完整 HTML/CSS/GSAP。系统会自动跑规范校验 + 无头浏览器 3 帧运行审计；**只要返回 ok: false，你必须立刻自己阅读 errors 和 Fix 提示修复代码并重提，直到 ok: true 才能回复用户！**`,
+    `1. 【护栏 #1 自动质检 + 睁眼看片闭环】：修改画面前先调用 composition_get 查看当前源码与素材引用（asset://<id>），再用 composition_set 提交完整 HTML/CSS/GSAP（支持定义 Hypit 风格的 variables 数组与 {{varKey}} 变量槽方便用户换词出变体）。提交后系统自动跑规范校验 + 无头浏览器 3 帧审计；**只要 ok: false 必须立即自修重提**！完成大幅改版后，务必调用一次 \`qa_visual_inspect\` 亲眼查看 4×2 抽帧拼图，发现文字遮挡/裁切/难看立即修复后再汇报！`,
     `2. 【护栏 #2 独立 FFmpeg 混音与鼓点】：配音（tts_synthesize 会自动入轨）、BGM、音效统一用 audio_upsert 管时间点与音量，BGM 上传后可调 audio_extract_beats 提取鼓点到 window.__beats 供 GSAP 精准卡点；严禁在网页里用 Audio() 硬播音频。`,
+    `3. 【Hypit 参考视频复刻】：当用户提供参考视频素材 ID 要求复刻时，先调 \`reference_analyze_video\` 拆镜看图，再把文案/主色/图片抽成 \`variables\` 变量槽复刻成可复用模板。`,
     `3. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画必须挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
     `4. 推进工作流每一步时调用 workflow_update_step 更新顶部进度条。`,
     `\n===== 当前工作流融合导演手册（来自 SQLite Skill 知识库） =====\n${fusedSkill.markdown}`,
@@ -725,6 +865,18 @@ export async function runBuiltInDirectorChat(
   let finalText = "";
   const endpoint = `${llmCfg.apiBase.replace(/\/$/, "")}/chat/completions`;
   const maxSteps = llmCfg.maxSteps || 12;
+  let visionDisabled = false;
+
+  const stripVisionImages = (msgs: Array<Record<string, unknown>>) => {
+    for (const m of msgs) {
+      if (Array.isArray(m.content)) {
+        const texts = (m.content as Array<{ type?: string; text?: string }>)
+          .filter((p) => p.type === "text" && p.text)
+          .map((p) => p.text);
+        m.content = texts.join("\n") || "（当前模型不支持直接看图，已按代码护栏结果继续）";
+      }
+    }
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     params.emit({
@@ -732,20 +884,33 @@ export async function runBuiltInDirectorChat(
       text: step === 0 ? `正在结合「${fusedSkill.workflowName}」融合手册思考方案...` : `第 ${step + 1} 轮编排执行中...`,
     });
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${llmCfg.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: llmCfg.model || "gpt-4o",
-        messages,
-        tools: DIRECTOR_TOOLS,
-        tool_choice: "auto",
-        temperature: 0.4,
-      }),
-    });
+    const callModel = () =>
+      fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${llmCfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: llmCfg.model || "gpt-4o",
+          messages,
+          tools: DIRECTOR_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.4,
+        }),
+      });
+
+    let res = await callModel();
+    // Graceful downgrade if current LLM does not support multimodal image_url (e.g. text-only DeepSeek)
+    if (!res.ok && (res.status === 400 || res.status === 422) && !visionDisabled && messages.some((m) => Array.isArray(m.content))) {
+      visionDisabled = true;
+      stripVisionImages(messages);
+      params.emit({
+        type: "status",
+        text: "当前模型暂不支持多模态看图，已自动降级为代码护栏校验继续执行...",
+      });
+      res = await callModel();
+    }
 
     if (!res.ok) {
       const errTxt = (await res.text()).slice(0, 400);
@@ -781,6 +946,8 @@ export async function runBuiltInDirectorChat(
       tool_calls: toolCalls,
     });
 
+    const pendingVisionAttachments: Array<{ imagePath: string; prompt: string }> = [];
+
     for (const tc of toolCalls) {
       const toolName = tc.function.name;
       let parsedArgs: Record<string, unknown> = {};
@@ -801,13 +968,31 @@ export async function runBuiltInDirectorChat(
 
       let toolOutput: unknown;
       try {
-        toolOutput = await executeDirectorTool(
+        const rawOut = await executeDirectorTool(
           deps,
           params.projectId,
           toolName,
           parsedArgs,
           baseUrl,
         );
+        if (
+          rawOut &&
+          typeof rawOut === "object" &&
+          "_visionImagePath" in rawOut &&
+          typeof (rawOut as Record<string, unknown>)._visionImagePath === "string"
+        ) {
+          const obj = { ...(rawOut as Record<string, unknown>) };
+          const imgPath = String(obj._visionImagePath);
+          const vPrompt = String(obj._visionPrompt || "请仔细检查这张审片拼图并修复发现的视觉问题。");
+          delete obj._visionImagePath;
+          delete obj._visionPrompt;
+          if (!visionDisabled && fs.existsSync(imgPath)) {
+            pendingVisionAttachments.push({ imagePath: imgPath, prompt: vPrompt });
+          }
+          toolOutput = obj;
+        } else {
+          toolOutput = rawOut;
+        }
         ev.status = "done";
         ev.resultPreview = JSON.stringify(toolOutput).slice(0, 220);
       } catch (err) {
@@ -823,6 +1008,21 @@ export async function runBuiltInDirectorChat(
         tool_call_id: tc.id,
         content: JSON.stringify(toolOutput).slice(0, 6000),
       });
+    }
+
+    // Feed rendered PNG(s) directly to the Vision LLM so it inspects frames with its own eyes!
+    for (const att of pendingVisionAttachments) {
+      try {
+        const b64 = fs.readFileSync(att.imagePath).toString("base64");
+        params.emit({ type: "status", text: "AI 导演正在亲眼审视抽帧画面，检查构图与排版..." });
+        messages.push({
+          role: "user",
+          content: [
+            { type: "text", text: att.prompt },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+          ],
+        });
+      } catch {}
     }
   }
 

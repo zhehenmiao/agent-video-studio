@@ -11,6 +11,9 @@ export function createHyperframesStarter(workflowId: WorkflowId): HyperframesCom
   if (workflowId === "talking-head") {
     return {
       compositionId: "main",
+      variables: [],
+      themePreset: "default",
+      captionStyle: "karaoke-bold",
       html: `<div class="stage">
   <div class="bg-orb orb-a"></div>
   <div class="bg-orb orb-b"></div>
@@ -94,6 +97,9 @@ window.__timelines["main"] = tl;`,
   if (workflowId === "data-story") {
     return {
       compositionId: "main",
+      variables: [],
+      themePreset: "finance-navy",
+      captionStyle: "minimal-clean",
       html: `<div class="stage">
   <div class="grid-bg"></div>
   <div class="glow"></div>
@@ -183,6 +189,9 @@ window.__timelines["main"] = tl;`,
   if (workflowId === "ai-drama") {
     return {
       compositionId: "main",
+      variables: [],
+      themePreset: "cinema-gold",
+      captionStyle: "cinema-bar",
       html: `<div class="stage">
   <!-- 镜 1 (0-5s): 序幕片头 -->
   <section id="shot-0" class="clip shot" data-start="0" data-duration="5" data-track-index="1">
@@ -252,6 +261,9 @@ window.__timelines["main"] = tl;`,
   // Default: product-promo & freeform flagship HyperFrames launch film
   return {
     compositionId: "main",
+    variables: [],
+    themePreset: "default",
+    captionStyle: "glass-pill",
     html: `<div class="stage">
   <div class="mesh-a"></div>
   <div class="mesh-b"></div>

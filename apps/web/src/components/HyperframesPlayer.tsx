@@ -5,23 +5,34 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
+  Crosshair,
   Grid,
   Loader2,
+  Palette,
   Pause,
   Play,
   RefreshCw,
+  Send,
   ShieldCheck,
   SkipBack,
+  Sparkles,
   Volume2,
   VolumeX,
   Wrench,
   X,
 } from "lucide-react";
-import { createHyperframesStarter, type TimelineOperation, type TimelineProject } from "@studio/schema";
-import { getSavedToken, studioApi } from "../api";
+import {
+  createHyperframesStarter,
+  type CaptionStylePreset,
+  type ThemeSkinPreset,
+  type TimelineOperation,
+  type TimelineProject,
+} from "@studio/schema";
+import { getSavedToken, studioApi, type ReviewCommentItem } from "../api";
 
 interface HyperframesPlayerProps {
   project: TimelineProject;
+  comments: ReviewCommentItem[];
   currentFrame: number;
   onFrameChange: (frame: number) => void;
   onApplyOp: (op: TimelineOperation, toolName?: string) => Promise<void>;
@@ -37,6 +48,64 @@ const RES_PRESETS = [
   { label: "竖屏 9:16", width: 1080, height: 1920 },
 ];
 
+const THEME_OPTIONS: Array<{ id: ThemeSkinPreset; name: string; swatch: string }> = [
+  { id: "default", name: "默认原片", swatch: "#1e293b" },
+  { id: "midnight-indigo", name: "午夜靛蓝", swatch: "#4f46e5" },
+  { id: "apple-light", name: "苹果极简白", swatch: "#f1f5f9" },
+  { id: "warm-paper", name: "暖纸科普", swatch: "#f5e6d3" },
+  { id: "cyber-neon", name: "赛博霓虹", swatch: "#c026d3" },
+  { id: "cinema-gold", name: "电影黑金", swatch: "#d97706" },
+  { id: "finance-navy", name: "财经深蓝", swatch: "#059669" },
+];
+
+const CAPTION_OPTIONS: Array<{ id: CaptionStylePreset; name: string }> = [
+  { id: "glass-pill", name: "毛玻璃胶囊" },
+  { id: "karaoke-bold", name: "爆款黄底高亮" },
+  { id: "cinema-bar", name: "电影宽银幕条" },
+  { id: "minimal-clean", name: "极简白字描边" },
+  { id: "neon-pop", name: "霓虹渐变弹幕" },
+];
+
+const SCENE_COLORS = [
+  "bg-indigo-500/22 border-indigo-400/45 text-indigo-200",
+  "bg-cyan-500/20 border-cyan-400/45 text-cyan-200",
+  "bg-purple-500/22 border-purple-400/45 text-purple-200",
+  "bg-emerald-500/20 border-emerald-400/45 text-emerald-200",
+  "bg-amber-500/20 border-amber-400/45 text-amber-200",
+];
+
+interface ParsedSceneClip {
+  index: number;
+  label: string;
+  startSec: number;
+  durationSec: number;
+}
+
+function parseScenesFromHtml(html: string, totalSec: number): ParsedSceneClip[] {
+  if (!html.trim() || typeof DOMParser === "undefined") return [];
+  try {
+    const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+    const nodes = Array.from(doc.querySelectorAll(".clip[data-start][data-duration]"));
+    return nodes
+      .map((el, idx) => {
+        const startSec = Math.max(0, parseFloat(el.getAttribute("data-start") || "0") || 0);
+        const durationSec = Math.max(
+          0.2,
+          parseFloat(el.getAttribute("data-duration") || String(totalSec)) || 2,
+        );
+        const explicitLabel = el.getAttribute("data-label")?.trim();
+        const headingText = el.querySelector("h1,h2,h3,.title,.headline,.badge")?.textContent?.trim();
+        const idLabel = el.getAttribute("id")?.trim();
+        const rawLabel = explicitLabel || headingText || idLabel || `第 ${idx + 1} 幕`;
+        const cleanLabel = rawLabel.replace(/\s+/g, " ").slice(0, 14);
+        return { index: idx + 1, label: cleanLabel, startSec, durationSec };
+      })
+      .sort((a, b) => a.startSec - b.startSec);
+  } catch {
+    return [];
+  }
+}
+
 function formatClock(sec: number): string {
   const safe = Math.max(0, sec);
   const m = Math.floor(safe / 60);
@@ -47,6 +116,7 @@ function formatClock(sec: number): string {
 
 export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   project,
+  comments,
   currentFrame,
   onFrameChange,
   onApplyOp,
@@ -62,10 +132,15 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const [mutedPreview, setMutedPreview] = useState(false);
   const [showSafeGrid, setShowSafeGrid] = useState(false);
   const [showLintPopover, setShowLintPopover] = useState(false);
+  const [showStylePopover, setShowStylePopover] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [runtimeScriptError, setRuntimeScriptError] = useState<string | null>(null);
   const [showSourceModal, setShowSourceModal] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  // Click-to-Annotate ("指哪改哪") state
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [pinDraft, setPinDraft] = useState<{ x: number; y: number; text: string } | null>(null);
 
   // Source drawer draft state (only loaded if advanced user opens </>)
   const [draftHtml, setDraftHtml] = useState("");
@@ -77,6 +152,19 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const frameRef = useRef(currentFrame);
   frameRef.current = currentFrame;
   const audioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
+
+  const effectiveComp = useMemo(
+    () =>
+      project.composition && project.composition.html.trim()
+        ? project.composition
+        : createHyperframesStarter(project.workflow?.workflowId ?? "product-promo"),
+    [project.composition, project.workflow?.workflowId],
+  );
+
+  const scenes = useMemo(
+    () => parseScenesFromHtml(effectiveComp.html, totalSec),
+    [effectiveComp.html, totalSec],
+  );
 
   const previewUrl = useMemo(() => {
     const token = getSavedToken();
@@ -96,7 +184,6 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [totalSec],
   );
 
-  // Sync HTML5 preview audio tracks with current playhead
   const syncAudioElements = useCallback(
     (timeSec: number, playing: boolean) => {
       const tracks = project.audioTracks ?? [];
@@ -135,7 +222,6 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [mutedPreview, project.assets, project.audioTracks, totalSec],
   );
 
-  // Listen for iframe hf:ready and sync initial playhead
   useEffect(() => {
     const onMsg = (evt: MessageEvent) => {
       if (!evt.data || typeof evt.data !== "object") return;
@@ -148,7 +234,6 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     return () => window.removeEventListener("message", onMsg);
   }, [fps, sendSeek]);
 
-  // Seek iframe whenever frame changes externally
   useEffect(() => {
     sendSeek(currentFrame / fps);
     if (!isPlaying) {
@@ -156,7 +241,6 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     }
   }, [currentFrame, fps, isPlaying, sendSeek, syncAudioElements]);
 
-  // Real-time 60fps host playback loop
   useEffect(() => {
     if (!isPlaying) {
       syncAudioElements(frameRef.current / fps, false);
@@ -166,15 +250,12 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     let rafId = 0;
     let startWall = performance.now();
     let startMediaSec = frameRef.current / fps;
-    if (startMediaSec >= totalSec - 0.04) {
-      startMediaSec = 0;
-    }
+    if (startMediaSec >= totalSec - 0.04) startMediaSec = 0;
 
     const tick = (now: number) => {
       const elapsed = (now - startWall) / 1000;
       let nextSec = startMediaSec + elapsed;
       if (nextSec >= totalSec) {
-        // Loop seamlessly
         startWall = now;
         startMediaSec = 0;
         nextSec = 0;
@@ -196,12 +277,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     };
   }, [fps, isPlaying, onFrameChange, sendSeek, syncAudioElements, totalFrames, totalSec]);
 
-  // Keyboard shortcuts (Space, Left/Right, Home)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag && ["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
-      if (e.code === "Space") {
+      if (e.key === "Escape" && (annotateMode || pinDraft)) {
+        setAnnotateMode(false);
+        setPinDraft(null);
+      } else if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying((p) => !p);
       } else if (e.key === "ArrowLeft") {
@@ -220,7 +303,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onFrameChange, totalFrames]);
+  }, [annotateMode, onFrameChange, pinDraft, totalFrames]);
 
   const handleRunAudit = async () => {
     setAuditing(true);
@@ -241,12 +324,9 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   };
 
   const openSourceDrawer = () => {
-    const comp =
-      project.composition ??
-      createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
-    setDraftHtml(comp.html);
-    setDraftCss(comp.css);
-    setDraftScript(comp.script);
+    setDraftHtml(effectiveComp.html);
+    setDraftCss(effectiveComp.css);
+    setDraftScript(effectiveComp.script);
     setShowSourceModal(true);
   };
 
@@ -274,6 +354,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     }
   };
 
+  const currentSec = currentFrame / fps;
+  const activeScene = scenes.find(
+    (s) => currentSec >= s.startSec - 0.01 && currentSec < s.startSec + s.durationSec,
+  );
+  const visibleCommentPins = comments.filter(
+    (c) => !c.resolved && c.xPercent !== null && c.yPercent !== null && Math.abs(c.timeSec - currentSec) <= 1.2,
+  );
+
   const lastLint = project.composition?.lastLint;
   const lintErrors = [
     ...(lastLint?.errors ?? []),
@@ -282,7 +370,18 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const lintWarnings = lastLint?.warnings ?? [];
   const lintOk = lintErrors.length === 0;
   const beats = project.beats ?? [];
-  const currentSec = currentFrame / fps;
+  const activeTheme = project.composition?.themePreset ?? "default";
+  const activeCaption = project.composition?.captionStyle ?? "glass-pill";
+
+  const sendPinToDirector = () => {
+    if (!pinDraft || !pinDraft.text.trim()) return;
+    const sceneCtx = activeScene ? `（当前所在第 ${activeScene.index} 幕「${activeScene.label}」）` : "";
+    onAskDirector(
+      `请修改第 ${currentSec.toFixed(2)} 秒${sceneCtx}、画面坐标 (X=${pinDraft.x}%, Y=${pinDraft.y}%) 附近的内容：${pinDraft.text.trim()}。改完请自动通过护栏质检，并用 qa_visual_inspect 亲眼确认效果！`,
+    );
+    setPinDraft(null);
+    setAnnotateMode(false);
+  };
 
   return (
     <main className="flex-1 flex flex-col overflow-hidden relative">
@@ -305,34 +404,142 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
         })}
       </div>
 
-      {/* Top Subtle Review Status Strip */}
+      {/* Top Review Strip: Click-to-Annotate + Style/Caption Popover + Guardrail Status */}
       <div
-        className="h-9 shrink-0 px-4 border-b flex items-center justify-between gap-2 text-[11px]"
+        className="h-9 shrink-0 px-3.5 border-b flex items-center justify-between gap-2 text-[11px]"
         style={{
           backgroundColor: "var(--studio-panel-2)",
           borderColor: "var(--studio-border)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30">
-            HyperFrames 实时审片台
-          </span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            onClick={() => {
+              setIsPlaying(false);
+              setPinDraft(null);
+              setAnnotateMode((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
+              annotateMode
+                ? "border-cyan-400 bg-cyan-500/22 text-cyan-200 shadow"
+                : "border-white/15 hover:border-cyan-400/50 opacity-85 hover:opacity-100"
+            }`}
+            title="开启后直接点击视频画面任意位置，带精确秒数和坐标发给 AI 导演修改"
+          >
+            <Crosshair className="w-3 h-3" />
+            {annotateMode ? "退出指哪改哪" : "指哪改哪"}
+          </button>
+
+          {/* Style & Caption Popover trigger */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowLintPopover(false);
+                setShowStylePopover((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer ${
+                showStylePopover
+                  ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
+                  : "border-white/15 hover:border-indigo-400/50 opacity-85 hover:opacity-100"
+              }`}
+              title="一键切换全片主题配色皮肤与字幕样式"
+            >
+              <Palette className="w-3 h-3 text-indigo-300" />
+              风格 / 字幕
+            </button>
+
+            {showStylePopover && (
+              <div
+                className="absolute left-0 top-8 z-40 w-80 rounded-xl border shadow-2xl p-3.5 space-y-3 text-xs"
+                style={{
+                  backgroundColor: "var(--studio-panel)",
+                  borderColor: "var(--studio-border)",
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">一键换肤与字幕样式（实时生效）</span>
+                  <button
+                    onClick={() => setShowStylePopover(false)}
+                    className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[10px] opacity-60 font-semibold">画面配色皮肤</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {THEME_OPTIONS.map((t) => {
+                      const active = activeTheme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() =>
+                            void onApplyOp(
+                              { type: "composition.setStyle", themePreset: t.id },
+                              "ui_theme_skin",
+                            )
+                          }
+                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
+                            active
+                              ? "border-indigo-400 bg-indigo-500/20 text-indigo-200 font-semibold"
+                              : "border-white/10 hover:border-indigo-400/45 opacity-80"
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white/25 shrink-0"
+                            style={{ backgroundColor: t.swatch }}
+                          />
+                          <span className="truncate">{t.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[10px] opacity-60 font-semibold">自动同步字幕样式</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CAPTION_OPTIONS.map((c) => {
+                      const active = activeCaption === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          onClick={() =>
+                            void onApplyOp(
+                              { type: "composition.setStyle", captionStyle: c.id },
+                              "ui_caption_style",
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition ${
+                            active
+                              ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold"
+                              : "border-white/10 hover:border-cyan-400/45 opacity-80"
+                          }`}
+                        >
+                          {c.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {beats.length > 0 && (
-            <span className="px-2 py-0.5 rounded bg-amber-500/12 text-amber-300 border border-amber-500/30 font-mono">
-              已同步 {beats.length} 个音乐鼓点
-            </span>
-          )}
-          {(project.audioTracks?.length ?? 0) > 0 && (
-            <span className="hidden sm:inline-flex px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
-              FFmpeg 独立混音轨 × {project.audioTracks?.length}
+            <span className="hidden lg:inline-flex px-2 py-0.5 rounded bg-amber-500/12 text-amber-300 border border-amber-500/30 font-mono text-[10px]">
+              {beats.length} 鼓点
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 relative">
-          {/* Guardrail #1 Status Badge */}
           <button
-            onClick={() => setShowLintPopover((v) => !v)}
+            onClick={() => {
+              setShowStylePopover(false);
+              setShowLintPopover((v) => !v);
+            }}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer ${
               lintOk
                 ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
@@ -355,11 +562,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             className="inline-flex items-center gap-1 px-2 py-1 rounded border hover:border-cyan-400/50 opacity-75 hover:opacity-100 cursor-pointer disabled:opacity-40"
             style={{ borderColor: "var(--studio-border)" }}
           >
-            {auditing ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3 h-3" />
-            )}
+            {auditing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
             <span className="hidden md:inline">实机审计</span>
           </button>
 
@@ -372,7 +575,6 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             <Code2 className="w-3.5 h-3.5" />
           </button>
 
-          {/* Guardrail Lint Popover */}
           {showLintPopover && (
             <div
               className="absolute right-0 top-9 z-40 w-96 rounded-xl border shadow-2xl p-3.5 space-y-2.5 text-xs"
@@ -400,7 +602,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
 
               {lintOk ? (
                 <div className="text-[11px] text-emerald-300/90 leading-relaxed">
-                  当前 HyperFrames 画面 100% 符合逐帧确定性规范（无 setTimeout、无野生 CSS 动画、GSAP 暂停态已正确注册），4K 导出不会错位或白屏。
+                  当前 HyperFrames 画面 100% 符合逐帧确定性规范，4K 导出不会错位或白屏。
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -445,14 +647,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
       </div>
 
       {/* Main Cinema Review Stage */}
-      <div className="flex-1 flex items-center justify-center p-5 overflow-hidden relative">
+      <div className="flex-1 flex items-center justify-center p-4 overflow-hidden relative">
         <div
           className="relative rounded-2xl overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.65)] border border-white/10 bg-[#050914]"
           style={{
             aspectRatio: `${project.meta.width} / ${project.meta.height}`,
             maxHeight: "100%",
             maxWidth: "100%",
-            width: project.meta.width >= project.meta.height ? "min(100%, 980px)" : "auto",
+            width: project.meta.width >= project.meta.height ? "min(100%, 960px)" : "auto",
             height: project.meta.width < project.meta.height ? "100%" : "auto",
           }}
         >
@@ -470,20 +672,106 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
               <div className="absolute inset-[10%] border border-dashed border-amber-400/50" />
             </div>
           )}
+
+          {/* Client Review Unresolved Pins Near Current Timestamp */}
+          {visibleCommentPins.map((c) => (
+            <button
+              key={c.id}
+              onClick={() =>
+                onAskDirector(
+                  `请处理客户「${c.authorName}」在第 ${c.timeSec} 秒（坐标 X=${c.xPercent}%, Y=${c.yPercent}%）留下的审片意见：${c.content}`,
+                )
+              }
+              title={`${c.authorName}: ${c.content}（点击一键交给 AI 修改）`}
+              style={{ left: `${c.xPercent}%`, top: `${c.yPercent}%` }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 font-bold text-[10px] shadow-lg border border-white/70 hover:scale-110 transition cursor-pointer max-w-44 truncate"
+            >
+              💬 {c.content}
+            </button>
+          ))}
+
+          {/* Click-to-Annotate ("指哪改哪") Overlay */}
+          {annotateMode && (
+            <div
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(1));
+                const y = Number((((e.clientY - rect.top) / rect.height) * 100).toFixed(1));
+                setIsPlaying(false);
+                setPinDraft({ x, y, text: "" });
+              }}
+              className="absolute inset-0 z-30 cursor-crosshair bg-cyan-500/8 border-2 border-cyan-400/80"
+            >
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-950/90 border border-cyan-400/55 text-cyan-200 text-xs font-medium shadow-lg pointer-events-none">
+                点击画面任意位置即可「指哪改哪」（按 ESC 退出）
+              </div>
+            </div>
+          )}
+
+          {/* Active Click-to-Annotate Pin Popover */}
+          {pinDraft && (
+            <>
+              <div
+                style={{ left: `${pinDraft.x}%`, top: `${pinDraft.y}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full border-2 border-cyan-300 bg-cyan-400/35 shadow-[0_0_24px_rgba(34,211,238,0.9)]"
+              />
+              <div
+                style={{
+                  left: `${Math.min(68, Math.max(8, pinDraft.x))}%`,
+                  top: `${Math.min(68, Math.max(12, pinDraft.y + 4))}%`,
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute z-40 w-72 rounded-xl border border-cyan-400/60 bg-slate-950/95 p-3 shadow-2xl space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between text-[11px] text-cyan-300 font-mono">
+                  <span>
+                    {formatClock(currentSec)} · ({pinDraft.x}%, {pinDraft.y}%)
+                  </span>
+                  <button
+                    onClick={() => setPinDraft(null)}
+                    className="opacity-65 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <textarea
+                  autoFocus
+                  rows={2}
+                  value={pinDraft.text}
+                  onChange={(e) => setPinDraft({ ...pinDraft, text: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      sendPinToDirector();
+                    }
+                  }}
+                  placeholder="说一下这里怎么改（如：标题放大、换高亮色、加点击波纹）..."
+                  className="w-full rounded-lg px-2.5 py-1.5 bg-slate-900 border border-white/15 text-xs text-slate-100 resize-none"
+                />
+                <button
+                  disabled={!pinDraft.text.trim()}
+                  onClick={sendPinToDirector}
+                  className="w-full py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-500 hover:opacity-95 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  <Send className="w-3 h-3" />
+                  精准发给 AI 导演修改
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Clean Director Scrubber & Transport Controls */}
+      {/* Bottom Scrubber + Visual Scene Beat Strip + Transport Controls */}
       <div
-        className="shrink-0 px-4 pt-2.5 pb-3 border-t space-y-2"
+        className="shrink-0 px-4 pt-2 pb-2.5 border-t space-y-2"
         style={{
           backgroundColor: "var(--studio-panel)",
           borderColor: "var(--studio-border)",
         }}
       >
         {/* Scrubbable Progress Bar with Beat Ticks */}
-        <div className="relative flex items-center h-5">
-          {/* Beat markers behind scrubber */}
+        <div className="relative flex items-center h-4">
           <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-2.5">
             {beats.map((b, idx) => {
               const pct = Math.min(100, Math.max(0, (b / Math.max(0.01, totalSec)) * 100));
@@ -509,6 +797,48 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             aria-label="审片进度条"
           />
         </div>
+
+        {/* Visual Scene Pill Strip (Click to jump / Brush icon to ask AI to edit ONLY this scene!) */}
+        {scenes.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {scenes.map((sc, idx) => {
+              const isCurrent = activeScene?.index === sc.index;
+              const tone = SCENE_COLORS[idx % SCENE_COLORS.length];
+              return (
+                <div
+                  key={`${sc.index}-${sc.startSec}`}
+                  style={{ flexGrow: Math.max(1, Math.round(sc.durationSec)) }}
+                  className={`min-w-28 flex items-center justify-between gap-1 px-2 py-1 rounded-lg border text-[10px] transition ${tone} ${
+                    isCurrent ? "ring-1 ring-white/75 brightness-125 font-bold" : "opacity-75 hover:opacity-100"
+                  }`}
+                >
+                  <button
+                    onClick={() => {
+                      setIsPlaying(false);
+                      onFrameChange(Math.min(totalFrames - 1, Math.round(sc.startSec * fps)));
+                    }}
+                    className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer"
+                    title={`跳转到第 ${sc.index} 幕（${sc.startSec}s – ${(sc.startSec + sc.durationSec).toFixed(1)}s）`}
+                  >
+                    <span className="font-mono opacity-75 shrink-0">#{sc.index}</span>
+                    <span className="truncate">{sc.label}</span>
+                  </button>
+                  <button
+                    onClick={() =>
+                      onAskDirector(
+                        `请只优化第 ${sc.index} 幕「${sc.label}」（${sc.startSec}s 到 ${(sc.startSec + sc.durationSec).toFixed(1)}s）的构图和动效表现，保持其他幕不变：`,
+                      )
+                    }
+                    title={`只让 AI 修改第 ${sc.index} 幕`}
+                    className="p-0.5 rounded hover:bg-white/20 shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Transport Buttons + Quick Resolution Picker */}
         <div className="flex items-center justify-between gap-2 text-xs">
@@ -621,7 +951,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
         </div>
       </div>
 
-      {/* Optional Advanced Source Modal (hidden unless clicked </>) */}
+      {/* Optional Advanced Source Modal */}
       {showSourceModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div

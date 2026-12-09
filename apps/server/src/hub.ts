@@ -67,6 +67,14 @@ export class RealtimeHub {
     });
   }
 
+  broadcastComment(projectId: string, comment: unknown) {
+    this.sendToProject(projectId, {
+      type: "comment.added",
+      projectId,
+      comment,
+    });
+  }
+
   private sendToProject(projectId: string, payload: unknown) {
     const text = JSON.stringify(payload);
     for (const client of this.clients) {
