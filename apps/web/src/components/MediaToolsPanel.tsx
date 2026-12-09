@@ -1,0 +1,739 @@
+import React, { useEffect, useState } from "react";
+import {
+  Camera,
+  Download,
+  Globe,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Music,
+  RefreshCw,
+  Search,
+  Settings,
+  Sparkles,
+  Video,
+} from "lucide-react";
+import type { TimelineProject } from "@studio/schema";
+import { studioApi, type AiMediaTask } from "../api";
+
+interface MediaToolsPanelProps {
+  project: TimelineProject;
+  currentFrame: number;
+  onProjectUpdated: (project: TimelineProject) => void;
+  onOpenSettings: () => void;
+}
+
+export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
+  project,
+  currentFrame,
+  onProjectUpdated,
+  onOpenSettings,
+}) => {
+  const [tool, setTool] = useState<"tts" | "capture" | "stock" | "ai">("tts");
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // TTS state
+  const [ttsProvider, setTtsProvider] = useState<"edge" | "breezeblue" | "fish" | "openai">("edge");
+  const [ttsVoice, setTtsVoice] = useState("zh-CN-XiaoxiaoNeural");
+  const [ttsInstructions, setTtsInstructions] = useState("");
+  const [ttsText, setTtsText] = useState("");
+  const [transcribeAssetId, setTranscribeAssetId] = useState("");
+
+  // Capture state
+  const [captureUrl, setCaptureUrl] = useState("");
+  const [captureFullPage, setCaptureFullPage] = useState(false);
+  const [captureSelectors, setCaptureSelectors] = useState("h1, button, nav");
+  const [capturedBoxes, setCapturedBoxes] = useState<
+    Array<{
+      selector: string;
+      found: boolean;
+      text?: string;
+      centerXPercent?: number;
+      centerYPercent?: number;
+    }>
+  >([]);
+
+  // Stock & SFX state
+  const [stockKind, setStockKind] = useState<"video" | "image" | "sfx">("video");
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockResults, setStockResults] = useState<
+    Array<{
+      id: string;
+      title: string;
+      meta: string;
+      previewUrl: string;
+      downloadUrl: string;
+      isAudio?: boolean;
+    }>
+  >([]);
+  const [importingId, setImportingId] = useState<string | null>(null);
+
+  // AI Image / Video state
+  const [aiKind, setAiKind] = useState<"image" | "video">("image");
+  const [aiImageProvider, setAiImageProvider] = useState<"auto" | "gemini" | "openai">("auto");
+  const [aiVideoProvider, setAiVideoProvider] = useState<"auto" | "seedance" | "kling" | "veo">(
+    "auto",
+  );
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiAspect, setAiAspect] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [aiTasks, setAiTasks] = useState<AiMediaTask[]>([]);
+
+  const audioAssets = Object.values(project.assets).filter((a) => a.kind === "audio");
+
+  useEffect(() => {
+    if (tool === "ai") {
+      void studioApi
+        .listAiMediaTasks(project.id)
+        .then((r) => setAiTasks(r.tasks))
+        .catch(() => undefined);
+    }
+  }, [tool, project.id]);
+
+  const inputStyle = {
+    backgroundColor: "var(--studio-bg)",
+    borderColor: "var(--studio-border)",
+  };
+
+  const handleSynthesize = async () => {
+    if (!ttsText.trim()) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await studioApi.ttsSynthesize(project.id, {
+        text: ttsText.trim(),
+        provider: ttsProvider,
+        voice: ttsProvider === "edge" ? ttsVoice : undefined,
+        instructions: ttsProvider === "breezeblue" && ttsInstructions.trim() ? ttsInstructions.trim() : undefined,
+        startFrame: currentFrame,
+        addToTimeline: true,
+        updateCaptions: true,
+      });
+      onProjectUpdated(res.project);
+      setStatusMsg({
+        tone: "ok",
+        text: `配音完成（${res.durationSec}秒），已加入音频轨并同步 ${res.captions.length} 条字级字幕！`,
+      });
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTranscribe = async () => {
+    const target = transcribeAssetId || audioAssets[0]?.id;
+    if (!target) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await studioApi.transcribeAsset(project.id, {
+        assetId: target,
+        language: "zh",
+        updateCaptions: true,
+      });
+      onProjectUpdated(res.project);
+      setStatusMsg({
+        tone: "ok",
+        text: `Whisper 转写完成，已写入 ${res.captions.length} 条同步字幕！`,
+      });
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCapture = async () => {
+    if (!captureUrl.trim()) return;
+    setBusy(true);
+    setStatusMsg(null);
+    setCapturedBoxes([]);
+    try {
+      const selectors = captureSelectors
+        .split(/[,\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await studioApi.captureWebpage(project.id, {
+        url: captureUrl.trim(),
+        fullPage: captureFullPage,
+        deviceScaleFactor: 2,
+        selectors,
+      });
+      onProjectUpdated(res.project);
+      setCapturedBoxes(res.elements);
+      setStatusMsg({
+        tone: "ok",
+        text: `2× 高清截图已存入素材库「${res.asset.name}」`,
+      });
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSearchStock = async () => {
+    if (!stockQuery.trim()) return;
+    setBusy(true);
+    setStatusMsg(null);
+    setStockResults([]);
+    try {
+      if (stockKind === "sfx") {
+        const res = await studioApi.searchSfx({ query: stockQuery.trim(), limit: 8 });
+        setStockResults(
+          res.items.map((i) => ({
+            id: i.id,
+            title: i.name,
+            meta: `${i.durationSec}s · ${i.author}`,
+            previewUrl: i.previewUrl,
+            downloadUrl: i.previewUrl,
+            isAudio: true,
+          })),
+        );
+        if (res.items.length === 0) setStatusMsg({ tone: "err", text: "未搜到相关音效，请尝试英文关键词如 whoosh / click" });
+      } else {
+        const res = await studioApi.searchStock({
+          query: stockQuery.trim(),
+          kind: stockKind,
+          limit: 6,
+        });
+        setStockResults(
+          res.items.map((i) => ({
+            id: i.id,
+            title: i.title,
+            meta: `${i.provider} · ${i.width}×${i.height}${i.durationSec ? ` · ${i.durationSec}s` : ""}`,
+            previewUrl: i.previewUrl,
+            downloadUrl: i.downloadUrl,
+          })),
+        );
+        if (res.items.length === 0) {
+          setStatusMsg({
+            tone: "err",
+            text: res.warnings[0] || "未找到匹配素材，建议改用英文关键词搜索",
+          });
+        }
+      }
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportStock = async (item: { id: string; title: string; downloadUrl: string }) => {
+    setImportingId(item.id);
+    setStatusMsg(null);
+    try {
+      await studioApi.importUrlAsset(project.id, item.downloadUrl, item.title.slice(0, 40));
+      setStatusMsg({ tone: "ok", text: `已导入「${item.title.slice(0, 22)}」到工程素材库` });
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setImportingId(null);
+    }
+  };
+
+  const handleGenerateAi = async () => {
+    if (!aiPrompt.trim()) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      if (aiKind === "image") {
+        const res = await studioApi.generateAiImage(project.id, {
+          prompt: aiPrompt.trim(),
+          provider: aiImageProvider,
+          aspectRatio: aiAspect,
+        });
+        onProjectUpdated(res.project);
+        setAiTasks((prev) => [res.task, ...prev]);
+        setStatusMsg({ tone: "ok", text: `AI 生图完成，已入库「${res.asset.name}」` });
+      } else {
+        const res = await studioApi.generateAiVideo(project.id, {
+          prompt: aiPrompt.trim(),
+          provider: aiVideoProvider,
+          aspectRatio: aiAspect,
+          durationSec: 5,
+        });
+        setAiTasks((prev) => [res.task, ...prev]);
+        setStatusMsg({
+          tone: "ok",
+          text: `AI 视频任务已提交（${res.task.provider}），支持 Webhook 自动回传或手动刷新进度`,
+        });
+      }
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePollTask = async (taskId: string) => {
+    try {
+      const res = await studioApi.pollAiMediaTask(taskId);
+      setAiTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      if (res.task.status === "completed") {
+        setStatusMsg({ tone: "ok", text: "AI 视频已生成并自动加入工程素材库！" });
+      }
+    } catch (err) {
+      setStatusMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden">
+      {/* Sub-tool switcher */}
+      <div className="p-2.5 border-b space-y-2" style={{ borderColor: "var(--studio-border)" }}>
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              ["tts", "配音", Mic],
+              ["capture", "截图", Camera],
+              ["stock", "素材库", Search],
+              ["ai", "AI生成", Sparkles],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              onClick={() => {
+                setTool(id);
+                setStatusMsg(null);
+              }}
+              className={`py-1.5 rounded-md text-[10px] font-medium flex flex-col items-center gap-0.5 cursor-pointer transition ${
+                tool === id
+                  ? "bg-indigo-500 text-white"
+                  : "bg-white/5 opacity-70 hover:opacity-100"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          onClick={onOpenSettings}
+          className="w-full py-1 px-2 rounded-md border text-[10px] opacity-75 hover:opacity-100 hover:border-indigo-500/50 flex items-center justify-center gap-1.5 cursor-pointer"
+          style={{ borderColor: "var(--studio-border)" }}
+        >
+          <Settings className="w-3 h-3" />
+          配置 BreezeBlue / Pexels / Veo / Kling 密钥
+        </button>
+      </div>
+
+      {/* Tool Body */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+        {statusMsg && (
+          <div
+            className={`p-2 rounded-lg text-[11px] border ${
+              statusMsg.tone === "ok"
+                ? "bg-emerald-500/12 border-emerald-500/35 text-emerald-300"
+                : "bg-rose-500/12 border-rose-500/35 text-rose-300"
+            }`}
+          >
+            {statusMsg.text}
+          </div>
+        )}
+
+        {/* 1. TTS & Captions */}
+        {tool === "tts" && (
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[10px] opacity-65 mb-1">配音引擎</label>
+              <select
+                value={ttsProvider}
+                onChange={(e) => setTtsProvider(e.target.value as typeof ttsProvider)}
+                className="w-full rounded-md px-2 py-1.5 border text-xs"
+                style={inputStyle}
+              >
+                <option value="edge">Edge-TTS（免费免 Key · 原生精准字幕）</option>
+                <option value="breezeblue">BreezeBlue（Breeze TTS 2 · 声线设计）</option>
+                <option value="fish">Fish Audio</option>
+                <option value="openai">OpenAI 兼容 TTS</option>
+              </select>
+            </div>
+
+            {ttsProvider === "edge" && (
+              <div>
+                <label className="block text-[10px] opacity-65 mb-1">音色</label>
+                <select
+                  value={ttsVoice}
+                  onChange={(e) => setTtsVoice(e.target.value)}
+                  className="w-full rounded-md px-2 py-1.5 border text-xs"
+                  style={inputStyle}
+                >
+                  <option value="zh-CN-XiaoxiaoNeural">晓晓（女声 · 温暖自然）</option>
+                  <option value="zh-CN-YunxiNeural">云希（男声 · 阳光解说）</option>
+                  <option value="zh-CN-YunjianNeural">云健（男声 · 沉稳播报）</option>
+                  <option value="zh-CN-XiaoyiNeural">晓伊（女声 · 活泼轻快）</option>
+                  <option value="en-US-AriaNeural">Aria（英文女声）</option>
+                </select>
+              </div>
+            )}
+
+            {ttsProvider === "breezeblue" && (
+              <div>
+                <label className="block text-[10px] opacity-65 mb-1">声线描述 / 情绪指令（可选）</label>
+                <input
+                  type="text"
+                  value={ttsInstructions}
+                  onChange={(e) => setTtsInstructions(e.target.value)}
+                  placeholder="如：温暖自信的年轻女声，节奏明快"
+                  className="w-full rounded-md px-2 py-1.5 border text-xs"
+                  style={inputStyle}
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[10px] opacity-65 mb-1">
+                口播文案（自动从第 {currentFrame} 帧插入音频轨并同步字幕）
+              </label>
+              <textarea
+                rows={4}
+                value={ttsText}
+                onChange={(e) => setTtsText(e.target.value)}
+                placeholder="输入中文或英文旁白文案，点击下方一键合成配音与同步字幕..."
+                className="w-full rounded-md p-2 border text-xs resize-none"
+                style={inputStyle}
+              />
+            </div>
+
+            <button
+              disabled={busy || !ttsText.trim()}
+              onClick={() => void handleSynthesize()}
+              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
+              一键合成配音 + 同步字幕
+            </button>
+
+            {/* Whisper Transcribe existing narration */}
+            <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--studio-border)" }}>
+              <div className="text-[11px] font-semibold opacity-80">已有成品配音？Whisper 提取字级字幕</div>
+              {audioAssets.length === 0 ? (
+                <div className="text-[10px] opacity-50">请先在「素材」标签上传 MP3/WAV 配音文件</div>
+              ) : (
+                <>
+                  <select
+                    value={transcribeAssetId || audioAssets[0].id}
+                    onChange={(e) => setTranscribeAssetId(e.target.value)}
+                    className="w-full rounded-md px-2 py-1.5 border text-xs"
+                    style={inputStyle}
+                  >
+                    {audioAssets.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    disabled={busy}
+                    onClick={() => void handleTranscribe()}
+                    className="w-full py-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    提取精准字级字幕
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Webpage 2x Capture */}
+        {tool === "capture" && (
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[10px] opacity-65 mb-1">目标网页地址（支持公网 HTTPS）</label>
+              <input
+                type="url"
+                value={captureUrl}
+                onChange={(e) => setCaptureUrl(e.target.value)}
+                placeholder="https://example.com"
+                className="w-full rounded-md px-2 py-1.5 border text-xs font-mono"
+                style={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] opacity-65 mb-1">
+                提取 DOM 坐标选择器（逗号分隔，自动换算聚光灯 X%/Y%）
+              </label>
+              <input
+                type="text"
+                value={captureSelectors}
+                onChange={(e) => setCaptureSelectors(e.target.value)}
+                placeholder="h1, .hero-cta, nav"
+                className="w-full rounded-md px-2 py-1.5 border text-xs font-mono"
+                style={inputStyle}
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={captureFullPage}
+                onChange={(e) => setCaptureFullPage(e.target.checked)}
+              />
+              截取完整长图（适合「网页长图滚动导览」卡片）
+            </label>
+
+            <button
+              disabled={busy || !captureUrl.trim()}
+              onClick={() => void handleCapture()}
+              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+              抓取 2× 高清截图并提取坐标
+            </button>
+
+            {capturedBoxes.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--studio-border)" }}>
+                <div className="text-[10px] font-semibold opacity-75">已提取的 DOM 百分比坐标：</div>
+                {capturedBoxes.map((b, i) => (
+                  <div
+                    key={i}
+                    className="p-2 rounded-md border text-[10px] font-mono space-y-0.5"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="text-cyan-300 truncate">{b.selector}</div>
+                    {b.found ? (
+                      <div className="opacity-80">
+                        中心点: X {b.centerXPercent}% · Y {b.centerYPercent}%
+                      </div>
+                    ) : (
+                      <div className="text-amber-300 opacity-75">未匹配到可见元素</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. Stock Media & SFX */}
+        {tool === "stock" && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ["video", "视频", Video],
+                  ["image", "图片", ImageIcon],
+                  ["sfx", "音效", Music],
+                ] as const
+              ).map(([k, label, Icon]) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    setStockKind(k);
+                    setStockResults([]);
+                  }}
+                  className={`py-1 rounded text-[11px] flex items-center justify-center gap-1 cursor-pointer ${
+                    stockKind === k ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-white/5 opacity-65"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={stockQuery}
+                onChange={(e) => setStockQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void handleSearchStock()}
+                placeholder={stockKind === "sfx" ? "搜音效如 whoosh / click..." : "搜免版权素材如 tech city..."}
+                className="flex-1 min-w-0 rounded-md px-2 py-1.5 border text-xs"
+                style={inputStyle}
+              />
+              <button
+                disabled={busy || !stockQuery.trim()}
+                onClick={() => void handleSearchStock()}
+                className="px-2.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-xs cursor-pointer disabled:opacity-50"
+              >
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "搜索"}
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {stockResults.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-2 rounded-lg border space-y-1.5"
+                  style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                >
+                  {item.isAudio ? (
+                    <audio controls src={item.previewUrl} className="w-full h-7" />
+                  ) : item.previewUrl ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.title}
+                      className="w-full h-24 object-cover rounded border border-white/10"
+                    />
+                  ) : null}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium truncate">{item.title}</div>
+                      <div className="text-[10px] opacity-55 truncate">{item.meta}</div>
+                    </div>
+                    <button
+                      disabled={importingId === item.id}
+                      onClick={() => void handleImportStock(item)}
+                      className="shrink-0 px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {importingId === item.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Download className="w-3 h-3" />
+                      )}
+                      导入
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 4. AI Image / Video */}
+        {tool === "ai" && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={() => setAiKind("image")}
+                className={`py-1.5 rounded text-[11px] font-medium cursor-pointer ${
+                  aiKind === "image"
+                    ? "bg-indigo-500 text-white"
+                    : "bg-white/5 opacity-70 hover:opacity-100"
+                }`}
+              >
+                AI 生图（直接入库）
+              </button>
+              <button
+                onClick={() => setAiKind("video")}
+                className={`py-1.5 rounded text-[11px] font-medium cursor-pointer ${
+                  aiKind === "video"
+                    ? "bg-indigo-500 text-white"
+                    : "bg-white/5 opacity-70 hover:opacity-100"
+                }`}
+              >
+                AI 生视频（异步）
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] opacity-65 mb-1">模型服务</label>
+                {aiKind === "image" ? (
+                  <select
+                    value={aiImageProvider}
+                    onChange={(e) => setAiImageProvider(e.target.value as typeof aiImageProvider)}
+                    className="w-full rounded-md px-2 py-1.5 border text-xs"
+                    style={inputStyle}
+                  >
+                    <option value="auto">自动选择已配置</option>
+                    <option value="gemini">Google Gemini 生图</option>
+                    <option value="openai">OpenAI 兼容生图</option>
+                  </select>
+                ) : (
+                  <select
+                    value={aiVideoProvider}
+                    onChange={(e) => setAiVideoProvider(e.target.value as typeof aiVideoProvider)}
+                    className="w-full rounded-md px-2 py-1.5 border text-xs"
+                    style={inputStyle}
+                  >
+                    <option value="auto">自动选择已配置</option>
+                    <option value="seedance">Seedance / 火山方舟</option>
+                    <option value="kling">Kling 可灵</option>
+                    <option value="veo">Google Veo</option>
+                  </select>
+                )}
+              </div>
+              <div>
+                <label className="block text-[10px] opacity-65 mb-1">画幅比例</label>
+                <select
+                  value={aiAspect}
+                  onChange={(e) => setAiAspect(e.target.value as typeof aiAspect)}
+                  className="w-full rounded-md px-2 py-1.5 border text-xs"
+                  style={inputStyle}
+                >
+                  <option value="16:9">16:9 横屏</option>
+                  <option value="9:16">9:16 竖屏</option>
+                  <option value="1:1">1:1 方形</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] opacity-65 mb-1">画面提示词（Prompt）</label>
+              <textarea
+                rows={3}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="描述你想要的视觉画面、光影风格与构图..."
+                className="w-full rounded-md p-2 border text-xs resize-none"
+                style={inputStyle}
+              />
+            </div>
+
+            <button
+              disabled={busy || !aiPrompt.trim()}
+              onClick={() => void handleGenerateAi()}
+              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {aiKind === "image" ? "立即生成图片" : "提交 AI 视频任务"}
+            </button>
+
+            {aiTasks.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--studio-border)" }}>
+                <div className="text-[10px] font-semibold opacity-70">近期 AI 生成任务</div>
+                {aiTasks.slice(0, 6).map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-2 rounded-md border space-y-1"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono uppercase opacity-75">
+                        {t.provider} · {t.kind === "image" ? "图片" : "视频"}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded ${
+                          t.status === "completed"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : t.status === "failed"
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-amber-500/20 text-amber-300"
+                        }`}
+                      >
+                        {t.status === "completed"
+                          ? "已完成"
+                          : t.status === "failed"
+                            ? "失败"
+                            : "生成中"}
+                      </span>
+                    </div>
+                    <div className="text-[10px] opacity-75 truncate">{t.prompt}</div>
+                    {t.status === "running" && (
+                      <button
+                        onClick={() => void handlePollTask(t.id)}
+                        className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        刷新生成进度
+                      </button>
+                    )}
+                    {t.error && <div className="text-[10px] text-rose-300">{t.error}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

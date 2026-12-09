@@ -10,7 +10,16 @@ import {
 import type { StudioStore } from "./db.js";
 import type { RealtimeHub } from "./hub.js";
 import type { RenderQueue } from "./render-queue.js";
+import type { SettingsManager } from "./settings.js";
 import { config } from "./config.js";
+import { runTranscribeAsset, runTtsSynthesize } from "./tools/tts.js";
+import { runCaptureWebpage } from "./tools/capture.js";
+import { searchSfxFreesound, searchStockMedia } from "./tools/stock.js";
+import {
+  pollAiMediaTask,
+  runGenerateAiImage,
+  runGenerateAiVideo,
+} from "./tools/ai-media.js";
 
 function ok(data: unknown) {
   return {
@@ -33,9 +42,10 @@ export function createStudioMcpServer(deps: {
   store: StudioStore;
   hub: RealtimeHub;
   renderQueue: RenderQueue;
+  settings: SettingsManager;
   importUrlAsset: (projectId: string, url: string, name?: string) => Promise<unknown>;
 }) {
-  const { store, hub, renderQueue, importUrlAsset } = deps;
+  const { store, hub, renderQueue, settings, importUrlAsset } = deps;
 
   const server = new McpServer({
     name: "agent-video-studio",
@@ -437,6 +447,221 @@ export function createStudioMcpServer(deps: {
       try {
         const asset = await importUrlAsset(projectId, url, name);
         return ok({ asset });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── Media & AI Production Tools ─────────────────────────────────────────
+  server.tool(
+    "tts_synthesize",
+    "Synthesize narration voiceover (Edge-TTS free default, BreezeBlue Breeze TTS 2, Fish Audio, or OpenAI-compatible TTS), auto-register as project audio asset, optionally insert onto audio track, and populate synchronized word-level captions.",
+    {
+      projectId: z.string().min(1),
+      text: z.string().min(1),
+      provider: z.enum(["edge", "breezeblue", "fish", "openai"]).optional(),
+      voice: z.string().optional(),
+      rate: z.string().optional(),
+      pitch: z.string().optional(),
+      instructions: z.string().optional(),
+      model: z.string().optional(),
+      referenceId: z.string().optional(),
+      guidanceScale: z.number().min(1).max(10).optional(),
+      name: z.string().optional(),
+      updateCaptions: z.boolean().optional(),
+      addToTimeline: z.boolean().optional(),
+      startFrame: z.number().int().min(0).optional(),
+    },
+    async (args) => {
+      try {
+        const result = await runTtsSynthesize(
+          { store, hub, settings },
+          { ...args, actor: "agent" },
+        );
+        return ok({
+          provider: result.provider,
+          asset: result.asset,
+          durationSec: result.durationSec,
+          captionMode: result.captionMode,
+          captionCount: result.captions.length,
+          captionsPreview: result.captions.slice(0, 12),
+          version: result.project.version,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "caption_transcribe_asset",
+    "Transcribe an uploaded narration audio asset using OpenAI-compatible Whisper API into word-level synchronized project captions.",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+      language: z.string().optional(),
+      updateCaptions: z.boolean().optional(),
+    },
+    async (args) => {
+      try {
+        const result = await runTranscribeAsset(
+          { store, hub, settings },
+          { ...args, actor: "agent" },
+        );
+        return ok({
+          text: result.text,
+          durationSec: result.durationSec,
+          captionCount: result.captions.length,
+          captionsPreview: result.captions.slice(0, 12),
+          version: result.project.version,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "capture_webpage",
+    "Capture a crisp 2x screenshot of any HTTP/HTTPS webpage via headless Chromium, save it as a project image asset, and return exact percentage bounding boxes for requested CSS selectors (ready for spotlight-focus-callout & webpage-scroll-tour).",
+    {
+      projectId: z.string().min(1),
+      url: z.string().url(),
+      viewportWidth: z.number().int().min(360).max(2560).optional(),
+      viewportHeight: z.number().int().min(360).max(2560).optional(),
+      deviceScaleFactor: z.number().min(1).max(3).optional(),
+      fullPage: z.boolean().optional(),
+      waitMs: z.number().int().min(0).max(10000).optional(),
+      selectors: z.array(z.string()).max(20).optional(),
+      name: z.string().optional(),
+    },
+    async (args) => {
+      try {
+        const result = await runCaptureWebpage(
+          { store, hub },
+          { ...args, actor: "agent" },
+        );
+        return ok({
+          asset: result.asset,
+          pageTitle: result.pageTitle,
+          viewport: result.viewport,
+          elements: result.elements,
+          version: result.project.version,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "stock_search_media",
+    "Search royalty-free stock photos or videos from Pexels and Pixabay (requires keys configured in Settings Center). Use asset_import_url on downloadUrl to pull a chosen clip into the project.",
+    {
+      query: z.string().min(1),
+      kind: z.enum(["image", "video"]).optional(),
+      provider: z.enum(["auto", "pexels", "pixabay"]).optional(),
+      orientation: z.enum(["landscape", "portrait", "square"]).optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    },
+    async (args) => {
+      try {
+        const result = await searchStockMedia(settings, args);
+        return ok(result);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "sfx_search",
+    "Search sound effects (whoosh, click, chime, rise, impact) via Freesound API (requires Freesound API key in Settings Center). Use asset_import_url on previewUrl to add to project.",
+    {
+      query: z.string().min(1),
+      limit: z.number().int().min(1).max(20).optional(),
+      maxDurationSec: z.number().positive().optional(),
+    },
+    async (args) => {
+      try {
+        const result = await searchSfxFreesound(settings, args);
+        return ok(result);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "ai_generate_image",
+    "Generate a custom image via configured Gemini or OpenAI-compatible Image API and save it directly into project assets.",
+    {
+      projectId: z.string().min(1),
+      prompt: z.string().min(1),
+      provider: z.enum(["auto", "openai", "gemini"]).optional(),
+      size: z.string().optional(),
+      aspectRatio: z.string().optional(),
+      model: z.string().optional(),
+      name: z.string().optional(),
+    },
+    async (args) => {
+      try {
+        const result = await runGenerateAiImage(
+          { store, hub, settings },
+          { ...args, actor: "agent" },
+        );
+        return ok({
+          task: result.task,
+          asset: result.asset,
+          version: result.project.version,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "ai_generate_video",
+    "Submit an async AI B-roll video generation job (Google Veo, Kling, or Seedance/Ark) with automatic public webhook callback + polling support. Poll with ai_media_task_status.",
+    {
+      projectId: z.string().min(1),
+      prompt: z.string().min(1),
+      provider: z.enum(["auto", "veo", "kling", "seedance"]).optional(),
+      aspectRatio: z.enum(["16:9", "9:16", "1:1"]).optional(),
+      durationSec: z.number().int().min(3).max(10).optional(),
+      imageUrl: z.string().url().optional(),
+      model: z.string().optional(),
+    },
+    async (args) => {
+      try {
+        const result = await runGenerateAiVideo(
+          { store, hub, settings },
+          { ...args, actor: "agent" },
+        );
+        return ok(result);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "ai_media_task_status",
+    "Check and actively poll status of an async AI video/image generation task; automatically downloads and registers the video asset once upstream succeeds.",
+    {
+      taskId: z.string().min(1),
+      pollUpstream: z.boolean().optional(),
+    },
+    async ({ taskId, pollUpstream }) => {
+      try {
+        const task =
+          pollUpstream !== false
+            ? await pollAiMediaTask({ store, hub, settings }, taskId)
+            : store.getAiMediaTask(taskId);
+        if (!task) return fail(new Error(`AI media task "${taskId}" not found.`));
+        return ok({ task });
       } catch (err) {
         return fail(err);
       }

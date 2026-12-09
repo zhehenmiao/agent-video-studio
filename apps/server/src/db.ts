@@ -69,6 +69,32 @@ export class StudioStore {
 
       CREATE INDEX IF NOT EXISTS idx_render_jobs_project
         ON render_jobs(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS studio_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_media_tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        external_task_id TEXT,
+        status TEXT NOT NULL,
+        prompt TEXT NOT NULL DEFAULT '',
+        result_asset_id TEXT,
+        result_url TEXT,
+        error TEXT,
+        meta_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ai_media_tasks_project
+        ON ai_media_tasks(project_id, created_at DESC);
     `);
   }
 
@@ -531,4 +557,152 @@ export class StudioStore {
       updatedAt: String(r.updated_at),
     };
   }
+
+  // ── Settings Key-Value Storage ──────────────────────────────────────────
+
+  getSettingRaw(key: string): unknown | null {
+    const row = this.db
+      .prepare("SELECT value_json FROM studio_settings WHERE key = ?")
+      .get(key) as { value_json: string } | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.value_json);
+    } catch {
+      return null;
+    }
+  }
+
+  setSettingRaw(key: string, value: unknown): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO studio_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), now);
+  }
+
+  // ── Async AI Media Task Tracking (Image / Video + Webhooks) ─────────────
+
+  createAiMediaTask(input: {
+    id?: string;
+    projectId: string;
+    kind: "image" | "video";
+    provider: string;
+    externalTaskId?: string | null;
+    status: "queued" | "running" | "completed" | "failed";
+    prompt: string;
+    resultAssetId?: string | null;
+    resultUrl?: string | null;
+    error?: string | null;
+    meta?: Record<string, unknown>;
+  }): AiMediaTaskRecord {
+    const id = input.id ?? `aim_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO ai_media_tasks
+         (id, project_id, kind, provider, external_task_id, status, prompt, result_asset_id, result_url, error, meta_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.projectId,
+        input.kind,
+        input.provider,
+        input.externalTaskId ?? null,
+        input.status,
+        input.prompt,
+        input.resultAssetId ?? null,
+        input.resultUrl ?? null,
+        input.error ?? null,
+        JSON.stringify(input.meta ?? {}),
+        now,
+        now,
+      );
+    return this.getAiMediaTask(id)!;
+  }
+
+  updateAiMediaTask(
+    id: string,
+    patch: Partial<{
+      externalTaskId: string | null;
+      status: "queued" | "running" | "completed" | "failed";
+      resultAssetId: string | null;
+      resultUrl: string | null;
+      error: string | null;
+      meta: Record<string, unknown>;
+    }>,
+  ): AiMediaTaskRecord | null {
+    const existing = this.getAiMediaTask(id);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const nextMeta = patch.meta ? { ...existing.meta, ...patch.meta } : existing.meta;
+    this.db
+      .prepare(
+        `UPDATE ai_media_tasks
+         SET external_task_id = ?, status = ?, result_asset_id = ?, result_url = ?, error = ?, meta_json = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.externalTaskId !== undefined ? patch.externalTaskId : existing.externalTaskId,
+        patch.status ?? existing.status,
+        patch.resultAssetId !== undefined ? patch.resultAssetId : existing.resultAssetId,
+        patch.resultUrl !== undefined ? patch.resultUrl : existing.resultUrl,
+        patch.error !== undefined ? patch.error : existing.error,
+        JSON.stringify(nextMeta),
+        now,
+        id,
+      );
+    return this.getAiMediaTask(id);
+  }
+
+  getAiMediaTask(id: string): AiMediaTaskRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM ai_media_tasks WHERE id = ?")
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapAiTaskRow(row) : null;
+  }
+
+  listAiMediaTasks(projectId: string, limit = 30): AiMediaTaskRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM ai_media_tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(projectId, limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapAiTaskRow(r));
+  }
+
+  private mapAiTaskRow(r: Record<string, unknown>): AiMediaTaskRecord {
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      kind: r.kind as "image" | "video",
+      provider: String(r.provider),
+      externalTaskId: (r.external_task_id as string | null) ?? null,
+      status: r.status as "queued" | "running" | "completed" | "failed",
+      prompt: String(r.prompt ?? ""),
+      resultAssetId: (r.result_asset_id as string | null) ?? null,
+      resultUrl: (r.result_url as string | null) ?? null,
+      error: (r.error as string | null) ?? null,
+      meta: JSON.parse(String(r.meta_json ?? "{}")),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+}
+
+export interface AiMediaTaskRecord {
+  id: string;
+  projectId: string;
+  kind: "image" | "video";
+  provider: string;
+  externalTaskId: string | null;
+  status: "queued" | "running" | "completed" | "failed";
+  prompt: string;
+  resultAssetId: string | null;
+  resultUrl: string | null;
+  error: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
 }

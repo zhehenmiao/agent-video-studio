@@ -218,7 +218,259 @@ export const studioApi = {
         body: JSON.stringify(body),
       },
     ),
+
+  // ── Settings Center ─────────────────────────────────────────────────────
+  getSettings: () =>
+    apiFetch<{
+      settings: StudioClientSettings;
+      edgeVoices: Array<{ id: string; label: string; locale: string }>;
+    }>("/api/v1/settings"),
+
+  saveSettings: (patch: Record<string, unknown>) =>
+    apiFetch<{ settings: StudioClientSettings }>("/api/v1/settings", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+
+  testSettings: (provider: string, overrides?: Record<string, unknown>) =>
+    apiFetch<{ ok: boolean; latencyMs: number; message: string }>("/api/v1/settings/test", {
+      method: "POST",
+      body: JSON.stringify({ provider, overrides }),
+    }),
+
+  // ── Media & AI Production Tools ─────────────────────────────────────────
+  ttsSynthesize: (
+    projectId: string,
+    body: {
+      text: string;
+      provider?: "edge" | "breezeblue" | "fish" | "openai";
+      voice?: string;
+      rate?: string;
+      instructions?: string;
+      model?: string;
+      referenceId?: string;
+      updateCaptions?: boolean;
+      addToTimeline?: boolean;
+      startFrame?: number;
+    },
+  ) =>
+    apiFetch<{
+      provider: string;
+      asset: MediaAsset;
+      durationSec: number;
+      captionMode: string;
+      captions: Array<{ text: string; startMs: number; endMs: number }>;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/tts`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
+
+  transcribeAsset: (
+    projectId: string,
+    body: { assetId: string; language?: string; updateCaptions?: boolean },
+  ) =>
+    apiFetch<{
+      text: string;
+      captions: Array<{ text: string; startMs: number; endMs: number }>;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/transcribe`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
+
+  captureWebpage: (
+    projectId: string,
+    body: {
+      url: string;
+      viewportWidth?: number;
+      viewportHeight?: number;
+      deviceScaleFactor?: number;
+      fullPage?: boolean;
+      selectors?: string[];
+      name?: string;
+    },
+  ) =>
+    apiFetch<{
+      asset: MediaAsset;
+      pageTitle: string;
+      elements: Array<{
+        selector: string;
+        found: boolean;
+        text?: string;
+        centerXPercent?: number;
+        centerYPercent?: number;
+        widthPercent?: number;
+        heightPercent?: number;
+      }>;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/capture-webpage`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
+
+  searchStock: (body: {
+    query: string;
+    kind?: "image" | "video";
+    provider?: "auto" | "pexels" | "pixabay";
+    orientation?: "landscape" | "portrait" | "square";
+    limit?: number;
+  }) =>
+    apiFetch<{
+      items: Array<{
+        id: string;
+        provider: string;
+        kind: "image" | "video";
+        title: string;
+        author: string;
+        width: number;
+        height: number;
+        durationSec?: number;
+        previewUrl: string;
+        downloadUrl: string;
+      }>;
+      usedProviders: string[];
+      warnings: string[];
+    }>("/api/v1/tools/stock/search", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  searchSfx: (body: { query: string; limit?: number; maxDurationSec?: number }) =>
+    apiFetch<{
+      items: Array<{
+        id: string;
+        name: string;
+        author: string;
+        durationSec: number;
+        license: string;
+        previewUrl: string;
+      }>;
+    }>("/api/v1/tools/sfx/search", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  generateAiImage: (
+    projectId: string,
+    body: {
+      prompt: string;
+      provider?: "auto" | "openai" | "gemini";
+      aspectRatio?: string;
+      size?: string;
+      name?: string;
+    },
+  ) =>
+    apiFetch<{ task: AiMediaTask; asset: MediaAsset; project: TimelineProject }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tools/ai-image`,
+      {
+        method: "POST",
+        headers: { "X-Studio-Actor": "human" },
+        body: JSON.stringify(body),
+      },
+    ),
+
+  generateAiVideo: (
+    projectId: string,
+    body: {
+      prompt: string;
+      provider?: "auto" | "veo" | "kling" | "seedance";
+      aspectRatio?: "16:9" | "9:16" | "1:1";
+      durationSec?: number;
+      imageUrl?: string;
+    },
+  ) =>
+    apiFetch<{ task: AiMediaTask; webhookUrl: string }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tools/ai-video`,
+      {
+        method: "POST",
+        headers: { "X-Studio-Actor": "human" },
+        body: JSON.stringify(body),
+      },
+    ),
+
+  listAiMediaTasks: (projectId: string) =>
+    apiFetch<{ tasks: AiMediaTask[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/ai-media-tasks`,
+    ),
+
+  pollAiMediaTask: (taskId: string) =>
+    apiFetch<{ task: AiMediaTask }>(
+      `/api/v1/ai-media-tasks/${encodeURIComponent(taskId)}?poll=1`,
+    ),
 };
+
+export interface AiMediaTask {
+  id: string;
+  projectId: string;
+  kind: "image" | "video";
+  provider: string;
+  externalTaskId: string | null;
+  status: "queued" | "running" | "completed" | "failed";
+  prompt: string;
+  resultAssetId: string | null;
+  resultUrl: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioClientSettings {
+  tts: {
+    defaultProvider: "edge" | "breezeblue" | "fish" | "openai";
+    edge: { defaultVoice: string; configured: boolean };
+    breezeblue: {
+      apiBase: string;
+      apiKey: string;
+      configured: boolean;
+      defaultModel: string;
+      defaultVoiceId: string;
+      defaultInstructions: string;
+    };
+    fish: {
+      apiBase: string;
+      apiKey: string;
+      configured: boolean;
+      defaultReferenceId: string;
+      defaultModel: string;
+    };
+    openai: {
+      apiBase: string;
+      apiKey: string;
+      configured: boolean;
+      ttsModel: string;
+      ttsVoice: string;
+      whisperModel: string;
+    };
+  };
+  stock: {
+    pexels: { apiKey: string; configured: boolean };
+    pixabay: { apiKey: string; configured: boolean };
+    freesound: { apiKey: string; configured: boolean };
+  };
+  aiMedia: {
+    openaiImage: { apiBase: string; apiKey: string; configured: boolean; model: string };
+    gemini: {
+      apiBase: string;
+      apiKey: string;
+      configured: boolean;
+      imageModel: string;
+      veoModel: string;
+    };
+    kling: {
+      apiBase: string;
+      apiKey: string;
+      accessKey: string;
+      secretKey: string;
+      configured: boolean;
+      model: string;
+    };
+    seedance: { apiBase: string; apiKey: string; configured: boolean; model: string };
+  };
+}
 
 export function createStudioWebSocket(
   projectId: string,

@@ -1,0 +1,1066 @@
+import React, { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Save,
+  Search,
+  Settings,
+  Sparkles,
+  Wifi,
+  X,
+  XCircle,
+} from "lucide-react";
+import { studioApi, type StudioClientSettings } from "../api";
+
+interface SettingsModalProps {
+  onClose: () => void;
+  onSaved?: () => void;
+}
+
+type TestResult = { ok: boolean; latencyMs: number; message: string };
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }) => {
+  const [tab, setTab] = useState<"tts" | "stock" | "ai">("tts");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [data, setData] = useState<StudioClientSettings | null>(null);
+  const [edgeVoices, setEdgeVoices] = useState<Array<{ id: string; label: string }>>([]);
+  const [testing, setTesting] = useState<Record<string, boolean>>({});
+  const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await studioApi.getSettings();
+        setData(res.settings);
+        setEdgeVoices(res.edgeVoices);
+      } catch (err) {
+        setErrMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const handleSave = async () => {
+    if (!data) return;
+    setSaving(true);
+    setErrMsg(null);
+    setSaveMsg(null);
+    try {
+      const res = await studioApi.saveSettings(data as unknown as Record<string, unknown>);
+      setData(res.settings);
+      setSaveMsg("配置已保存到服务器数据库，所有 Agent 与工作台工具立即生效！");
+      onSaved?.();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async (provider: string) => {
+    if (!data) return;
+    setTesting((t) => ({ ...t, [provider]: true }));
+    try {
+      const res = await studioApi.testSettings(
+        provider,
+        data as unknown as Record<string, unknown>,
+      );
+      setTestResults((r) => ({ ...r, [provider]: res }));
+    } catch (err) {
+      setTestResults((r) => ({
+        ...r,
+        [provider]: {
+          ok: false,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    } finally {
+      setTesting((t) => ({ ...t, [provider]: false }));
+    }
+  };
+
+  const renderStatusBadge = (configured: boolean, alwaysReady?: boolean) => (
+    <span
+      className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+        configured || alwaysReady
+          ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+          : "bg-white/5 opacity-55 border border-white/10"
+      }`}
+    >
+      {alwaysReady ? "免费免 Key" : configured ? "已配置" : "未配置"}
+    </span>
+  );
+
+  const renderTestBtn = (provider: string) => {
+    const busy = testing[provider];
+    const result = testResults[provider];
+    return (
+      <div className="space-y-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleTest(provider)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wifi className="w-3 h-3" />}
+          测试连接
+        </button>
+        {result && (
+          <div
+            className={`text-[11px] flex items-start gap-1.5 px-2.5 py-1.5 rounded-md border ${
+              result.ok
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+            }`}
+          >
+            {result.ok ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            )}
+            <span>
+              {result.message}
+              {result.latencyMs > 0 ? `（${result.latencyMs}ms）` : ""}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const inputStyle = {
+    backgroundColor: "var(--studio-bg)",
+    borderColor: "var(--studio-border)",
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+        style={{
+          backgroundColor: "var(--studio-panel)",
+          borderColor: "var(--studio-border)",
+        }}
+      >
+        {/* Header */}
+        <div
+          className="px-5 py-4 border-b flex items-center justify-between shrink-0"
+          style={{ borderColor: "var(--studio-border)" }}
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-300">
+              <Settings className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="font-bold text-sm">设置中心 · API 密钥与第三方模型配置</h2>
+              <p className="text-[11px] opacity-60">
+                所有配置安全保存在服务器 SQLite 数据库中（支持自定义中转 Base URL，密钥自动脱敏显示）
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg opacity-65 hover:opacity-100 hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Category Tabs */}
+        <div
+          className="px-5 pt-2 border-b flex gap-2 shrink-0"
+          style={{ borderColor: "var(--studio-border)" }}
+        >
+          {(
+            [
+              ["tts", "配音与字幕 (TTS / Whisper)", Mic],
+              ["stock", "免版权素材与音效", Search],
+              ["ai", "AI 生图与生视频", Sparkles],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              className={`px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 border-b-2 transition cursor-pointer ${
+                tab === id
+                  ? "border-indigo-500 text-indigo-300"
+                  : "border-transparent opacity-60 hover:opacity-100"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {loading || !data ? (
+            <div className="py-16 text-center text-xs opacity-60 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              正在加载配置...
+            </div>
+          ) : (
+            <>
+              {tab === "tts" && (
+                <div className="space-y-4">
+                  {/* Default TTS Selector */}
+                  <div
+                    className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold">默认配音引擎</div>
+                      <div className="text-[11px] opacity-60">
+                        Agent 调用 <code className="font-mono">tts_synthesize</code> 未指定引擎时默认使用
+                      </div>
+                    </div>
+                    <select
+                      value={data.tts.defaultProvider}
+                      onChange={(e) =>
+                        setData({
+                          ...data,
+                          tts: {
+                            ...data.tts,
+                            defaultProvider: e.target.value as StudioClientSettings["tts"]["defaultProvider"],
+                          },
+                        })
+                      }
+                      className="rounded-lg px-3 py-1.5 border text-xs font-medium"
+                      style={inputStyle}
+                    >
+                      <option value="edge">Edge-TTS（免费免 Key，原生精准字词时间戳）</option>
+                      <option value="breezeblue">BreezeBlue（Breeze TTS 2 · 声线设计/克隆）</option>
+                      <option value="fish">Fish Audio（高表现力中文配音）</option>
+                      <option value="openai">OpenAI 兼容 TTS</option>
+                    </select>
+                  </div>
+
+                  {/* Edge-TTS */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          Edge-TTS（微软免费语音）
+                          {renderStatusBadge(true, true)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          零门槛开箱即用，自动返回精确到毫秒的字词时间戳，一键驱动同步卡拉OK字幕
+                        </p>
+                      </div>
+                      {renderTestBtn("edge")}
+                    </div>
+                    <div>
+                      <label className="block text-[11px] opacity-70 mb-1">默认中文/英文音色</label>
+                      <select
+                        value={data.tts.edge.defaultVoice}
+                        onChange={(e) =>
+                          setData({
+                            ...data,
+                            tts: { ...data.tts, edge: { ...data.tts.edge, defaultVoice: e.target.value } },
+                          })
+                        }
+                        className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
+                        style={inputStyle}
+                      >
+                        {edgeVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label} ({v.id})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </section>
+
+                  {/* BreezeBlue */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          BreezeBlue（Breeze TTS 2）
+                          {renderStatusBadge(data.tts.breezeblue.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          支持自然语言声线设计（Voice Design）、零样本音色克隆与中文情感提示词（如 [笑]、[叹气]），兼容云端与自建地址
+                        </p>
+                      </div>
+                      {renderTestBtn("breezeblue")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.tts.breezeblue.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                breezeblue: { ...data.tts.breezeblue, apiBase: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="https://api.breeze.blue/v1"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key（xi-api-key）</label>
+                        <input
+                          type="password"
+                          value={data.tts.breezeblue.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                breezeblue: { ...data.tts.breezeblue, apiKey: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="brz_xxxxxxxx"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">默认模型 ID</label>
+                        <input
+                          type="text"
+                          value={data.tts.breezeblue.defaultModel}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                breezeblue: { ...data.tts.breezeblue, defaultModel: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="breeze-tts-2"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">默认 Voice ID（克隆音色可填，留空用声线设计）</label>
+                        <input
+                          type="text"
+                          value={data.tts.breezeblue.defaultVoiceId}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                breezeblue: { ...data.tts.breezeblue, defaultVoiceId: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="可选，如 saved_voice_xxx"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] opacity-70 mb-1">默认声线描述 / 情绪指令（instructions）</label>
+                      <input
+                        type="text"
+                        value={data.tts.breezeblue.defaultInstructions}
+                        onChange={(e) =>
+                          setData({
+                            ...data,
+                            tts: {
+                              ...data.tts,
+                              breezeblue: { ...data.tts.breezeblue, defaultInstructions: e.target.value },
+                            },
+                          })
+                        }
+                        className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
+                        style={inputStyle}
+                      />
+                    </div>
+                  </section>
+
+                  {/* Fish Audio */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          Fish Audio
+                          {renderStatusBadge(data.tts.fish.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          自然拟人中文配音，支持填写 Reference ID 指定克隆音色
+                        </p>
+                      </div>
+                      {renderTestBtn("fish")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.tts.fish.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: { ...data.tts, fish: { ...data.tts.fish, apiBase: e.target.value } },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.tts.fish.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: { ...data.tts, fish: { ...data.tts.fish, apiKey: e.target.value } },
+                            })
+                          }
+                          placeholder="fish_xxxxxxxx"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">默认 Reference ID</label>
+                        <input
+                          type="text"
+                          value={data.tts.fish.defaultReferenceId}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                fish: { ...data.tts.fish, defaultReferenceId: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="可选，音色模型 ID"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">模型版本</label>
+                        <input
+                          type="text"
+                          value={data.tts.fish.defaultModel}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: { ...data.tts, fish: { ...data.tts.fish, defaultModel: e.target.value } },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* OpenAI Compatible TTS + Whisper */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          OpenAI 兼容接口（TTS 配音 + Whisper 人声转字级字幕）
+                          {renderStatusBadge(data.tts.openai.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          可填 OpenAI 官方或任意 One-API / New-API / 硅基流动 / Groq Whisper 中转地址
+                        </p>
+                      </div>
+                      {renderTestBtn("openai")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.tts.openai.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: { ...data.tts, openai: { ...data.tts.openai, apiBase: e.target.value } },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.tts.openai.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: { ...data.tts, openai: { ...data.tts.openai, apiKey: e.target.value } },
+                            })
+                          }
+                          placeholder="sk-xxxxxxxx"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">TTS 模型 / 音色</label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={data.tts.openai.ttsModel}
+                            onChange={(e) =>
+                              setData({
+                                ...data,
+                                tts: { ...data.tts, openai: { ...data.tts.openai, ttsModel: e.target.value } },
+                              })
+                            }
+                            placeholder="gpt-4o-mini-tts"
+                            className="rounded-lg px-2 py-1.5 border text-xs font-mono"
+                            style={inputStyle}
+                          />
+                          <input
+                            type="text"
+                            value={data.tts.openai.ttsVoice}
+                            onChange={(e) =>
+                              setData({
+                                ...data,
+                                tts: { ...data.tts, openai: { ...data.tts.openai, ttsVoice: e.target.value } },
+                              })
+                            }
+                            placeholder="alloy"
+                            className="rounded-lg px-2 py-1.5 border text-xs font-mono"
+                            style={inputStyle}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">Whisper 转写模型</label>
+                        <input
+                          type="text"
+                          value={data.tts.openai.whisperModel}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              tts: {
+                                ...data.tts,
+                                openai: { ...data.tts.openai, whisperModel: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="whisper-1"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {tab === "stock" && (
+                <div className="space-y-4">
+                  {(
+                    [
+                      {
+                        key: "pexels",
+                        title: "Pexels 免费高清视频与图片库",
+                        desc: "完全免费注册即可拿 Key，支持 4K 实拍空镜与高清摄影图",
+                        val: data.stock.pexels.apiKey,
+                        configured: data.stock.pexels.configured,
+                        setVal: (v: string) =>
+                          setData({
+                            ...data,
+                            stock: { ...data.stock, pexels: { ...data.stock.pexels, apiKey: v } },
+                          }),
+                      },
+                      {
+                        key: "pixabay",
+                        title: "Pixabay 免版权素材库",
+                        desc: "补充大量科技感动画、商业空镜与插画照片",
+                        val: data.stock.pixabay.apiKey,
+                        configured: data.stock.pixabay.configured,
+                        setVal: (v: string) =>
+                          setData({
+                            ...data,
+                            stock: { ...data.stock, pixabay: { ...data.stock.pixabay, apiKey: v } },
+                          }),
+                      },
+                      {
+                        key: "freesound",
+                        title: "Freesound 免费音效库（SFX）",
+                        desc: "搜索转场 Whoosh、按键 Click、数据弹出 Chime 等 CC 授权音效并一键导入",
+                        val: data.stock.freesound.apiKey,
+                        configured: data.stock.freesound.configured,
+                        setVal: (v: string) =>
+                          setData({
+                            ...data,
+                            stock: { ...data.stock, freesound: { ...data.stock.freesound, apiKey: v } },
+                          }),
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <section
+                      key={item.key}
+                      className="p-4 rounded-xl border space-y-3"
+                      style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold flex items-center gap-2">
+                            {item.title}
+                            {renderStatusBadge(item.configured)}
+                          </div>
+                          <p className="text-[11px] opacity-60 mt-0.5">{item.desc}</p>
+                        </div>
+                        {renderTestBtn(item.key)}
+                      </div>
+                      <input
+                        type="password"
+                        value={item.val}
+                        onChange={(e) => item.setVal(e.target.value)}
+                        placeholder={`粘贴 ${item.title} API Key`}
+                        className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                        style={inputStyle}
+                      />
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {tab === "ai" && (
+                <div className="space-y-4">
+                  {/* Gemini / Veo */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
+                          Google Gemini 生图 &amp; Veo 生视频
+                          {renderStatusBadge(data.aiMedia.gemini.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          一个 Key 同时驱动 Nano Banana / Gemini 原生生图与 Veo 异步视频生成（支持自定义代理 Base URL）
+                        </p>
+                      </div>
+                      {renderTestBtn("gemini")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.gemini.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                gemini: { ...data.aiMedia.gemini, apiBase: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.aiMedia.gemini.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                gemini: { ...data.aiMedia.gemini, apiKey: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="AIza..."
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">生图模型</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.gemini.imageModel}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                gemini: { ...data.aiMedia.gemini, imageModel: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">Veo 视频模型</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.gemini.veoModel}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                gemini: { ...data.aiMedia.gemini, veoModel: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* OpenAI Compatible Image */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          OpenAI 兼容 AI 生图（GPT Image / FLUX / 中转站）
+                          {renderStatusBadge(data.aiMedia.openaiImage.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          遵循标准 /images/generations 协议，兼容各类国内外生图中转服务
+                        </p>
+                      </div>
+                      {renderTestBtn("openaiImage")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.openaiImage.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                openaiImage: { ...data.aiMedia.openaiImage, apiBase: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.aiMedia.openaiImage.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                openaiImage: { ...data.aiMedia.openaiImage, apiKey: e.target.value },
+                              },
+                            })
+                          }
+                          placeholder="sk-..."
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">默认模型</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.openaiImage.model}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                openaiImage: { ...data.aiMedia.openaiImage, model: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Seedance / Ark */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          Seedance / 火山方舟（即梦视频生成）
+                          {renderStatusBadge(data.aiMedia.seedance.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          自动携带公网 Webhook 回调地址，也支持轮询拉取成片入库
+                        </p>
+                      </div>
+                      {renderTestBtn("seedance")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.seedance.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                seedance: { ...data.aiMedia.seedance, apiBase: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.aiMedia.seedance.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                seedance: { ...data.aiMedia.seedance, apiKey: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">视频模型 / Endpoint ID</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.seedance.model}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                seedance: { ...data.aiMedia.seedance, model: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Kling */}
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          Kling 可灵 AI 视频生成
+                          {renderStatusBadge(data.aiMedia.kling.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-60 mt-0.5">
+                          支持中转 API Key 或官方 AccessKey + SecretKey 自动签名 JWT，支持公网 Webhook 回调
+                        </p>
+                      </div>
+                      {renderTestBtn("kling")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.kling.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                kling: { ...data.aiMedia.kling, apiBase: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">模型名称</label>
+                        <input
+                          type="text"
+                          value={data.aiMedia.kling.model}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                kling: { ...data.aiMedia.kling, model: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">中转 API Key（与下方 AK/SK 二选一）</label>
+                        <input
+                          type="password"
+                          value={data.aiMedia.kling.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              aiMedia: {
+                                ...data.aiMedia,
+                                kling: { ...data.aiMedia.kling, apiKey: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] opacity-70 mb-1">Access Key</label>
+                          <input
+                            type="password"
+                            value={data.aiMedia.kling.accessKey}
+                            onChange={(e) =>
+                              setData({
+                                ...data,
+                                aiMedia: {
+                                  ...data.aiMedia,
+                                  kling: { ...data.aiMedia.kling, accessKey: e.target.value },
+                                },
+                              })
+                            }
+                            className="w-full rounded-lg px-2 py-1.5 border text-xs font-mono"
+                            style={inputStyle}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] opacity-70 mb-1">Secret Key</label>
+                          <input
+                            type="password"
+                            value={data.aiMedia.kling.secretKey}
+                            onChange={(e) =>
+                              setData({
+                                ...data,
+                                aiMedia: {
+                                  ...data.aiMedia,
+                                  kling: { ...data.aiMedia.kling, secretKey: e.target.value },
+                                },
+                              })
+                            }
+                            className="w-full rounded-lg px-2 py-1.5 border text-xs font-mono"
+                            style={inputStyle}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {errMsg && (
+                <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs">
+                  {errMsg}
+                </div>
+              )}
+              {saveMsg && (
+                <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs">
+                  {saveMsg}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div
+          className="px-5 py-3.5 border-t flex items-center justify-between shrink-0"
+          style={{ borderColor: "var(--studio-border)" }}
+        >
+          <span className="text-[11px] opacity-55">
+            提示：留空脱敏密码框会保留已存密钥，不会被覆盖
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="px-3.5 py-1.5 rounded-lg border text-xs hover:bg-white/5 cursor-pointer"
+              style={{ borderColor: "var(--studio-border)" }}
+            >
+              关闭
+            </button>
+            <button
+              disabled={saving || loading}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              保存全部配置
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

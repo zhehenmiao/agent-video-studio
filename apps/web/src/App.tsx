@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Redo2,
+  Settings,
   SkipBack,
   Sun,
   Terminal,
@@ -36,6 +37,7 @@ import { LeftLibraryPanel } from "./components/LeftLibraryPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { ConnectAgentModal, ExportAndQaModal, NewProjectModal } from "./components/Modals";
+import { SettingsModal } from "./components/SettingsModal";
 
 function formatTimecode(frame: number, fps: number): string {
   const totalSec = Math.floor(frame / fps);
@@ -65,6 +67,7 @@ export const App: React.FC = () => {
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [pickingCoords, setPickingCoords] = useState(false);
 
   const playerRef = useRef<PlayerRef>(null);
@@ -444,6 +447,16 @@ export const App: React.FC = () => {
           </div>
 
           <button
+            onClick={() => setShowSettingsModal(true)}
+            title="设置中心（API 密钥与模型配置）"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
+            style={{ borderColor: "var(--studio-border)" }}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">设置中心</span>
+          </button>
+
+          <button
             onClick={() => setShowConnectModal(true)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition cursor-pointer"
           >
@@ -497,6 +510,7 @@ export const App: React.FC = () => {
               currentFrame={currentFrame}
               onApplyOp={handleApplyOp}
               onAssetUploaded={(next) => setProject(next)}
+              onOpenSettings={() => setShowSettingsModal(true)}
             />
 
             {/* Center Video Preview Stage */}
@@ -709,6 +723,13 @@ export const App: React.FC = () => {
         <NewProjectModal
           onCreate={(opts) => void handleCreateProject(opts)}
           onClose={() => setShowNewModal(false)}
+        />
+      )}
+
+      {showSettingsModal && (
+        <SettingsModal
+          onClose={() => setShowSettingsModal(false)}
+          onSaved={() => flashToast("设置中心配置已更新", "info")}
         />
       )}
     </div>

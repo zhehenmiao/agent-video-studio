@@ -22,6 +22,20 @@ import { RealtimeHub } from "./hub.js";
 import { RenderQueue } from "./render-queue.js";
 import { createStudioMcpServer } from "./mcp.js";
 import { generateSkillMarkdown } from "./skill-template.js";
+import { SettingsManager, type SettingsTestProviderId } from "./settings.js";
+import {
+  RECOMMENDED_EDGE_VOICES,
+  runTranscribeAsset,
+  runTtsSynthesize,
+} from "./tools/tts.js";
+import { runCaptureWebpage } from "./tools/capture.js";
+import { searchSfxFreesound, searchStockMedia } from "./tools/stock.js";
+import {
+  handleAiMediaWebhook,
+  pollAiMediaTask,
+  runGenerateAiImage,
+  runGenerateAiVideo,
+} from "./tools/ai-media.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -48,6 +62,7 @@ async function main() {
   const store = new StudioStore();
   const hub = new RealtimeHub();
   const renderQueue = new RenderQueue(store, hub);
+  const settings = new SettingsManager(store);
 
   const importUrlAsset = async (
     projectId: string,
@@ -97,8 +112,9 @@ async function main() {
       urlPath.startsWith("/api/v1/") || urlPath === "/mcp";
     if (!protectedRoute) return;
 
-    // Allow browser info bootstrap without exposing project data
+    // Allow browser info bootstrap & signed external AI webhooks without Bearer token
     if (urlPath === "/api/v1/server-info") return;
+    if (urlPath.startsWith("/api/v1/webhooks/")) return;
 
     const header = request.headers.authorization || "";
     const queryToken = (request.query as Record<string, string | undefined>)?.token;
@@ -180,6 +196,7 @@ async function main() {
       store,
       hub,
       renderQueue,
+      settings,
       importUrlAsset,
     });
     const transport = new StreamableHTTPServerTransport({
@@ -439,6 +456,266 @@ async function main() {
       return reply.code(201).send({ asset });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ── Provider Settings Center (SQLite + .env fallback) ───────────────────
+  app.get("/api/v1/settings", async () => ({
+    settings: settings.getSanitizedForClient(),
+    edgeVoices: RECOMMENDED_EDGE_VOICES,
+  }));
+
+  app.put("/api/v1/settings", async (request) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    settings.update(body);
+    return { settings: settings.getSanitizedForClient() };
+  });
+
+  app.post("/api/v1/settings/test", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      provider?: SettingsTestProviderId;
+      overrides?: Record<string, unknown>;
+    };
+    if (!body.provider) {
+      return reply.code(400).send({ error: "请指定要测试的服务商 provider" });
+    }
+    const result = await settings.testConnection(body.provider, body.overrides);
+    return result;
+  });
+
+  // ── Media & AI Production Tools (TTS / ASR / Capture / Stock / AI) ──────
+  app.post("/api/v1/projects/:id/tools/tts", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await runTtsSynthesize(
+        { store, hub, settings },
+        {
+          projectId: id,
+          text: String(body.text ?? ""),
+          provider: body.provider as "edge" | "breezeblue" | "fish" | "openai" | undefined,
+          voice: typeof body.voice === "string" ? body.voice : undefined,
+          rate: typeof body.rate === "string" ? body.rate : undefined,
+          pitch: typeof body.pitch === "string" ? body.pitch : undefined,
+          instructions: typeof body.instructions === "string" ? body.instructions : undefined,
+          model: typeof body.model === "string" ? body.model : undefined,
+          referenceId: typeof body.referenceId === "string" ? body.referenceId : undefined,
+          guidanceScale: typeof body.guidanceScale === "number" ? body.guidanceScale : undefined,
+          name: typeof body.name === "string" ? body.name : undefined,
+          updateCaptions: body.updateCaptions !== false,
+          addToTimeline: body.addToTimeline !== false,
+          startFrame: typeof body.startFrame === "number" ? body.startFrame : 0,
+          actor,
+        },
+      );
+      return reply.code(201).send(result);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/tools/transcribe", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as {
+      assetId?: string;
+      language?: string;
+      updateCaptions?: boolean;
+    };
+    if (!body.assetId) return reply.code(400).send({ error: "请提供需要转写的音频素材 assetId" });
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await runTranscribeAsset(
+        { store, hub, settings },
+        {
+          projectId: id,
+          assetId: body.assetId,
+          language: body.language,
+          updateCaptions: body.updateCaptions !== false,
+          actor,
+        },
+      );
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/tools/capture-webpage", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as {
+      url?: string;
+      viewportWidth?: number;
+      viewportHeight?: number;
+      deviceScaleFactor?: number;
+      fullPage?: boolean;
+      waitMs?: number;
+      selectors?: string[];
+      name?: string;
+    };
+    if (!body.url) return reply.code(400).send({ error: "请提供要截图的网页地址 url" });
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await runCaptureWebpage(
+        { store, hub },
+        {
+          projectId: id,
+          url: body.url,
+          viewportWidth: body.viewportWidth,
+          viewportHeight: body.viewportHeight,
+          deviceScaleFactor: body.deviceScaleFactor,
+          fullPage: body.fullPage,
+          waitMs: body.waitMs,
+          selectors: body.selectors,
+          name: body.name,
+          actor,
+        },
+      );
+      return reply.code(201).send(result);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/tools/stock/search", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      query?: string;
+      kind?: "image" | "video";
+      provider?: "auto" | "pexels" | "pixabay";
+      orientation?: "landscape" | "portrait" | "square";
+      limit?: number;
+    };
+    try {
+      const result = await searchStockMedia(settings, {
+        query: body.query ?? "",
+        kind: body.kind,
+        provider: body.provider,
+        orientation: body.orientation,
+        limit: body.limit,
+      });
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/tools/sfx/search", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      query?: string;
+      limit?: number;
+      maxDurationSec?: number;
+    };
+    try {
+      const result = await searchSfxFreesound(settings, {
+        query: body.query ?? "",
+        limit: body.limit,
+        maxDurationSec: body.maxDurationSec,
+      });
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/tools/ai-image", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as {
+      prompt?: string;
+      provider?: "auto" | "openai" | "gemini";
+      size?: string;
+      aspectRatio?: string;
+      model?: string;
+      name?: string;
+    };
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await runGenerateAiImage(
+        { store, hub, settings },
+        {
+          projectId: id,
+          prompt: body.prompt ?? "",
+          provider: body.provider,
+          size: body.size,
+          aspectRatio: body.aspectRatio,
+          model: body.model,
+          name: body.name,
+          actor,
+        },
+      );
+      return reply.code(201).send(result);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/tools/ai-video", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as {
+      prompt?: string;
+      provider?: "auto" | "veo" | "kling" | "seedance";
+      aspectRatio?: "16:9" | "9:16" | "1:1";
+      durationSec?: number;
+      imageUrl?: string;
+      model?: string;
+    };
+    const proto =
+      (request.headers["x-forwarded-proto"] as string) || request.protocol || "http";
+    const host =
+      (request.headers["x-forwarded-host"] as string) || request.headers.host;
+    const inferredBase =
+      process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await runGenerateAiVideo(
+        { store, hub, settings },
+        {
+          projectId: id,
+          prompt: body.prompt ?? "",
+          provider: body.provider,
+          aspectRatio: body.aspectRatio,
+          durationSec: body.durationSec,
+          imageUrl: body.imageUrl,
+          model: body.model,
+          publicBaseUrl: inferredBase,
+          actor,
+        },
+      );
+      return reply.code(202).send(result);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/v1/projects/:id/ai-media-tasks", async (request) => {
+    const { id } = request.params as { id: string };
+    return { tasks: store.listAiMediaTasks(id, 30) };
+  });
+
+  app.get("/api/v1/ai-media-tasks/:taskId", async (request, reply) => {
+    const { taskId } = request.params as { taskId: string };
+    const q = request.query as { poll?: string };
+    try {
+      const task =
+        q.poll === "1" || q.poll === "true"
+          ? await pollAiMediaTask({ store, hub, settings }, taskId)
+          : store.getAiMediaTask(taskId);
+      if (!task) return reply.code(404).send({ error: "AI 任务不存在" });
+      return { task };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/webhooks/ai-media/:taskId", async (request, reply) => {
+    const { taskId } = request.params as { taskId: string };
+    const q = request.query as { secret?: string };
+    const payload = (request.body ?? {}) as Record<string, unknown>;
+    try {
+      const task = await handleAiMediaWebhook({ store, hub }, taskId, q.secret, payload);
+      return { ok: true, task };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return reply.code(msg.includes("签名") ? 403 : 400).send({ error: msg });
     }
   });
 

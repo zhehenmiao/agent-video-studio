@@ -9,6 +9,7 @@ import {
   Music,
   Plus,
   Search,
+  Sparkles,
   Upload,
   User,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
   type TimelineProject,
 } from "@studio/schema";
 import { studioApi } from "../api";
+import { MediaToolsPanel } from "./MediaToolsPanel";
 
 interface LeftLibraryPanelProps {
   project: TimelineProject;
@@ -29,6 +31,7 @@ interface LeftLibraryPanelProps {
   currentFrame: number;
   onApplyOp: (op: TimelineOperation, toolName?: string) => void;
   onAssetUploaded: (project: TimelineProject) => void;
+  onOpenSettings: () => void;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -56,6 +59,11 @@ const TOOL_LABELS: Record<string, string> = {
   clip_update: "Agent 修改片段",
   timeline_batch_apply: "Agent 批量编排",
   project_update_meta: "Agent 更新工程",
+  tts_synthesize: "AI 配音与字幕",
+  caption_transcribe_asset: "Whisper 字幕转写",
+  capture_webpage: "网页 2× 截图",
+  ai_generate_image: "AI 生图",
+  ai_generate_video: "AI 生视频",
 };
 
 const CATEGORIES: Array<{ id: "all" | CardCategory; label: string }> = [
@@ -126,8 +134,9 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
   currentFrame,
   onApplyOp,
   onAssetUploaded,
+  onOpenSettings,
 }) => {
-  const [tab, setTab] = useState<"cards" | "assets" | "log">("cards");
+  const [tab, setTab] = useState<"cards" | "assets" | "tools" | "log">("cards");
   const [cat, setCat] = useState<"all" | CardCategory>("all");
   const [query, setQuery] = useState("");
   const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -237,14 +246,15 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
     >
       {/* Tabs */}
       <div
-        className="grid grid-cols-3 border-b text-[11px] font-medium"
+        className="grid grid-cols-4 border-b text-[11px] font-medium"
         style={{ borderColor: "var(--studio-border)" }}
       >
         {(
           [
             ["cards", "动效卡", Layers],
-            ["assets", `素材 (${assets.length})`, Film],
-            ["log", "操作日志", History],
+            ["assets", `素材(${assets.length})`, Film],
+            ["tools", "AI工具", Sparkles],
+            ["log", "日志", History],
           ] as const
         ).map(([id, label, Icon]) => {
           const active = tab === id;
@@ -252,13 +262,13 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
             <button
               key={id}
               onClick={() => setTab(id)}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
                 active
                   ? "border-indigo-500 text-indigo-400"
                   : "border-transparent opacity-60 hover:opacity-100"
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3 h-3" />
               {label}
             </button>
           );
@@ -430,6 +440,16 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* AI Production Tools tab */}
+      {tab === "tools" && (
+        <MediaToolsPanel
+          project={project}
+          currentFrame={currentFrame}
+          onProjectUpdated={onAssetUploaded}
+          onOpenSettings={onOpenSettings}
+        />
       )}
 
       {/* Activity / History log tab */}

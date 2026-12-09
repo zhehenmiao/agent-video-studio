@@ -48,9 +48,12 @@ ${cardsTable}
 
 - **Projects**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`
 - **Catalog**: \`catalog_list_cards\`, \`catalog_get_card_schema\`
-- **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`
+- **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`clip_split\`, \`clip_duplicate\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`
 - **History**: \`history_list\`, \`history_undo\`, \`history_redo\`
 - **Assets**: \`asset_list\`, \`asset_import_url\`
+- **TTS & Captions**: \`tts_synthesize\` (Edge-TTS free default / BreezeBlue Breeze TTS 2 / Fish Audio / OpenAI TTS + word-level captions), \`caption_transcribe_asset\` (Whisper word timestamps)
+- **Web Capture & Stock**: \`capture_webpage\` (2x Chromium screenshot + exact CSS selector % bounding boxes), \`stock_search_media\` (Pexels / Pixabay), \`sfx_search\` (Freesound)
+- **AI Generation**: \`ai_generate_image\` (Gemini / OpenAI Image), \`ai_generate_video\` (Veo / Kling / Seedance async + Webhook), \`ai_media_task_status\`
 - **Visual QA & Export**: \`qa_render_still\`, \`qa_render_contact_sheet\`, \`render_mp4\`, \`render_status\`
 
 ## Quick REST Fallback (curl)
