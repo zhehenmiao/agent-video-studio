@@ -931,7 +931,10 @@ export async function runBuiltInDirectorChat(
   let finalText = "";
   const endpoint = `${llmCfg.apiBase.replace(/\/$/, "")}/chat/completions`;
   const maxSteps = llmCfg.maxSteps || 12;
+  const configuredEffort = llmCfg.reasoningEffort || "";
   let visionDisabled = false;
+  let thinkingParamDisabled = false;
+  let reasoningParamDisabled = false;
 
   const stripVisionImages = (msgs: Array<Record<string, unknown>>) => {
     for (const m of msgs) {
@@ -950,33 +953,81 @@ export async function runBuiltInDirectorChat(
       text: step === 0 ? `正在结合「${fusedSkill.workflowName}」融合手册思考方案...` : `第 ${step + 1} 轮编排执行中...`,
     });
 
-    const callModel = () =>
-      fetch(endpoint, {
+    const callModel = () => {
+      const reqBody: Record<string, unknown> = {
+        model: llmCfg.model || "gpt-4o",
+        messages,
+        tools: DIRECTOR_TOOLS,
+        tool_choice: "auto",
+        temperature: 0.4,
+      };
+      if (!reasoningParamDisabled && configuredEffort) {
+        if (configuredEffort === "off") {
+          if (!thinkingParamDisabled) {
+            reqBody.thinking = { type: "disabled" };
+          }
+        } else {
+          if (!thinkingParamDisabled) {
+            reqBody.thinking = { type: "enabled" };
+          }
+          reqBody.reasoning_effort = configuredEffort;
+        }
+      }
+      const timeoutMs =
+        configuredEffort === "high" || configuredEffort === "max" ? 240_000 : 120_000;
+      return fetch(endpoint, {
         method: "POST",
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${llmCfg.apiKey}`,
         },
-        body: JSON.stringify({
-          model: llmCfg.model || "gpt-4o",
-          messages,
-          tools: DIRECTOR_TOOLS,
-          tool_choice: "auto",
-          temperature: 0.4,
-        }),
+        body: JSON.stringify(reqBody),
       });
+    };
 
     let res = await callModel();
-    // Graceful downgrade if current LLM does not support multimodal image_url (e.g. text-only DeepSeek)
-    if (!res.ok && (res.status === 400 || res.status === 422) && !visionDisabled && messages.some((m) => Array.isArray(m.content))) {
-      visionDisabled = true;
-      stripVisionImages(messages);
-      params.emit({
-        type: "status",
-        text: "当前模型暂不支持多模态看图，已自动降级为代码护栏校验继续执行...",
-      });
-      res = await callModel();
+    // Smart 400/422 graceful downgrades (vision image_url vs thinking/reasoning_effort without stepping on each other)
+    if (!res.ok && (res.status === 400 || res.status === 422)) {
+      const hasVisionMsg = !visionDisabled && messages.some((m) => Array.isArray(m.content));
+      const peekErr = await res.clone().text().catch(() => "");
+      const looksLikeVisionErr =
+        hasVisionMsg && /image|vision|multimodal|content.*string|unknown.*part/i.test(peekErr);
+
+      if (looksLikeVisionErr) {
+        visionDisabled = true;
+        stripVisionImages(messages);
+        params.emit({
+          type: "status",
+          text: "当前模型暂不支持多模态看图，已自动降级为代码护栏校验继续执行...",
+        });
+        res = await callModel();
+      }
+
+      if (!res.ok && (res.status === 400 || res.status === 422) && configuredEffort && !reasoningParamDisabled) {
+        if (!thinkingParamDisabled && configuredEffort !== "off") {
+          thinkingParamDisabled = true;
+          res = await callModel();
+        }
+        if (!res.ok && (res.status === 400 || res.status === 422)) {
+          reasoningParamDisabled = true;
+          params.emit({
+            type: "status",
+            text: "当前模型接口不支持思考强度参数，已自动按默认模式继续...",
+          });
+          res = await callModel();
+        }
+      }
+
+      if (!res.ok && (res.status === 400 || res.status === 422) && !visionDisabled && messages.some((m) => Array.isArray(m.content))) {
+        visionDisabled = true;
+        stripVisionImages(messages);
+        params.emit({
+          type: "status",
+          text: "当前模型暂不支持多模态看图，已自动降级为代码护栏校验继续执行...",
+        });
+        res = await callModel();
+      }
     }
 
     if (!res.ok) {
@@ -989,6 +1040,7 @@ export async function runBuiltInDirectorChat(
         message?: {
           role?: string;
           content?: string | null;
+          reasoning_content?: string | null;
           tool_calls?: Array<{
             id: string;
             type: string;
@@ -1010,6 +1062,7 @@ export async function runBuiltInDirectorChat(
     messages.push({
       role: "assistant",
       content: msg.content ?? "",
+      ...(msg.reasoning_content ? { reasoning_content: msg.reasoning_content } : {}),
       tool_calls: toolCalls,
     });
 

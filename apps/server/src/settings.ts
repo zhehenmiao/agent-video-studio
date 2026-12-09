@@ -15,12 +15,17 @@ export type SettingsTestProviderId =
   | "seedance"
   | "director";
 
+export type ReasoningEffortLevel = "" | "off" | "low" | "medium" | "high" | "max";
+
+const VALID_REASONING_EFFORTS = new Set<string>(["", "off", "low", "medium", "high", "max"]);
+
 export interface StudioProviderSettings {
   director: {
     apiBase: string;
     apiKey: string;
     model: string;
     maxSteps: number;
+    reasoningEffort: ReasoningEffortLevel;
   };
   tts: {
     defaultProvider: TtsProviderId;
@@ -100,6 +105,9 @@ export function getEnvDefaultSettings(): StudioProviderSettings {
       apiKey: envStr("DIRECTOR_LLM_API_KEY", envStr("OPENAI_API_KEY")),
       model: envStr("DIRECTOR_LLM_MODEL", "gpt-4o"),
       maxSteps: Math.max(3, Math.min(25, Number(process.env.DIRECTOR_LLM_MAX_STEPS || 12))),
+      reasoningEffort: (VALID_REASONING_EFFORTS.has(envStr("DIRECTOR_LLM_REASONING_EFFORT"))
+        ? envStr("DIRECTOR_LLM_REASONING_EFFORT")
+        : "") as ReasoningEffortLevel,
     },
     tts: {
       defaultProvider: (envStr("DEFAULT_TTS_PROVIDER", "edge") as TtsProviderId) || "edge",
@@ -206,6 +214,9 @@ function deepMergeSettings(
   if (typeof pDir.maxSteps === "number" && Number.isFinite(pDir.maxSteps)) {
     next.director.maxSteps = Math.max(3, Math.min(25, Math.round(pDir.maxSteps)));
   }
+  if (typeof pDir.reasoningEffort === "string" && VALID_REASONING_EFFORTS.has(pDir.reasoningEffort)) {
+    next.director.reasoningEffort = pDir.reasoningEffort as ReasoningEffortLevel;
+  }
 
   const pTts = (patch.tts ?? {}) as Record<string, unknown>;
   if (typeof pTts.defaultProvider === "string") {
@@ -300,6 +311,7 @@ export class SettingsManager {
         configured: Boolean(s.director.apiKey),
         model: s.director.model,
         maxSteps: s.director.maxSteps,
+        reasoningEffort: s.director.reasoningEffort,
       },
       tts: {
         defaultProvider: s.tts.defaultProvider,

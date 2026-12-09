@@ -793,6 +793,8 @@ export interface AiMediaTask {
   updatedAt: string;
 }
 
+export type ReasoningEffortLevel = "" | "off" | "low" | "medium" | "high" | "max";
+
 export interface StudioClientSettings {
   director: {
     apiBase: string;
@@ -800,6 +802,7 @@ export interface StudioClientSettings {
     configured: boolean;
     model: string;
     maxSteps: number;
+    reasoningEffort: ReasoningEffortLevel;
   };
   tts: {
     defaultProvider: "edge" | "breezeblue" | "fish" | "openai";

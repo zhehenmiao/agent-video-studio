@@ -303,6 +303,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                           style={inputStyle}
                         />
                       </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] opacity-70 mb-1">
+                          思考强度（透传 thinking + reasoning_effort，适配 DeepSeek V4 Pro / 推理模型）
+                        </label>
+                        <select
+                          value={data.director.reasoningEffort ?? ""}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              director: {
+                                ...data.director,
+                                reasoningEffort: e.target.value as "" | "off" | "low" | "medium" | "high" | "max",
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
+                          style={inputStyle}
+                        >
+                          <option value="">默认（不额外传参，由模型自动决定）</option>
+                          <option value="off">关闭思考（disabled · 极速直出）</option>
+                          <option value="low">轻度思考（low · 速度优先）</option>
+                          <option value="medium">中度思考（medium · 均衡）</option>
+                          <option value="high">深度思考（high · 复杂分镜/动效推荐）</option>
+                          <option value="max">极限思考（max · 最强推理）</option>
+                        </select>
+                      </div>
                     </div>
                   </section>
                 </div>
