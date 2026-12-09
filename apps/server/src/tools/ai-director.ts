@@ -1,9 +1,9 @@
+import fs from "node:fs";
 import {
-  CARD_CATALOG,
-  getCardDefinition,
+  AudioTrackItemSchema,
+  createHyperframesStarter,
   getWorkflowDefinition,
   TimelineOperation,
-  TimelineOperationSchema,
   type TimelineProject,
 } from "@studio/schema";
 import { config } from "../config.js";
@@ -16,6 +16,11 @@ import { runTtsSynthesize } from "./tts.js";
 import { runCaptureWebpage } from "./capture.js";
 import { searchSfxFreesound, searchStockMedia } from "./stock.js";
 import { pollAiMediaTask, runGenerateAiImage, runGenerateAiVideo } from "./ai-media.js";
+import {
+  lintHyperframesComposition,
+  runHyperframesRuntimeAudit,
+} from "./hyperframes-engine.js";
+import { extractAudioBeats } from "./ffmpeg-audio.js";
 
 export interface DirectorDeps {
   store: StudioStore;
@@ -61,29 +66,94 @@ const DIRECTOR_TOOLS = [
   {
     type: "function",
     function: {
-      name: "catalog_list_cards",
-      description: "List all 30 built-in motion cards (including custom-tsx-card for live React/Remotion TSX coding).",
-      parameters: { type: "object", properties: { category: { type: "string" } } },
+      name: "composition_get",
+      description: "Read the current HyperFrames HTML/CSS/GSAP source code, lint report, FFmpeg audio tracks, beats, and assets.",
+      parameters: { type: "object", properties: {} },
     },
   },
   {
     type: "function",
     function: {
-      name: "catalog_get_card_schema",
-      description: "Get exact props schema and defaultProps for a specific motion card before adding/editing it.",
+      name: "composition_set",
+      description:
+        "Write/update the HyperFrames HTML, CSS, and paused GSAP timeline script. Automatically runs Guardrail #1 static contract lint + headless Chromium runtime audit. If ok === false, you MUST fix every error using the Fix hints and call composition_set again before replying to the user!",
       parameters: {
         type: "object",
-        properties: { cardId: { type: "string" } },
-        required: ["cardId"],
+        properties: {
+          html: { type: "string", description: "Inner HTML for the HyperFrames root stage using .clip[data-start][data-duration] sections and asset://<assetId> refs." },
+          css: { type: "string", description: "Pure deterministic CSS (NO @keyframes, NO transition)." },
+          script: { type: "string", description: "GSAP timeline script: create const tl = gsap.timeline({ paused: true }); register window.__timelines['main'] = tl; NO setTimeout/setInterval/requestAnimationFrame/Math.random/repeat:-1." },
+        },
+        required: ["html", "css", "script"],
       },
     },
   },
   {
     type: "function",
     function: {
-      name: "project_get",
-      description: "Read the latest state of the current video project (tracks, clips, assets, captions, markers, workflow).",
-      parameters: { type: "object", properties: {} },
+      name: "project_update_meta",
+      description: "Update video resolution (1920x1080 / 2560x1440 / 3840x2160 / 1080x1920), fps (30/60), or total durationInFrames.",
+      parameters: {
+        type: "object",
+        properties: {
+          width: { type: "number" },
+          height: { type: "number" },
+          fps: { type: "number" },
+          durationInFrames: { type: "number" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audio_upsert",
+      description: "Add or update an independent FFmpeg audio track (voice, bgm, or sfx) mixed cleanly with >=30ms anti-pop fades and -14 LUFS loudness normalization on export.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          kind: { type: "string", enum: ["voice", "bgm", "sfx"] },
+          assetId: { type: "string" },
+          startSec: { type: "number" },
+          trimStartSec: { type: "number" },
+          durationSec: { type: "number" },
+          volume: { type: "number" },
+          fadeInSec: { type: "number" },
+          fadeOutSec: { type: "number" },
+          muted: { type: "boolean" },
+        },
+        required: ["id", "name", "kind", "assetId", "startSec"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audio_delete",
+      description: "Remove an independent FFmpeg audio track by id.",
+      parameters: {
+        type: "object",
+        properties: { audioTrackId: { type: "string" } },
+        required: ["audioTrackId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audio_extract_beats",
+      description: "Extract musical beat timestamps (in seconds) from an uploaded BGM audio asset using FFmpeg PCM onset detection and save into window.__beats.",
+      parameters: {
+        type: "object",
+        properties: {
+          assetId: { type: "string" },
+          minIntervalSec: { type: "number" },
+          maxBeats: { type: "number" },
+        },
+        required: ["assetId"],
+      },
     },
   },
   {
@@ -98,24 +168,6 @@ const DIRECTOR_TOOLS = [
           status: { type: "string", enum: ["pending", "in_progress", "done", "skipped"] },
           brief: { type: "string" },
         },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "timeline_apply",
-      description:
-        "Apply one or a batch of atomic timeline operations (clip.add, clip.update, clip.delete, clip.split, clip.duplicate, track.upsert, project.updateMeta, markers.set, captions.set). For custom Remotion TSX animations, use clip.add with kind='motion-card', cardId='custom-tsx-card', props={ code, customData, preloadAssetIds }.",
-      parameters: {
-        type: "object",
-        properties: {
-          operation: {
-            type: "object",
-            description: "Single TimelineOperation or { type: 'batch', operations: [...] }",
-          },
-        },
-        required: ["operation"],
       },
     },
   },
@@ -292,24 +344,11 @@ const DIRECTOR_TOOLS = [
 
 function summarizeProjectForDirector(project: TimelineProject): string {
   const wf = getWorkflowDefinition(project.workflow?.workflowId);
-  const tracksSummary = project.tracks.map((t) => ({
-    id: t.id,
-    name: t.name,
-    type: t.type,
-    locked: t.locked,
-    clips: t.clips.map((c) => ({
-      id: c.id,
-      name: c.name,
-      kind: c.kind,
-      cardId: c.cardId,
-      assetId: c.assetId,
-      fromFrame: c.fromFrame,
-      durationInFrames: c.durationInFrames,
-      locked: c.locked,
-    })),
-  }));
+  const comp =
+    project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
   const assetsSummary = Object.values(project.assets).map((a) => ({
     id: a.id,
+    assetRef: `asset://${a.id}`,
     name: a.name,
     kind: a.kind,
     durationSec: a.durationSec,
@@ -326,6 +365,7 @@ function summarizeProjectForDirector(project: TimelineProject): string {
         height: project.meta.height,
         fps: project.meta.fps,
         durationInFrames: project.meta.durationInFrames,
+        durationSec: Number((project.meta.durationInFrames / Math.max(1, project.meta.fps)).toFixed(2)),
       },
       workflow: {
         id: wf.id,
@@ -333,10 +373,16 @@ function summarizeProjectForDirector(project: TimelineProject): string {
         brief: project.workflow?.brief ?? "",
         steps: project.workflow?.steps ?? {},
       },
-      tracks: tracksSummary,
+      compositionSummary: {
+        htmlChars: comp.html.length,
+        cssChars: comp.css.length,
+        scriptChars: comp.script.length,
+        lastLint: comp.lastLint ?? null,
+      },
+      audioTracks: project.audioTracks ?? [],
+      beats: (project.beats ?? []).slice(0, 40),
       assets: assetsSummary,
       captionCount: project.captions.length,
-      markerCount: project.markers.length,
     },
     null,
     2,
@@ -376,28 +422,112 @@ async function executeDirectorTool(
       if (!mod || !mod.enabled) throw new Error(`Skill "${rawArgs.slug}" 不存在或已停用`);
       return { skill: mod };
     }
-    case "catalog_list_cards": {
-      const cat = typeof rawArgs.category === "string" ? rawArgs.category : "";
-      const cards = cat ? CARD_CATALOG.filter((c) => c.category === cat) : CARD_CATALOG;
+    case "composition_get": {
+      const p = deps.store.getProject(projectId);
+      if (!p) throw new Error("工程不存在");
+      const comp =
+        p.composition ?? createHyperframesStarter(p.workflow?.workflowId ?? "product-promo");
       return {
-        cards: cards.map((c) => ({
-          id: c.id,
-          name: c.name,
-          category: c.category,
-          recommendedDurationSec: c.recommendedDurationSec,
-          description: c.description,
+        meta: p.meta,
+        composition: comp,
+        audioTracks: p.audioTracks ?? [],
+        beats: p.beats ?? [],
+        assets: Object.values(p.assets).map((a) => ({
+          id: a.id,
+          assetRef: `asset://${a.id}`,
+          name: a.name,
+          kind: a.kind,
+          durationSec: a.durationSec,
         })),
       };
     }
-    case "catalog_get_card_schema": {
-      const card = getCardDefinition(String(rawArgs.cardId ?? ""));
-      if (!card) throw new Error(`动效卡 "${rawArgs.cardId}" 不存在`);
-      return { card };
+    case "composition_set": {
+      const html = String(rawArgs.html ?? "");
+      const css = String(rawArgs.css ?? "");
+      const script = String(rawArgs.script ?? "");
+      const lint = lintHyperframesComposition({ html, css, script });
+      const applied = deps.store.applyOperation(
+        projectId,
+        { type: "composition.set", html, css, script, lastLint: lint },
+        "agent",
+        "composition_set",
+      );
+      deps.hub.broadcastProject(applied.project, applied.entry);
+
+      let runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null =
+        null;
+      if (lint.ok) {
+        const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${projectId}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+        runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project);
+        if (!runtimeAudit.ok) {
+          lint.ok = false;
+          lint.errors.push(...runtimeAudit.runtimeErrors.map((e) => `运行时异常: ${e}`));
+          const updated = deps.store.applyOperation(
+            projectId,
+            { type: "composition.set", html, css, script, lastLint: lint },
+            "system",
+            "composition_audit",
+          );
+          deps.hub.broadcastProject(updated.project, updated.entry);
+        }
+      }
+
+      const passed = lint.ok && (!runtimeAudit || runtimeAudit.ok);
+      return {
+        ok: passed,
+        version: applied.project.version,
+        lint,
+        runtimeAudit,
+        instruction: passed
+          ? "护栏 #1 校验与无头浏览器运行审计全部通过！可直接汇报或触发审片拼图/导出。"
+          : "护栏 #1 未通过！请立即根据上面的 errors 和 Fix 提示修复代码并重新调用 composition_set，切勿把坏画面留给用户。",
+      };
     }
-    case "project_get": {
+    case "project_update_meta": {
+      return applyOp(
+        {
+          type: "project.updateMeta",
+          meta: {
+            ...(typeof rawArgs.width === "number" ? { width: Math.round(rawArgs.width) } : {}),
+            ...(typeof rawArgs.height === "number" ? { height: Math.round(rawArgs.height) } : {}),
+            ...(typeof rawArgs.fps === "number" ? { fps: Math.round(rawArgs.fps) } : {}),
+            ...(typeof rawArgs.durationInFrames === "number"
+              ? { durationInFrames: Math.round(rawArgs.durationInFrames) }
+              : {}),
+          },
+        },
+        "project_update_meta",
+      );
+    }
+    case "audio_upsert": {
+      const track = AudioTrackItemSchema.parse(rawArgs);
+      return applyOp({ type: "audio.upsert", track }, "audio_upsert");
+    }
+    case "audio_delete": {
+      return applyOp(
+        { type: "audio.delete", audioTrackId: String(rawArgs.audioTrackId ?? "") },
+        "audio_delete",
+      );
+    }
+    case "audio_extract_beats": {
       const p = deps.store.getProject(projectId);
       if (!p) throw new Error("工程不存在");
-      return JSON.parse(summarizeProjectForDirector(p));
+      const assetId = String(rawArgs.assetId ?? "");
+      const asset = p.assets[assetId];
+      if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+        throw new Error(`未找到音频素材 "${assetId}"`);
+      }
+      const extracted = await extractAudioBeats(asset.localPath, {
+        minIntervalSec: typeof rawArgs.minIntervalSec === "number" ? rawArgs.minIntervalSec : undefined,
+        maxBeats: typeof rawArgs.maxBeats === "number" ? rawArgs.maxBeats : undefined,
+      });
+      applyOp({ type: "beats.set", beats: extracted.beats }, "audio_extract_beats");
+      return {
+        estimatedBpm: extracted.estimatedBpm,
+        durationSec: extracted.durationSec,
+        beatCount: extracted.beats.length,
+        beats: extracted.beats,
+      };
     }
     case "workflow_update_step": {
       const stepId = typeof rawArgs.stepId === "string" ? rawArgs.stepId : undefined;
@@ -412,10 +542,6 @@ async function executeDirectorTool(
         },
         "workflow_update_step",
       );
-    }
-    case "timeline_apply": {
-      const parsed = TimelineOperationSchema.parse(rawArgs.operation);
-      return applyOp(parsed, parsed.type === "batch" ? "timeline_batch_apply" : parsed.type.replace(".", "_"));
     }
     case "tts_synthesize": {
       const res = await runTtsSynthesize(
@@ -576,13 +702,12 @@ export async function runBuiltInDirectorChat(
   const fusedSkill = compileMergedWorkflowSkill(deps.store, wfId, baseUrl, false);
 
   const systemPrompt = [
-    `你是「Agent 视频制作台」的网页内置全自动 AI 视频导演与 Remotion TSX 动效工程师。请始终用简洁清晰的简体中文回复用户。`,
-    `你拥有直接操控当前工程时间轴、调用配音/网页2x截图/免版权素材/AI生图/AI生视频/审片/剪映导出工具、以及通过 custom-tsx-card 直接编写标准 React/Remotion TSX 动效代码的全部权限。`,
-    `重要原则：`,
-    `1. 优先批量调用 timeline_apply({ operation: { type: "batch", operations: [...] } }) 一次性编排镜头，减少碎片历史。`,
-    `2. 当需要定制高级动效或内置卡片无法表达时，大胆使用 cardId="custom-tsx-card" 直接编写标准 Remotion TSX（直接用注入的 spring/interpolate/Easing/Icons/globalFrame/beatIntensity/theme/rand/assetUrl，无需 import，严禁 @keyframes/transition/Math.random）。`,
-    `3. 严禁修改或绕过用户已锁定的轨道或片段（locked: true）。`,
-    `4. 推进工作流每一步时调用 workflow_update_step 更新进度条。`,
+    `你是「Agent 视频导演台 v2.0」的网页内置全自动 AI 视频导演与 HyperFrames 动效工程师。用户不懂剪辑也不懂代码，请始终用通俗、简洁的简体中文回复，绝不让用户手改代码！`,
+    `你的底座是纯 HyperFrames（HTML + CSS + 暂停态 GSAP Timeline），写完即预览、原生 1080p/2K/4K 渲染，且内置三大「防翻车护栏」：`,
+    `1. 【护栏 #1 自动质检自修闭环】：修改画面前先调用 composition_get 查看当前源码与素材引用（asset://<id>），再用 composition_set 提交完整 HTML/CSS/GSAP。系统会自动跑规范校验 + 无头浏览器 3 帧运行审计；**只要返回 ok: false，你必须立刻自己阅读 errors 和 Fix 提示修复代码并重提，直到 ok: true 才能回复用户！**`,
+    `2. 【护栏 #2 独立 FFmpeg 混音与鼓点】：配音（tts_synthesize 会自动入轨）、BGM、音效统一用 audio_upsert 管时间点与音量，BGM 上传后可调 audio_extract_beats 提取鼓点到 window.__beats 供 GSAP 精准卡点；严禁在网页里用 Audio() 硬播音频。`,
+    `3. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画必须挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
+    `4. 推进工作流每一步时调用 workflow_update_step 更新顶部进度条。`,
     `\n===== 当前工作流融合导演手册（来自 SQLite Skill 知识库） =====\n${fusedSkill.markdown}`,
     `\n===== 当前工程实时状态 =====\n${summarizeProjectForDirector(project)}`,
   ].join("\n");

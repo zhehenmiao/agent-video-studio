@@ -432,28 +432,20 @@ export async function runTtsSynthesize(
   }
 
   if (input.addToTimeline !== false) {
-    const audioTrack =
-      latestProject.tracks.find((t) => t.type === "audio" && !t.locked) ??
-      latestProject.tracks.find((t) => !t.locked);
-    if (audioTrack) {
-      const fromFrame = Math.max(0, input.startFrame ?? 0);
-      const durationInFrames = Math.max(15, Math.ceil(durationSec * latestProject.meta.fps));
-      ops.push({
-        type: "clip.add",
-        trackId: audioTrack.id,
-        clip: {
-          name: displayName,
-          kind: "audio",
-          assetId: saved.asset.id,
-          fromFrame,
-          durationInFrames,
-          props: {},
-          volume: 1,
-          fadeInFrames: 4,
-          fadeOutFrames: 6,
-        },
-      });
-    }
+    const startSec = Number(((input.startFrame ?? 0) / Math.max(1, latestProject.meta.fps)).toFixed(3));
+    ops.push({
+      type: "audio.upsert",
+      track: {
+        name: displayName,
+        kind: "voice",
+        assetId: saved.asset.id,
+        startSec,
+        durationSec,
+        volume: 1,
+        fadeInSec: 0.03,
+        fadeOutSec: 0.04,
+      },
+    });
   }
 
   if (ops.length > 0) {

@@ -364,6 +364,52 @@ export function buildJianyingDraft(
     appendTrack(track);
   }
 
+  // 3b. Independent FFmpeg Multi-Track Audio (HyperFrames v2.0 project.audioTracks)
+  const independentAudio = (project.audioTracks ?? []).filter(
+    (a) => !a.muted && a.assetId && assetInfoMap.has(a.assetId),
+  );
+  if (independentAudio.length > 0) {
+    for (const item of independentAudio) {
+      const info = assetInfoMap.get(item.assetId)!;
+      const matId = makeUuid(`hfaudio_mat:${item.id}`);
+      const segId = makeUuid(`hfaudio_seg:${item.id}`);
+      const startUs = Math.max(0, Math.round(item.startSec * 1_000_000));
+      const trimStartUs = Math.max(0, Math.round((item.trimStartSec ?? 0) * 1_000_000));
+      const rawDurSec = item.durationSec ?? info.asset.durationSec ?? 5;
+      const segDurUs = Math.max(100_000, Math.round(rawDurSec * 1_000_000));
+      const matDurUs = Math.max(segDurUs + trimStartUs, Math.round((info.asset.durationSec ?? rawDurSec) * 1_000_000));
+
+      audioMaterials.push({
+        id: matId,
+        type: "extract_music",
+        name: info.filename,
+        path: info.resolvedPath,
+        duration: matDurUs,
+        category_name: "local",
+      });
+      const extraRefs = makeSpeedAndChannel(`hf:${item.id}`);
+      tracks.push({
+        id: makeUuid(`track:hfaudio:${item.id}`),
+        type: "audio",
+        attribute: 0,
+        flag: 0,
+        segments: [
+          {
+            id: segId,
+            material_id: matId,
+            extra_material_refs: extraRefs,
+            source_timerange: { start: trimStartUs, duration: segDurUs },
+            target_timerange: { start: startUs, duration: segDurUs },
+            volume: Number(item.volume ?? 1),
+            speed: 1.0,
+            visible: true,
+          },
+        ],
+      });
+      audioSegmentsCount++;
+    }
+  }
+
   // 4. Synchronized Captions Track (grouped into readable 1.8s / ~14-char subtitle lines for JianYing!)
   if (project.captions.length > 0) {
     const grouped: Array<{ text: string; startMs: number; endMs: number }> = [];
@@ -596,7 +642,7 @@ export function buildJianyingDraft(
     ``,
     `【小贴士】`,
     `- 工程中所有的实拍视频、截图、AI配音、字幕与章节标题占位均已对齐时间轴。`,
-    `- 如需在剪映中保留复杂 Remotion 3D/图表动效，可同时在工作台导出「透明通道 WebM (VP9 Alpha)」或「4K MP4」直接拖入叠加！`,
+    `- 如需在剪映中保留复杂 HyperFrames 3D/GSAP/图表动效，可同时在工作台导出「透明通道 WebM (VP9 Alpha)」或「4K MP4」直接拖入叠加！`,
   ].join("\r\n");
 
   return {

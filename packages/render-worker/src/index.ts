@@ -1,29 +1,20 @@
 #!/usr/bin/env node
 /**
- * Local PC 4K Render Worker for Agent Video Studio.
+ * Local PC 4K HyperFrames + FFmpeg Render Worker for Agent Video Studio v2.0.
  *
  * Connects outbound to your remote 2C16G Studio server (Cloudflare Tunnel friendly),
- * claims queued MP4 / still / contact-sheet jobs, renders at full local CPU speed
- * (including 4K 3840x2160), saves outputs locally so your local Agent can inspect
- * them directly on disk, and uploads them back to the server in 10MB chunks.
- *
- * Env:
- *   STUDIO_URL           e.g. https://video.your-domain.com (default http://localhost:3000)
- *   STUDIO_API_TOKEN     Bearer token matching server API_TOKEN
- *   WORKER_NAME          Optional display name (default os.hostname())
- *   LOCAL_RENDERS_DIR    Where finished videos/stills stay locally (default ./local-renders)
- *   REMOTION_CONCURRENCY CPU concurrency (default auto: max(2, cpus - 2))
- *   POLL_INTERVAL_MS     Poll interval in ms (default 2500)
+ * claims queued 1080p / 2K / 4K HyperFrames MP4, still, contact-sheet & JianYing direct-write jobs,
+ * caches remote media locally in ./local-renders/.asset-cache/, renders deterministically via
+ * headless Chromium + independent FFmpeg audio mixing (-14 LUFS), saves outputs locally on disk,
+ * and uploads them back to the server in 10MB chunks.
  */
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { bundle } from "@remotion/bundler";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import {
   buildJianyingDraft,
   type RenderJob,
@@ -67,19 +58,37 @@ const LOCAL_RENDERS_DIR = path.resolve(
   REPO_ROOT,
   process.env.LOCAL_RENDERS_DIR || "./local-renders",
 );
-const REMOTION_CONCURRENCY = Number(
-  process.env.REMOTION_CONCURRENCY ||
-    Math.min(8, Math.max(2, Math.floor(os.cpus().length / 2))),
-);
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.POLL_INTERVAL_MS || 2500));
-const REMOTION_ENTRY = path.join(REPO_ROOT, "packages/remotion/src/entry.ts");
 const ASSET_CACHE_DIR = path.join(LOCAL_RENDERS_DIR, ".asset-cache");
 const JIANYING_DRAFTS_ENV = (process.env.JIANYING_DRAFTS_DIR || "").trim();
 
 fs.mkdirSync(LOCAL_RENDERS_DIR, { recursive: true });
 fs.mkdirSync(ASSET_CACHE_DIR, { recursive: true });
 
-/** Detect Windows JianYing Pro draft root or fallback to ./local-renders/jianying-drafts */
+async function resolveFfmpegBin(): Promise<string> {
+  try {
+    const mod = (await import("ffmpeg-static")) as unknown as { default?: string | null };
+    if (typeof mod.default === "string" && mod.default && fs.existsSync(mod.default)) {
+      return mod.default;
+    }
+  } catch {}
+  return "ffmpeg";
+}
+
+function resolveChromiumBin(): string | undefined {
+  const candidates = [
+    process.env.CHROME_EXECUTABLE_PATH,
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+  ].filter(Boolean) as string[];
+  return candidates.find((c) => fs.existsSync(c));
+}
+
 function resolveJianyingDraftsDir(overrideDir?: string): { dir: string; isNativeJianying: boolean } {
   const candidates = [
     overrideDir?.trim(),
@@ -106,105 +115,6 @@ function resolveJianyingDraftsDir(overrideDir?: string): { dir: string; isNative
   return { dir: fallback, isNativeJianying: false };
 }
 
-/** Tiny local 127.0.0.1 HTTP server serving cached assets at zero tunnel latency during 4K renders */
-let assetCacheServerUrl: string | null = null;
-async function ensureAssetCacheServer(): Promise<string> {
-  if (assetCacheServerUrl) return assetCacheServerUrl;
-  const server = http.createServer((req, res) => {
-    const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
-    const cleanRel = reqPath.replace(/^\/+/, "");
-    if (!cleanRel || cleanRel.includes("..")) {
-      res.writeHead(400);
-      res.end("Bad path");
-      return;
-    }
-    const localFile = path.join(ASSET_CACHE_DIR, cleanRel);
-    if (!fs.existsSync(localFile) || !fs.statSync(localFile).isFile()) {
-      res.writeHead(404);
-      res.end("Not cached");
-      return;
-    }
-    const stat = fs.statSync(localFile);
-    const range = req.headers.range;
-    if (range) {
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (m) {
-        const start = m[1] ? Number(m[1]) : 0;
-        const end = m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
-        res.writeHead(206, {
-          "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-          "Accept-Ranges": "bytes",
-          "Content-Length": end - start + 1,
-        });
-        fs.createReadStream(localFile, { start, end }).pipe(res);
-        return;
-      }
-    }
-    res.writeHead(200, {
-      "Content-Length": stat.size,
-      "Accept-Ranges": "bytes",
-    });
-    fs.createReadStream(localFile).pipe(res);
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-  const addr = server.address();
-  const port = typeof addr === "object" && addr ? addr.port : 0;
-  assetCacheServerUrl = `http://127.0.0.1:${port}`;
-  console.log(`[worker] Local asset cache proxy ready at ${assetCacheServerUrl}`);
-  return assetCacheServerUrl;
-}
-
-/** Pre-downloads any remote /media/* assets used by the project into local disk cache once */
-async function warmProjectAssetCache(project: TimelineProject): Promise<Map<string, string>> {
-  const localFileMap = new Map<string, string>();
-  const assets = Object.values(project.assets);
-  for (const asset of assets) {
-    if (!asset.url.startsWith("/media/")) continue;
-    const rel = asset.url.replace(/^\/+/, "");
-    const cacheFile = path.join(ASSET_CACHE_DIR, rel);
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
-      const remoteUrl = `${STUDIO_URL}${asset.url}`;
-      const res = await fetch(remoteUrl, { headers: authHeaders() });
-      if (!res.ok) {
-        console.warn(`[worker] Failed to cache asset ${asset.name} (${res.status})`);
-        continue;
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
-      fs.writeFileSync(cacheFile, buf);
-      console.log(`[worker] Cached asset locally: ${asset.name} (${Math.round(buf.length / 1024)} KB)`);
-    }
-    localFileMap.set(asset.id, cacheFile);
-  }
-  return localFileMap;
-}
-
-let bundlePromise: Promise<string> | null = null;
-async function ensureBundle(): Promise<string> {
-  if (!bundlePromise) {
-    console.log(`[worker] Bundling Remotion project from ${REMOTION_ENTRY}...`);
-    bundlePromise = bundle({
-      entryPoint: REMOTION_ENTRY,
-      webpackOverride: (cfg) => ({
-        ...cfg,
-        resolve: {
-          ...cfg.resolve,
-          extensionAlias: {
-            ...(cfg.resolve?.extensionAlias ?? {}),
-            ".js": [".ts", ".tsx", ".js"],
-            ".mjs": [".mts", ".mjs"],
-          },
-        },
-      }),
-    }).catch((err) => {
-      bundlePromise = null;
-      throw err;
-    });
-  }
-  return bundlePromise;
-}
-
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra ?? {}) };
   if (API_TOKEN) headers.Authorization = `Bearer ${API_TOKEN}`;
@@ -229,12 +139,127 @@ async function reportProgress(jobId: string, progress: number) {
       progress,
       workerName: WORKER_NAME,
     });
-  } catch {
-    // non-fatal
-  }
+  } catch {}
 }
 
-/** Upload finished 4K MP4 / PNG back to server in 10MB chunks (Cloudflare 100MB safe) */
+/** Local 127.0.0.1 HTTP server serving cached assets & HyperFrames preview page at zero tunnel latency */
+let currentPreviewHtml = "<!doctype html><html><body></body></html>";
+let localProxyUrl: string | null = null;
+
+async function ensureLocalProxyServer(): Promise<string> {
+  if (localProxyUrl) return localProxyUrl;
+  const gsapCandidates = [
+    path.join(REPO_ROOT, "node_modules/gsap/dist/gsap.min.js"),
+    path.join(REPO_ROOT, "apps/server/node_modules/gsap/dist/gsap.min.js"),
+  ];
+  const gsapFile = gsapCandidates.find((p) => fs.existsSync(p));
+
+  const server = http.createServer((req, res) => {
+    const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
+    if (reqPath === "/__preview.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(currentPreviewHtml);
+      return;
+    }
+    if (reqPath === "/vendor/gsap.min.js" && gsapFile) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      fs.createReadStream(gsapFile).pipe(res);
+      return;
+    }
+    const cleanRel = reqPath.replace(/^\/+/, "");
+    if (!cleanRel || cleanRel.includes("..")) {
+      res.writeHead(400);
+      res.end("Bad path");
+      return;
+    }
+    const localFile = path.join(ASSET_CACHE_DIR, cleanRel);
+    if (!fs.existsSync(localFile) || !fs.statSync(localFile).isFile()) {
+      res.writeHead(404);
+      res.end("Not cached");
+      return;
+    }
+    const stat = fs.statSync(localFile);
+    res.writeHead(200, { "Content-Length": stat.size, "Accept-Ranges": "bytes" });
+    fs.createReadStream(localFile).pipe(res);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  localProxyUrl = `http://127.0.0.1:${port}`;
+  console.log(`[worker] Local HyperFrames cache proxy ready at ${localProxyUrl}`);
+  return localProxyUrl;
+}
+
+async function warmProjectAssetCache(project: TimelineProject): Promise<Map<string, string>> {
+  const localFileMap = new Map<string, string>();
+  for (const asset of Object.values(project.assets)) {
+    if (!asset.url.startsWith("/media/")) continue;
+    const rel = asset.url.replace(/^\/+/, "");
+    const cacheFile = path.join(ASSET_CACHE_DIR, rel);
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
+      const res = await fetch(`${STUDIO_URL}${asset.url}`, { headers: authHeaders() });
+      if (!res.ok) continue;
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(cacheFile, buf);
+      console.log(`[worker] Cached asset locally: ${asset.name} (${Math.round(buf.length / 1024)} KB)`);
+    }
+    localFileMap.set(asset.id, cacheFile);
+  }
+  return localFileMap;
+}
+
+async function mixLocalAudio(
+  project: TimelineProject,
+  cachedFiles: Map<string, string>,
+  outputWav: string,
+): Promise<boolean> {
+  const active = (project.audioTracks ?? []).filter((t) => !t.muted && cachedFiles.has(t.assetId));
+  if (active.length === 0) return false;
+  const totalSec = Math.max(1, project.meta.durationInFrames / Math.max(1, project.meta.fps));
+  const ffmpeg = await resolveFfmpegBin();
+
+  const inputs: string[] = [];
+  const chains: string[] = [];
+  const labels: string[] = [];
+
+  active.forEach((tr, idx) => {
+    const fp = cachedFiles.get(tr.assetId)!;
+    inputs.push("-i", fp);
+    const maxDur = Math.max(0.1, totalSec - tr.startSec);
+    const dur = tr.durationSec ? Math.min(tr.durationSec, maxDur) : maxDur;
+    const fIn = Math.min(Math.max(0.03, tr.fadeInSec ?? 0.03), dur * 0.4);
+    const fOut = Math.min(Math.max(0.03, tr.fadeOutSec ?? 0.03), dur * 0.4);
+    const delayMs = Math.round(tr.startSec * 1000);
+    const parts = [
+      `atrim=start=${(tr.trimStartSec ?? 0).toFixed(3)}:duration=${dur.toFixed(3)}`,
+      `asetpts=PTS-STARTPTS`,
+      `aresample=48000`,
+      `aformat=channel_layouts=stereo`,
+      `volume=${(tr.volume ?? 1).toFixed(3)}`,
+      `afade=t=in:st=0:d=${fIn.toFixed(3)}`,
+      `afade=t=out:st=${Math.max(0, dur - fOut).toFixed(3)}:d=${fOut.toFixed(3)}`,
+    ];
+    if (delayMs > 0) parts.push(`adelay=${delayMs}|${delayMs}`);
+    chains.push(`[${idx}:a]${parts.join(",")}[a${idx}]`);
+    labels.push(`[a${idx}]`);
+  });
+
+  const mix =
+    labels.length === 1
+      ? `${labels[0]}apad=whole_dur=${totalSec.toFixed(3)},atrim=0:${totalSec.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=11[aout]`
+      : `${labels.join("")}amix=inputs=${labels.length}:duration=longest:normalize=0:dropout_transition=0,apad=whole_dur=${totalSec.toFixed(3)},atrim=0:${totalSec.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
+  chains.push(mix);
+
+  await execFileAsync(
+    ffmpeg,
+    ["-y", ...inputs, "-filter_complex", chains.join(";"), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", outputWav],
+    { timeout: 60_000 },
+  );
+  return true;
+}
+
 async function uploadOutputChunked(jobId: string, filePath: string, filename: string) {
   const CHUNK_SIZE = 10 * 1024 * 1024;
   const stat = fs.statSync(filePath);
@@ -256,14 +281,11 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
           body: buf,
         },
       );
-      if (!res.ok) {
-        throw new Error(`Chunk ${i} upload failed (${res.status}): ${await res.text()}`);
-      }
+      if (!res.ok) throw new Error(`Chunk ${i} upload failed (${res.status})`);
     }
   } finally {
     fs.closeSync(fd);
   }
-
   await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(jobId)}/complete`, { filename });
 }
 
@@ -275,232 +297,205 @@ async function processJob(job: RenderJob, project: TimelineProject) {
   );
 
   try {
-    // Handle Mode 2 Direct-to-Windows JianYing Pro draft write cleanly (no Remotion render needed)
-    if (job.kind === "jianying-draft") {
-      await reportProgress(job.id, 15);
-      const cachedFiles = await warmProjectAssetCache(project);
-      await reportProgress(job.id, 45);
+    const cachedFiles = await warmProjectAssetCache(project);
 
-      const { dir: draftsRoot, isNativeJianying } = resolveJianyingDraftsDir(
+    if (job.kind === "jianying-draft") {
+      await reportProgress(job.id, 35);
+      const { dir: draftsRoot } = resolveJianyingDraftsDir(
         typeof job.params.draftsDir === "string" ? job.params.draftsDir : undefined,
       );
-      const customDraftName =
+      const customName =
         typeof job.params.draftName === "string" && job.params.draftName.trim()
           ? job.params.draftName.trim()
           : `${project.name}_v${project.version}`;
-
-      const safeDraftFolder =
-        customDraftName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 64) ||
-        `StudioDraft_${project.id}`;
-      const targetDir = path.join(draftsRoot, safeDraftFolder);
+      const safeName = customName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 64) || `StudioDraft_${project.id}`;
+      const targetDir = path.join(draftsRoot, safeName);
       const resDir = path.join(targetDir, "Resources");
       fs.mkdirSync(resDir, { recursive: true });
 
       const draft = buildJianyingDraft(project, {
-        draftName: safeDraftFolder,
+        draftName: safeName,
         assetPathResolver: (_asset, bundledFilename) => path.join(resDir, bundledFilename),
       });
-
-      // Copy cached media files into draft Resources/
       for (const item of draft.bundledAssets) {
         const src = cachedFiles.get(item.asset.id);
-        if (src && fs.existsSync(src)) {
-          fs.copyFileSync(src, path.join(resDir, item.bundledFilename));
-        }
+        if (src && fs.existsSync(src)) fs.copyFileSync(src, path.join(resDir, item.bundledFilename));
       }
-
-      const contentJson = JSON.stringify(draft.draftContent);
-      const metaJson = JSON.stringify(draft.draftMetaInfo);
-      fs.writeFileSync(path.join(targetDir, "draft_content.json"), contentJson, "utf8");
-      fs.writeFileSync(path.join(targetDir, "draft_info.json"), contentJson, "utf8");
-      fs.writeFileSync(path.join(targetDir, "draft_meta_info.json"), metaJson, "utf8");
+      const cJson = JSON.stringify(draft.draftContent);
+      fs.writeFileSync(path.join(targetDir, "draft_content.json"), cJson, "utf8");
+      fs.writeFileSync(path.join(targetDir, "draft_info.json"), cJson, "utf8");
+      fs.writeFileSync(path.join(targetDir, "draft_meta_info.json"), JSON.stringify(draft.draftMetaInfo), "utf8");
       fs.writeFileSync(path.join(targetDir, "README-剪映导入说明.txt"), draft.readmeText, "utf8");
 
-      console.log(
-        `[worker] JianYing draft written directly to: ${targetDir} (${isNativeJianying ? "Native JianYing Pro Dir" : "Local Fallback Dir"})`,
-      );
+      console.log(`[worker] JianYing draft written directly to: ${targetDir}`);
       await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
         localOnlyPath: targetDir,
-        filename: safeDraftFolder,
+        filename: safeName,
       });
       return;
     }
 
-    const serveUrl = await ensureBundle();
-    await reportProgress(job.id, 10);
+    // Fetch compiled HyperFrames preview HTML rewritten to our local cache proxy
+    const proxyBase = await ensureLocalProxyServer();
+    const previewRes = await fetch(
+      `${STUDIO_URL}/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?render=1&assetBase=${encodeURIComponent(proxyBase)}`,
+      { headers: authHeaders() },
+    );
+    if (!previewRes.ok) throw new Error(`Failed to fetch preview.html (${previewRes.status})`);
+    currentPreviewHtml = await previewRes.text();
 
-    // Pre-cache all remote server assets locally so 4K rendering never re-fetches over CF Tunnel
-    const cacheBaseUrl = await ensureAssetCacheServer();
-    await warmProjectAssetCache(project);
-
-    const inputProps = {
-      project,
-      assetBaseUrl: cacheBaseUrl,
-    };
-
-    const composition = await selectComposition({
-      serveUrl,
-      id: "AgentVideoMain",
-      inputProps,
+    const { chromium } = await import("playwright-core");
+    const executablePath = resolveChromiumBin();
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--font-render-hinting=none"],
     });
 
-    if (job.kind === "mp4") {
-      const videoCodec = String(job.params.codec || "h264") as "h264" | "h265" | "vp9-alpha";
-      const isAlphaWebm = videoCodec === "vp9-alpha";
-      const ext = isAlphaWebm ? "webm" : "mp4";
-      const crf =
-        typeof job.params.crf === "number"
-          ? job.params.crf
-          : videoCodec === "h265"
-            ? 20
-            : isAlphaWebm
-              ? 24
-              : 18;
-      const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${videoCodec}-${job.id}.${ext}`;
-      const localPath = path.join(projDir, filename);
-      let lastReported = 10;
+    try {
+      const width = project.meta.width || 1920;
+      const height = project.meta.height || 1080;
+      const fps = project.meta.fps || 30;
+      const totalFrames = Math.max(1, project.meta.durationInFrames);
 
-      await renderMedia({
-        composition,
-        serveUrl,
-        codec: isAlphaWebm ? "vp9" : videoCodec,
-        crf,
-        ...(isAlphaWebm ? { pixelFormat: "yuva420p" as const, imageFormat: "png" as const } : {}),
-        outputLocation: localPath,
-        inputProps,
-        concurrency: REMOTION_CONCURRENCY,
-        onProgress: ({ progress }) => {
-          const pct = Math.min(92, Math.round(12 + progress * 80));
-          if (pct >= lastReported + 3) {
-            lastReported = pct;
-            void reportProgress(job.id, pct);
-          }
-        },
-      });
+      const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+      await page.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
 
-      console.log(`[worker] Local ${ext.toUpperCase()} (${videoCodec}) ready: ${localPath}`);
-      await reportProgress(job.id, 95);
-      await uploadOutputChunked(job.id, localPath, filename);
-      console.log(`[worker] Uploaded & completed ${job.id}`);
-      return;
-    }
+      const seekTo = async (f: number) => {
+        await page.evaluate((sec: number) => {
+          const w = window as unknown as { __hfSeek?: (s: number) => void };
+          w.__hfSeek?.(sec);
+        }, f / fps);
+        await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+      };
 
-    if (job.kind === "still") {
-      const frame = Math.max(
-        0,
-        Math.min(
-          composition.durationInFrames - 1,
-          Math.round(Number(job.params.frame ?? 0)),
-        ),
-      );
-      const filename = `${project.id}-f${frame}-${job.id}.png`;
-      const localPath = path.join(projDir, filename);
-
-      await renderStill({
-        composition,
-        serveUrl,
-        output: localPath,
-        frame,
-        imageFormat: "png",
-        inputProps,
-      });
-
-      console.log(`[worker] Local Still ready: ${localPath}`);
-      await uploadOutputChunked(job.id, localPath, filename);
-      console.log(`[worker] Uploaded & completed ${job.id}`);
-      return;
-    }
-
-    if (job.kind === "contact-sheet") {
-      const count = Math.max(2, Math.min(8, Number(job.params.count ?? 8)));
-      const maxFrame = Math.max(0, composition.durationInFrames - 1);
-      const rawFrames = Array.isArray(job.params.frames)
-        ? (job.params.frames as number[])
-        : null;
-      const frames =
-        rawFrames && rawFrames.length > 0
-          ? rawFrames
-              .slice(0, 8)
-              .map((f) => Math.max(0, Math.min(maxFrame, Math.round(Number(f)))))
-          : Array.from({ length: count }, (_, idx) =>
-              count === 1 ? 0 : Math.round((idx / (count - 1)) * maxFrame),
-            );
-
-      const jobDir = path.join(projDir, job.id);
-      fs.mkdirSync(jobDir, { recursive: true });
-      const frameFiles: string[] = [];
-
-      for (let i = 0; i < frames.length; i++) {
-        const f = frames[i];
-        const outFile = path.join(jobDir, `tile_${String(i).padStart(2, "0")}_f${f}.png`);
-        await renderStill({
-          composition,
-          serveUrl,
-          output: outFile,
-          frame: f,
-          imageFormat: "png",
-          scale: project.meta.width > 2000 ? 0.25 : 0.5,
-          inputProps,
-        });
-        frameFiles.push(outFile);
-        await reportProgress(job.id, Math.round(15 + ((i + 1) / frames.length) * 75));
+      if (job.kind === "still") {
+        const f = Math.max(0, Math.min(totalFrames - 1, Math.round(Number(job.params.frame ?? 0))));
+        await seekTo(f);
+        const filename = `${project.id}-f${f}-${job.id}.png`;
+        const localPath = path.join(projDir, filename);
+        await page.screenshot({ path: localPath, type: "png" });
+        await uploadOutputChunked(job.id, localPath, filename);
+        console.log(`[worker] Local Still uploaded: ${localPath}`);
+        return;
       }
 
-      const sheetName = `${project.id}-sheet-${job.id}.png`;
-      const sheetPath = path.join(projDir, sheetName);
-      let uploadPath = frameFiles[0];
-      let uploadName = `${project.id}-f${frames[0]}-${job.id}.png`;
-
-      try {
-        const cols = Math.min(4, frames.length);
-        const rows = Math.ceil(frames.length / cols);
-        const inputs = frameFiles.flatMap((fp) => ["-i", fp]);
-        const filter = `${frameFiles.map((_, idx) => `[${idx}:v]scale=480:-1[v${idx}]`).join(";")};${frameFiles
-          .map((_, idx) => `[v${idx}]`)
-          .join("")}concat=n=${frameFiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
-
-        await execFileAsync("ffmpeg", [
-          "-y",
-          ...inputs,
-          "-filter_complex",
-          filter,
-          "-map",
-          "[out]",
-          "-frames:v",
-          "1",
-          sheetPath,
-        ]);
-        if (fs.existsSync(sheetPath)) {
-          uploadPath = sheetPath;
-          uploadName = sheetName;
+      if (job.kind === "contact-sheet") {
+        const count = Math.max(2, Math.min(8, Number(job.params.count ?? 8)));
+        const maxF = Math.max(0, totalFrames - 1);
+        const frames = Array.from({ length: count }, (_, idx) =>
+          count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
+        );
+        const tileDir = path.join(projDir, job.id);
+        fs.mkdirSync(tileDir, { recursive: true });
+        const tiles: string[] = [];
+        for (let i = 0; i < frames.length; i++) {
+          await seekTo(frames[i]);
+          const fp = path.join(tileDir, `t${i}.png`);
+          await page.screenshot({ path: fp, type: "png" });
+          tiles.push(fp);
+          await reportProgress(job.id, Math.round(15 + ((i + 1) / frames.length) * 70));
         }
-      } catch {
-        // ffmpeg not installed locally — individual frames remain in jobDir for local Agent!
+        const sheetName = `${project.id}-sheet-${job.id}.png`;
+        const sheetPath = path.join(projDir, sheetName);
+        const ffmpeg = await resolveFfmpegBin();
+        const cols = Math.min(4, tiles.length);
+        const rows = Math.ceil(tiles.length / cols);
+        const inputs = tiles.flatMap((t) => ["-i", t]);
+        const filter = `${tiles.map((_, i) => `[${i}:v]scale=480:-1[v${i}]`).join(";")};${tiles.map((_, i) => `[v${i}]`).join("")}concat=n=${tiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
+        await execFileAsync(ffmpeg, ["-y", ...inputs, "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", sheetPath]);
+        await uploadOutputChunked(job.id, sheetPath, sheetName);
+        console.log(`[worker] Contact sheet uploaded: ${sheetPath}`);
+        return;
       }
 
-      console.log(`[worker] Local QA frames saved in: ${jobDir}`);
-      await uploadOutputChunked(job.id, uploadPath, uploadName);
+      // Full 1080p / 2K / 4K MP4 / WebM render
+      const videoCodec = String(job.params.codec || "h264") as "h264" | "h265" | "vp9-alpha";
+      const isAlpha = videoCodec === "vp9-alpha";
+      const ext = isAlpha ? "webm" : "mp4";
+      const crf = typeof job.params.crf === "number" ? job.params.crf : videoCodec === "h265" ? 20 : isAlpha ? 24 : 18;
+      const filename = `${project.id}-${width}x${height}-${videoCodec}-${job.id}.${ext}`;
+      const localPath = path.join(projDir, filename);
+
+      const mixedWav = path.join(projDir, `_audio_${job.id}.wav`);
+      const hasAudio = await mixLocalAudio(project, cachedFiles, mixedWav);
+      await reportProgress(job.id, 12);
+
+      const ffmpeg = await resolveFfmpegBin();
+      const ffArgs: string[] = [
+        "-y",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        isAlpha ? "png" : "mjpeg",
+        "-framerate",
+        String(fps),
+        "-i",
+        "pipe:0",
+      ];
+      if (hasAudio) ffArgs.push("-i", mixedWav);
+      if (isAlpha) {
+        ffArgs.push("-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
+      } else if (videoCodec === "h265") {
+        ffArgs.push("-c:v", "libx265", "-pix_fmt", "yuv420p", "-crf", String(crf), "-tag:v", "hvc1", "-preset", "medium");
+      } else {
+        ffArgs.push("-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "medium", "-movflags", "+faststart");
+      }
+      if (hasAudio) ffArgs.push("-c:a", isAlpha ? "libopus" : "aac", "-b:a", "192k", "-shortest");
+      else ffArgs.push("-an");
+      ffArgs.push(localPath);
+
+      const ffProc = spawn(ffmpeg, ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
+      let ffErr = "";
+      ffProc.stderr.on("data", (d) => (ffErr += d.toString()));
+      const ffDone = new Promise<void>((resolve, reject) => {
+        ffProc.on("close", (c) => (c === 0 ? resolve() : reject(new Error(`FFmpeg error ${c}: ${ffErr.slice(-300)}`))));
+        ffProc.on("error", reject);
+      });
+
+      let lastPct = 12;
+      for (let f = 0; f < totalFrames; f++) {
+        await seekTo(f);
+        const buf = await page.screenshot({
+          type: isAlpha ? "png" : "jpeg",
+          ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
+        });
+        if (!ffProc.stdin.write(buf)) {
+          await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+        }
+        const pct = Math.min(93, Math.round(12 + ((f + 1) / totalFrames) * 81));
+        if (pct >= lastPct + 3) {
+          lastPct = pct;
+          void reportProgress(job.id, pct);
+        }
+      }
+      ffProc.stdin.end();
+      await ffDone;
+      if (fs.existsSync(mixedWav)) fs.rmSync(mixedWav, { force: true });
+
+      console.log(`[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath}`);
+      await reportProgress(job.id, 96);
+      await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);
+    } finally {
+      await browser.close();
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[worker] Job ${job.id} failed:`, msg);
-    await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(job.id)}/fail`, { error: msg }).catch(
-      () => {},
-    );
+    await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(job.id)}/fail`, { error: msg }).catch(() => {});
   }
 }
 
 async function loop() {
   console.log(`==========================================================`);
-  console.log(` Agent Video Studio — Local 4K Render Worker`);
+  console.log(` Agent Video Studio v2.0 — HyperFrames + FFmpeg 4K Worker`);
   console.log(` Server:      ${STUDIO_URL}`);
-  console.log(` Worker:      ${WORKER_NAME} (concurrency=${REMOTION_CONCURRENCY})`);
+  console.log(` Worker:      ${WORKER_NAME}`);
   console.log(` Local Out:   ${LOCAL_RENDERS_DIR}`);
   console.log(`==========================================================`);
 
   const once = process.argv.includes("--once");
-
   while (true) {
     try {
       const res = await apiJson<{ job: RenderJob | null; project?: TimelineProject }>(
@@ -513,8 +508,7 @@ async function loop() {
         continue;
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[worker] Poll error: ${msg}`);
+      console.error(`[worker] Poll error: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (once) break;
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));

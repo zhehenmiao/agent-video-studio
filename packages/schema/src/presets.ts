@@ -1,6 +1,7 @@
 import { TimelineProject, TimelineProjectSchema, type WorkflowId } from "./types.js";
 import { CARD_MAP } from "./cards.js";
 import { createInitialWorkflowState } from "./workflows.js";
+import { createHyperframesStarter } from "./hyperframes-templates.js";
 
 export function createBlankProject(
   id: string,
@@ -23,6 +24,9 @@ export function createBlankProject(
       theme: {},
     },
     workflow: createInitialWorkflowState("freeform"),
+    composition: createHyperframesStarter("freeform"),
+    audioTracks: [],
+    beats: [],
     assets: {},
     tracks: [
       {
@@ -114,8 +118,11 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
     },
     workflow: createInitialWorkflowState(
       "product-promo",
-      "15 秒混合场景产品演示样片",
+      "15 秒 HyperFrames 零编译宣传片演示样片",
     ),
+    composition: createHyperframesStarter("product-promo"),
+    audioTracks: [],
+    beats: [0, 4.0, 6.4, 9.5, 11.5],
     assets: {},
     tracks: [
       {
@@ -340,6 +347,9 @@ export function createWorkflowStarterProject(
         },
       },
       workflow,
+      composition: createHyperframesStarter(workflowId),
+      audioTracks: [],
+      beats: [],
       assets: {},
       tracks: [
         {
@@ -475,6 +485,9 @@ export function createWorkflowStarterProject(
         },
       },
       workflow,
+      composition: createHyperframesStarter(workflowId),
+      audioTracks: [],
+      beats: [],
       assets: {},
       tracks: [
         {
@@ -635,6 +648,9 @@ export function createWorkflowStarterProject(
         },
       },
       workflow,
+      composition: createHyperframesStarter(workflowId),
+      audioTracks: [],
+      beats: [],
       assets: {},
       tracks: [
         {

@@ -21,10 +21,10 @@ export function generateSkillMarkdown(baseUrl = config.publicBaseUrl): string {
 
   return `---
 name: agent-video-studio
-description: Direct, edit, visually inspect, and render videos through Agent Video Studio via MCP or REST API. Use when asked to create talking-head explainers, product promo demos, or data/infographic motion videos on the Studio server.
+description: Direct, edit, visually audit, and render 1080p/2K/4K videos through Agent Video Studio v2.0 (Pure HyperFrames HTML/CSS/GSAP + Independent FFmpeg Multi-Track Audio + Automatic QA Self-Repair) via MCP or REST API.
 ---
 
-# Agent Video Studio — Remote Director Skill
+# Agent Video Studio v2.0 — HyperFrames Remote Director Skill
 
 Connected Studio instance: **${cleanBase}**
 
@@ -44,14 +44,17 @@ Before building a video, call \`workflow_list\` / \`workflow_get_guide\` (or rea
 | :--- | :--- | :--- | :--- |
 ${workflowsTable}
 
-## Golden Workflow (Always Follow)
+## Golden Workflow (HyperFrames v2.0 + 3 Guardrails)
 
-1. **Discover cards first**: Call \`catalog_list_cards\` (or \`catalog_get_card_schema\`) before creating clips so every \`props\` field matches the exact schema.
-2. **Create or open a project**: Call \`project_create\` (or \`project_list\` / \`project_get\`).
-3. **Assemble in batches**: Prefer \`timeline_batch_apply\` to add backdrop, main motion scenes, overlays, and subtitles atomically so the user sees a clean single history entry in the browser.
-4. **Respect human locks**: If any tool returns \`TRACK_LOCKED\` or \`CLIP_LOCKED\`, the human editor locked that element in the browser. **Never attempt to unlock or bypass it** — work around locked clips or ask the human.
+1. **Create or open a project with a workflow**: Call \`workflow_create_project\` (or \`project_list\` / \`project_get\`) and read \`workflow_get_guide\`.
+2. **Prepare assets & FFmpeg audio first**: Use \`tts_synthesize\` (auto-adds to \`project.audioTracks\` + word captions), \`capture_webpage\` (2x screenshot + DOM % coordinates), \`stock_search_media\`, \`ai_generate_image\`, \`ai_generate_video\`, and \`audio_extract_beats\` (extracts BGM beat timestamps into \`window.__beats\`).
+3. **Write deterministic HyperFrames HTML/CSS/GSAP**: Call \`composition_set({ projectId, html, css, script, runRuntimeAudit: true })\`.
+   - Use \`.clip[data-start][data-duration]\` for scenes and \`const tl = gsap.timeline({ paused: true }); window.__timelines["main"] = tl;\` for all motion.
+   - Reference project media with \`asset://<assetId>\` (auto-rewritten for both browser preview and 4K rendering).
+   - **Forbidden**: \`setTimeout\`, \`setInterval\`, \`requestAnimationFrame\`, \`Date.now()\`, \`Math.random()\` (use \`window.__hfRand(seed)\`), CSS \`@keyframes\` / \`transition\`, \`repeat: -1\`.
+4. **Guardrail #1 Auto Self-Repair**: If \`composition_set\` returns \`lint.ok === false\` or \`runtimeAudit.ok === false\`, read every error and \`Fix:\` hint, fix your code immediately, and re-submit until \`ok === true\`.
 5. **Visual self-check before final export**: Call \`qa_render_contact_sheet\` (or \`qa_render_still\`), poll \`render_status\` until \`completed\`, and inspect the rendered frames for legibility, safe margins, and timing.
-6. **Async MP4 export (Cloudflare-safe)**: Call \`render_mp4\` — it returns a \`jobId\` immediately (<50ms) and renders in the server's serial queue. Poll \`render_status\` until \`status === "completed"\`, then share \`outputUrl\`.
+6. **Async 1080p / 2K / 4K MP4 export (with Independent FFmpeg -14 LUFS Audio Mix)**: Call \`render_mp4\` — returns \`jobId\` immediately (<50ms). Poll \`render_status\` until \`status === "completed"\`, then share \`outputUrl\`.
 
 ## Built-in Motion Cards (${CARD_CATALOG.length} Cards)
 
@@ -63,6 +66,8 @@ ${cardsTable}
 
 - **Workflows**: \`workflow_list\`, \`workflow_get_guide\`, \`workflow_create_project\`, \`workflow_update_step\`
 - **SQLite Skill Knowledge Base**: \`skill_list\`, \`skill_search\`, \`skill_get\` (progressively pull deduplicated high-star rules, Seedance/Kling/Veo syntax & aesthetic cases)
+- **HyperFrames Composition & Guardrail #1**: \`composition_get\`, \`composition_set\` (auto static lint + optional Playwright runtime audit with \`Fix:\` hints), \`composition_audit\`
+- **Independent FFmpeg Audio & Beat Sync (Guardrail #2)**: \`audio_upsert\`, \`audio_delete\`, \`audio_extract_beats\`
 - **Projects**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`
 - **Catalog**: \`catalog_list_cards\`, \`catalog_get_card_schema\`
 - **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`clip_split\`, \`clip_duplicate\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`

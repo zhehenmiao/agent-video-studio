@@ -175,6 +175,9 @@ export const ExportAndQaModal: React.FC<{
   currentFrame: number;
   serverInfo: ServerInfo | null;
   resolutionLabel: string;
+  currentWidth: number;
+  currentHeight: number;
+  onChangeResolution: (width: number, height: number) => Promise<void>;
   onStartRender: (
     kind: "mp4" | "still" | "contact-sheet",
     opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number },
@@ -186,6 +189,9 @@ export const ExportAndQaModal: React.FC<{
   currentFrame,
   serverInfo,
   resolutionLabel,
+  currentWidth,
+  currentHeight,
+  onChangeResolution,
   onStartRender,
   onExportJianying,
   onClose,
@@ -193,6 +199,14 @@ export const ExportAndQaModal: React.FC<{
   const [codec, setCodec] = useState<"h264" | "h265" | "vp9-alpha">("h264");
   const [crf, setCrf] = useState<number>(18);
   const [jyBusy, setJyBusy] = useState<null | "zip" | "local-worker">(null);
+  const [resBusy, setResBusy] = useState(false);
+
+  const exportResPresets = [
+    { label: "1080p", sub: "1920×1080", w: 1920, h: 1080 },
+    { label: "2K 超清", sub: "2560×1440", w: 2560, h: 1440 },
+    { label: "4K 母带", sub: "3840×2160", w: 3840, h: 2160 },
+    { label: "竖屏 9:16", sub: "1080×1920", w: 1080, h: 1920 },
+  ];
 
   const isRemoteOnly = serverInfo?.renderMode === "remote-only";
   const workerOnline = Boolean(serverInfo?.worker?.online);
@@ -251,6 +265,45 @@ export const ExportAndQaModal: React.FC<{
               </div>
             </div>
           )}
+
+          {/* One-Click 1080p / 2K / 4K Resolution Selector */}
+          <div
+            className="p-3 rounded-xl border space-y-2"
+            style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-[11px]">一键选择导出清晰度（HyperFrames 原生矢量无损缩放）</div>
+              {resBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />}
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {exportResPresets.map((p) => {
+                const active = currentWidth === p.w && currentHeight === p.h;
+                return (
+                  <button
+                    key={p.label}
+                    disabled={resBusy}
+                    onClick={async () => {
+                      if (active) return;
+                      setResBusy(true);
+                      try {
+                        await onChangeResolution(p.w, p.h);
+                      } finally {
+                        setResBusy(false);
+                      }
+                    }}
+                    className={`py-2 px-2 rounded-lg border text-center transition cursor-pointer ${
+                      active
+                        ? "border-indigo-400 bg-indigo-500/20 text-indigo-200 font-bold"
+                        : "border-white/10 hover:border-indigo-400/50 opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <div className="text-xs">{p.label}</div>
+                    <div className="text-[10px] font-mono opacity-65">{p.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Codec & Quality selector */}
           <div

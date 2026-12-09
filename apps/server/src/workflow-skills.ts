@@ -119,12 +119,13 @@ ${
 }
 
 ${deepIndexMd ? `\n${deepIndexMd}\n` : ""}
-## 快速开工流程（MCP）
+## 快速开工流程（HyperFrames v2.0 + MCP）
 
-1. 调用 \`workflow_create_project({ workflowId: "${wf.id}", name: "你的工程名", brief: "核心卖点/角色视觉圣经/数据红线" })\` 用专属模板建工程。
-2. 需要特定视频模型语法（Seedance / Kling / Veo）或返工判例时，调 \`skill_get({ slug })\` 或 \`skill_search({ query })\` 按需精准检索。
-3. 每推进一个阶段调用 \`workflow_update_step({ projectId, stepId, status: "in_progress" | "done" })\`。
-4. 编排完成后务必调 \`qa_render_contact_sheet\` 做 4×2 视觉自检，通过后再调 \`render_mp4\` 或 \`export_jianying_draft\` 交付。
+1. 调用 \`workflow_create_project({ workflowId: "${wf.id}", name: "你的工程名", brief: "核心卖点/角色视觉圣经/数据红线" })\` 用专属 HyperFrames 模板建工程。
+2. 先用 \`tts_synthesize\` / \`capture_webpage\` / \`stock_search_media\` / \`ai_generate_image\` 准备素材，并用 \`audio_upsert\` + \`audio_extract_beats\` 管理多轨音频与音乐鼓点。
+3. 调用 \`composition_set({ projectId, html, css, script, runRuntimeAudit: true })\` 编写或更新 HyperFrames HTML/CSS/GSAP 画面——服务端会自动执行**防翻车规范校验 + 无头浏览器运行审计**；若返回 \`lint.ok === false\`，请直接按 \`Fix:\` 提示自动修复后重新提交，切勿让用户手动改代码！
+4. 每推进一个阶段调用 \`workflow_update_step({ projectId, stepId, status: "in_progress" | "done" })\`。
+5. 编排完成后调用 \`qa_render_contact_sheet\` 做 4×2 视觉自检，通过后再调用 \`render_mp4\`（1080p/2K/4K + FFmpeg -14 LUFS 独立混音）或 \`export_jianying_draft\` 交付。
 `;
 
   return {

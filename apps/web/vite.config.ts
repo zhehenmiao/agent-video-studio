@@ -9,6 +9,8 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:3000",
       "/media": "http://127.0.0.1:3000",
+      "/vendor": "http://127.0.0.1:3000",
+      "/skills": "http://127.0.0.1:3000",
       "/mcp": "http://127.0.0.1:3000",
       "/skill.md": "http://127.0.0.1:3000",
       "/health": "http://127.0.0.1:3000",

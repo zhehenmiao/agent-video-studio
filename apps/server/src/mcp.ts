@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  AudioTrackItemSchema,
   CARD_CATALOG,
+  createHyperframesStarter,
   getCardDefinition,
   getWorkflowDefinition,
   TimelineCommandError,
@@ -25,6 +27,12 @@ import {
   runGenerateAiImage,
   runGenerateAiVideo,
 } from "./tools/ai-media.js";
+import {
+  lintHyperframesComposition,
+  runHyperframesRuntimeAudit,
+} from "./tools/hyperframes-engine.js";
+import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
+import fs from "node:fs";
 
 function ok(data: unknown) {
   return {
@@ -61,7 +69,7 @@ export function createStudioMcpServer(deps: {
 
   const server = new McpServer({
     name: "agent-video-studio",
-    version: "0.1.0",
+    version: "2.0.0",
   });
 
   const applyAgentOp = (projectId: string, op: TimelineOperation, toolName: string) => {
@@ -849,6 +857,204 @@ export function createStudioMcpServer(deps: {
             : store.getAiMediaTask(taskId);
         if (!task) return fail(new Error(`AI media task "${taskId}" not found.`));
         return ok({ task });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── HyperFrames Composition, Guardrail #1 Auto-QA & Independent FFmpeg Audio ──
+  server.tool(
+    "composition_get",
+    "Read the project's current HyperFrames HTML/CSS/GSAP composition, last Guardrail #1 lint report, FFmpeg audio tracks, and extracted music beats.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const project = store.getProject(projectId);
+      if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+      const comp =
+        project.composition ??
+        createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+      return ok({
+        projectId: project.id,
+        version: project.version,
+        meta: project.meta,
+        composition: comp,
+        audioTracks: project.audioTracks ?? [],
+        beats: project.beats ?? [],
+        assets: Object.values(project.assets).map((a) => ({
+          id: a.id,
+          name: a.name,
+          kind: a.kind,
+          assetRef: `asset://${a.id}`,
+          durationSec: a.durationSec,
+          width: a.width,
+          height: a.height,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "composition_set",
+    "Write or update the project's HyperFrames HTML/CSS/GSAP composition. Automatically runs Guardrail #1 static contract lint (blocking setTimeout/@keyframes/transition/Math.random/repeat:-1) and optional headless Chromium runtime audit. If ok === false, follow the Fix hints and re-submit until ok === true.",
+    {
+      projectId: z.string().min(1),
+      html: z.string().min(1),
+      css: z.string().optional(),
+      script: z.string().optional(),
+      runRuntimeAudit: z.boolean().optional(),
+    },
+    async ({ projectId, html, css, script, runRuntimeAudit }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const current =
+          project.composition ??
+          createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+        const nextCss = css !== undefined ? css : current.css;
+        const nextScript = script !== undefined ? script : current.script;
+        const lint = lintHyperframesComposition({ html, css: nextCss, script: nextScript });
+
+        const applied = applyAgentOp(
+          projectId,
+          {
+            type: "composition.set",
+            html,
+            css: nextCss,
+            script: nextScript,
+            lastLint: lint,
+          },
+          "composition_set",
+        );
+
+        let runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null =
+          null;
+        if (runRuntimeAudit !== false && lint.ok) {
+          const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${projectId}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+          runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project);
+          if (!runtimeAudit.ok) {
+            lint.ok = false;
+            lint.errors.push(...runtimeAudit.runtimeErrors.map((e) => `运行时异常: ${e}`));
+          }
+        }
+
+        return ok({
+          ok: lint.ok && (!runtimeAudit || runtimeAudit.ok),
+          version: applied.project.version,
+          previewUrl: `${config.publicBaseUrl}/api/v1/projects/${projectId}/preview.html`,
+          lint,
+          runtimeAudit,
+          nextAction:
+            lint.ok && (!runtimeAudit || runtimeAudit.ok)
+              ? "Guardrail #1 passed. You may proceed to qa_render_contact_sheet or render_mp4."
+              : "Guardrail #1 FAILED. Fix every listed error following the Fix hints and call composition_set again before replying to the user.",
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "composition_audit",
+    "Run full Guardrail #1 static lint + headless Chromium 3-checkpoint runtime audit on the current HyperFrames composition.",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const comp =
+          project.composition ??
+          createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+        const lint = lintHyperframesComposition(comp);
+        const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${projectId}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+        const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project);
+        return ok({
+          ok: lint.ok && runtimeAudit.ok,
+          lint,
+          runtimeAudit,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "audio_upsert",
+    "Add or update an independent FFmpeg audio track (voiceover, bgm, or sfx) mixed with anti-pop fades (>=30ms) and -14 LUFS loudness normalization on export (Guardrail #2).",
+    {
+      projectId: z.string().min(1),
+      track: AudioTrackItemSchema,
+    },
+    async ({ projectId, track }) => {
+      try {
+        const applied = applyAgentOp(projectId, { type: "audio.upsert", track }, "audio_upsert");
+        return ok({
+          version: applied.project.version,
+          audioTracks: applied.project.audioTracks,
+          summary: applied.entry.summary,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "audio_delete",
+    "Remove an independent FFmpeg audio track by id.",
+    {
+      projectId: z.string().min(1),
+      audioTrackId: z.string().min(1),
+    },
+    async ({ projectId, audioTrackId }) => {
+      try {
+        const applied = applyAgentOp(
+          projectId,
+          { type: "audio.delete", audioTrackId },
+          "audio_delete",
+        );
+        return ok({
+          version: applied.project.version,
+          audioTracks: applied.project.audioTracks,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "audio_extract_beats",
+    "Analyze a BGM audio asset using FFmpeg PCM onset detection (~150ms) and save beat timestamps (in seconds) to project.beats and window.__beats for GSAP beat-synced cuts.",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+      minIntervalSec: z.number().min(0.15).max(2).optional(),
+      maxBeats: z.number().int().min(4).max(160).optional(),
+    },
+    async ({ projectId, assetId, minIntervalSec, maxBeats }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const asset = project.assets[assetId];
+        if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+          return fail(new Error(`Audio asset "${assetId}" not found on disk.`));
+        }
+        const extracted = await extractAudioBeats(asset.localPath, { minIntervalSec, maxBeats });
+        const applied = applyAgentOp(
+          projectId,
+          { type: "beats.set", beats: extracted.beats },
+          "audio_extract_beats",
+        );
+        return ok({
+          version: applied.project.version,
+          estimatedBpm: extracted.estimatedBpm,
+          durationSec: extracted.durationSec,
+          beatCount: extracted.beats.length,
+          beats: extracted.beats,
+        });
       } catch (err) {
         return fail(err);
       }

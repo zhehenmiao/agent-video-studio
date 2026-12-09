@@ -82,34 +82,41 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
     priority: 30,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### 音频工程铁律
-1. **每段音频切点加淡入淡出**：每个音频片段至少配置 \`fadeInFrames ≥ 2\`、\`fadeOutFrames ≥ 2\`（约 30–60ms），彻底杜绝拼接处的数字爆音（Click/Pop）。
-2. **响度与层级**：目标整体响度 **-14 LUFS ±1**、真峰值 ≤ -1 dBFS。人声旁白为主角（volume ~1.0），转场/交互音效居次（0.25–0.55），背景 BGM 铺底（0.12–0.22），绝不让 BGM 盖过人声或关键 SFX。
-3. **精准对帧与显式截断**：SFX 必须钉在真实视觉切换/弹出帧（偏差 ≤3 帧）；长音频样本必须设好精确 \`durationInFrames\`，严禁动作已结束音效还在拖尾。
-4. **声音与时间轴锁定**：先用 \`markers_set\` 标出节拍/章节锚点，再依据锚点落画面与音效，调节奏时同步调整。`,
+    contentMd: `### 音频工程铁律（护栏 #2：独立 FFmpeg 多轨混音）
+1. **声音绝不交给网页音频硬拼**：BGM、口播配音、转场 SFX 全部通过 \`audio_upsert\` 写入工程独立音轨 \`project.audioTracks\`，由后端 FFmpeg 在导出时统一精确延迟（\`adelay\`）、自动防爆音淡入淡出（\`afade ≥ 0.03s\`）并标准化至 **-14 LUFS**。
+2. **响度层级建议**：人声旁白 \`kind: "voice"\`（volume \`1.0\`）；转场/交互音效 \`kind: "sfx"\`（volume \`0.35–0.55\`）；背景 BGM \`kind: "bgm"\`（volume \`0.15–0.22\`，fadeInSec \`0.4\`，fadeOutSec \`0.8\`）。
+3. **自动提鼓点卡点**：用户上传 BGM 后，立即调用 \`audio_extract_beats({ assetId })\`，FFmpeg 会在 150ms 内提取鼓点秒数写入 \`window.__beats\`，直接在 GSAP 时间线中按鼓点切镜或做主角缩放脉冲！`,
   },
   {
-    slug: "core-tsx-sandbox-coding",
-    title: "运行时 Remotion TSX 编程规范（custom-tsx-card）",
+    slug: "core-hyperframes-contract",
+    title: "HyperFrames HTML/CSS/GSAP 纯确定性规范与防翻车护栏（v2.0）",
     category: "shared-core",
     tier: "core",
     workflows: ["all"],
-    sourceAttribution: "Sucrase Runtime TSX + remotion-dev/skills (9.0k★) + web-sims",
-    summary: "当内置 29 张卡无法满足特定创意时，直接写标准 React/Remotion TSX 零编译秒预览并原生 4K 渲染。",
-    priority: 35,
+    sourceAttribution: "heygen-com/hyperframes (Apache 2.0) + 3 大防翻车护栏",
+    summary: "零编译 HTML+CSS+GSAP 规范、独立 FFmpeg 多轨音频、鼓点同步与自动质检自修闭环。",
+    priority: 15,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### 何时用 \`custom-tsx-card\` 现场编程
-当你需要定制复杂数据可视化、特殊品牌动效、交互组件演示、粒子/几何 SVG 或跨镜头统一视觉语言时，直接向轨道添加 \`cardId: "custom-tsx-card"\`，在 \`props.code\` 里编写标准 React/Remotion TSX（**无需写 import 语句**，已由 Sucrase 1ms 热转译并由 ErrorBoundary 隔离）。
-
-### 已全局注入的 API（直接解构或使用）
-- **Remotion 动画**：\`AbsoluteFill\`, \`Sequence\`, \`Img\`, \`OffthreadVideo\`, \`spring\`, \`interpolate\`, \`interpolateColors\`, \`Easing\`, \`EASE_OUT\`, \`EASE_IN\`, \`EASE_IN_OUT\`
-- **跨镜全局上下文**：\`frame\`（局部帧）、\`globalFrame\`（整片绝对帧，适合跨镜头连贯背景/舞台）、\`fps\`、\`durationInFrames\`、\`progress\`（0–1）、\`beatIntensity\`（0–1 实时音乐鼓点脉冲）、\`theme\`（全片色板与字体）、\`markers\`、\`captions\`、\`data\`（自定义 JSON）
-- **图标与素材**：\`Icons\`（如 \`<Icons.Sparkles size={32} />\`, \`Icons.Rocket\`, \`Icons.Cpu\`, \`Icons.TrendingUp\`, \`Icons.Play\`, \`Icons.Shield\` 等 36 个高频图标）、\`assetUrl(assetId)\`（将工程素材 ID 解析为渲染 URL）、\`rand(seed)\`（确定性伪随机，替代 \`Math.random()\`）
-
-### 4K 零闪烁铁律
-1. **必须纯帧驱动**：严禁 CSS \`@keyframes\`、\`transition\`、\`setTimeout\`、\`requestAnimationFrame\`、\`Math.random()\`。
-2. **资源防闪白**：若在 TSX 中使用工程图片素材，请把对应 \`assetId\` 填入 \`props.preloadAssetIds\`，宿主会自动触发 \`delayRender() / continueRender()\` 等待加载完毕再拍首帧。`,
+    contentMd: `### HyperFrames 确定性画面契约（写完秒渲染 1080p / 2K / 4K，永不编挂）
+1. **分幕结构**：所有定时场景元素使用 \`<section class="clip" data-start="开始秒" data-duration="持续秒">\`；画布尺寸自动适配工程分辨率（如 1920×1080 或 1080×1920），第 0 秒必须有完整可见画面，严禁黑屏。
+2. **唯一动画驱动（暂停态 GSAP Timeline）**：
+   \`\`\`js
+   const tl = gsap.timeline({ paused: true });
+   tl.fromTo("#hero-title", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.1);
+   window.__timelines["main"] = tl;
+   \`\`\`
+   导出器和审片播放器会在每一帧精确调用 \`tl.time(t, false)\`。也可定义 \`window.__hfSeek = (t) => { ... }\` 驱动 Canvas/SVG 帧绘制。
+3. **全局可用上下文**：
+   - \`asset://<assetId>\`：在 HTML \`src\` 或 CSS \`url()\` 中直接引用工程素材，系统在预览与 4K 渲染时自动重写为真实地址。
+   - \`window.__beats\`：由 FFmpeg 提取的 BGM 鼓点秒数数组，可直接用 \`tl.to(..., beatTime)\` 精准卡点。
+   - \`window.__hfRand(seed)\`：确定性伪随机数（0–1），替代 \`Math.random()\`。
+   - \`window.__captions\`：自动同步到画布最顶层安全区，无需手写重复字幕 DOM。
+4. **绝对禁令（触发护栏 #1 立即拦截并要求自修）**：
+   - 严禁 \`setTimeout\` / \`setInterval\` / \`requestAnimationFrame\` / \`Date.now()\` / \`performance.now()\` / \`Math.random()\`。
+   - 严禁 CSS \`@keyframes\` / \`animation:\` / \`transition:\`（会导致逐帧导出错位鬼畜）。
+   - 严禁 GSAP \`repeat: -1\` 无限循环，以及对 \`.clip\` 本身做 \`display\`/\`visibility\` 补间。
+5. **自动质检自修闭环（护栏 #1）**：每次调用 \`composition_set\` 后，系统自动执行静态契约校验 + 无头浏览器 3 帧运行审计；只要 \`lint.ok === false\` 或 \`runtimeAudit.ok === false\`，**必须在回复用户前根据 \`Fix:\` 提示自行修复并重提直至全部通过**，绝不让不懂代码的用户看到报错！`,
   },
 
   // ── B. 4 大垂类核心融合导演法 ──────────────────────────────────────────

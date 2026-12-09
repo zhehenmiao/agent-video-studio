@@ -10,8 +10,10 @@ import websocket from "@fastify/websocket";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   ActorSchema,
+  AudioTrackItemSchema,
   buildJianyingDraft,
   CARD_CATALOG,
+  createHyperframesStarter,
   getCardDefinition,
   MediaAsset,
   TimelineCommandError,
@@ -19,7 +21,7 @@ import {
   WORKFLOW_CATALOG,
   WorkflowIdSchema,
 } from "@studio/schema";
-import { config } from "./config.js";
+import { config, REPO_ROOT } from "./config.js";
 import { StudioStore } from "./db.js";
 import { RealtimeHub } from "./hub.js";
 import { RenderQueue } from "./render-queue.js";
@@ -43,6 +45,12 @@ import {
 } from "./tools/ai-media.js";
 import { buildZipBuffer, type ZipEntryInput } from "./tools/zip.js";
 import { runBuiltInDirectorChat } from "./tools/ai-director.js";
+import {
+  buildHyperframesDocument,
+  lintHyperframesComposition,
+  runHyperframesRuntimeAudit,
+} from "./tools/hyperframes-engine.js";
+import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -195,18 +203,30 @@ async function main() {
     }
   });
 
-  // ── Media Static Files ──────────────────────────────────────────────────
+  // ── Media Static Files & Local Vendor Libraries (GSAP for HyperFrames) ──
   await app.register(fastifyStatic, {
     root: config.dataDir,
     prefix: "/media/",
     decorateReply: false,
   });
 
+  const gsapDistPath = path.join(REPO_ROOT, "node_modules/gsap/dist/gsap.min.js");
+  app.get("/vendor/gsap.min.js", async (_request, reply) => {
+    if (!fs.existsSync(gsapDistPath)) {
+      return reply.code(404).send("gsap.min.js not found");
+    }
+    return reply
+      .header("Cache-Control", "public, max-age=86400")
+      .type("application/javascript; charset=utf-8")
+      .send(fs.readFileSync(gsapDistPath));
+  });
+
   // ── Health & Skill Discovery ────────────────────────────────────────────
   app.get("/health", async () => ({
     ok: true,
     service: "agent-video-studio",
-    version: "0.1.0",
+    version: "2.0.0",
+    engine: "hyperframes",
     renderConcurrency: config.renderConcurrency,
     renderMode: config.renderMode,
     worker: renderQueue.getWorkerStatus(),
@@ -480,6 +500,168 @@ async function main() {
       history: store.listHistory(id, 40),
       renderJobs: store.listRenderJobs(id, 15),
     };
+  });
+
+  // ── HyperFrames Live Preview, Composition Guardrail Lint & Audio Routes ─
+  app.get("/api/v1/projects/:id/preview.html", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send("Project not found");
+    const q = request.query as { render?: string };
+    const html = buildHyperframesDocument(project, {
+      assetBaseUrl: "",
+      renderMode: q.render === "1",
+    });
+    return reply
+      .header("Cache-Control", "no-store")
+      .type("text/html; charset=utf-8")
+      .send(html);
+  });
+
+  app.post("/api/v1/projects/:id/composition", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      html?: string;
+      css?: string;
+      script?: string;
+      runRuntimeAudit?: boolean;
+      actor?: string;
+    };
+    const actor = ActorSchema.catch("human").parse(
+      body.actor ?? request.headers["x-studio-actor"],
+    );
+    const current =
+      project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+    const nextHtml = typeof body.html === "string" ? body.html : current.html;
+    const nextCss = typeof body.css === "string" ? body.css : current.css;
+    const nextScript = typeof body.script === "string" ? body.script : current.script;
+
+    const lint = lintHyperframesComposition({ html: nextHtml, css: nextCss, script: nextScript });
+    const applied = store.applyOperation(
+      id,
+      {
+        type: "composition.set",
+        html: nextHtml,
+        css: nextCss,
+        script: nextScript,
+        lastLint: lint,
+      },
+      actor,
+      "composition_set",
+    );
+    hub.broadcastProject(applied.project, applied.entry);
+
+    let runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null = null;
+    if (body.runRuntimeAudit && lint.ok) {
+      const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${id}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+      runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project);
+      if (!runtimeAudit.ok) {
+        lint.ok = false;
+        lint.errors.push(...runtimeAudit.runtimeErrors.map((e) => `运行时异常: ${e}`));
+      }
+    }
+
+    return { project: applied.project, lint, runtimeAudit };
+  });
+
+  app.post("/api/v1/projects/:id/composition/audit", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const comp =
+      project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+    const lint = lintHyperframesComposition(comp);
+    const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${id}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
+    const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project);
+    const mergedLint = {
+      ...lint,
+      ok: lint.ok && runtimeAudit.ok,
+      errors: [
+        ...lint.errors,
+        ...runtimeAudit.runtimeErrors.map((e) => `无头浏览器运行报错: ${e}`),
+      ],
+      checkedAt: new Date().toISOString(),
+    };
+    const applied = store.applyOperation(
+      id,
+      {
+        type: "composition.set",
+        html: comp.html,
+        css: comp.css,
+        script: comp.script,
+        lastLint: mergedLint,
+      },
+      "system",
+      "composition_audit",
+    );
+    hub.broadcastProject(applied.project, applied.entry);
+    return { project: applied.project, lint: mergedLint, runtimeAudit };
+  });
+
+  app.post("/api/v1/projects/:id/audio", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const track = AudioTrackItemSchema.parse(request.body);
+      const applied = store.applyOperation(id, { type: "audio.upsert", track }, actor, "audio_upsert");
+      hub.broadcastProject(applied.project, applied.entry);
+      return { project: applied.project, track };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/v1/projects/:id/audio/:audioTrackId", async (request, reply) => {
+    const { id, audioTrackId } = request.params as { id: string; audioTrackId: string };
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const applied = store.applyOperation(
+        id,
+        { type: "audio.delete", audioTrackId },
+        actor,
+        "audio_delete",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+      return { project: applied.project };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/tools/extract-beats", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      assetId?: string;
+      minIntervalSec?: number;
+      maxBeats?: number;
+    };
+    const asset = body.assetId ? project.assets[body.assetId] : undefined;
+    if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+      return reply.code(400).send({ error: "未找到指定的音频素材，请先上传 BGM 或音频文件" });
+    }
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = await extractAudioBeats(asset.localPath, {
+        minIntervalSec: body.minIntervalSec,
+        maxBeats: body.maxBeats,
+      });
+      const applied = store.applyOperation(
+        id,
+        { type: "beats.set", beats: result.beats },
+        actor,
+        "audio_extract_beats",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+      return { ...result, project: applied.project };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.delete("/api/v1/projects/:id", async (request, reply) => {

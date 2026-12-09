@@ -1,5 +1,7 @@
 import type {
+  AudioTrackItem,
   HistoryEntry,
+  HyperframesLintReport,
   MediaAsset,
   RenderJob,
   TimelineOperation,
@@ -142,6 +144,64 @@ export const studioApi = {
       `/api/v1/projects/${encodeURIComponent(projectId)}/redo`,
       { method: "POST" },
     ),
+
+  // ── HyperFrames Composition, Guardrail Audit & FFmpeg Audio ────────────
+  setComposition: (
+    projectId: string,
+    body: { html: string; css: string; script: string; runRuntimeAudit?: boolean },
+  ) =>
+    apiFetch<{
+      project: TimelineProject;
+      lint: HyperframesLintReport;
+      runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/composition`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
+
+  auditComposition: (projectId: string) =>
+    apiFetch<{
+      project: TimelineProject;
+      lint: HyperframesLintReport;
+      runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] };
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/composition/audit`, {
+      method: "POST",
+    }),
+
+  upsertAudioTrack: (projectId: string, track: AudioTrackItem) =>
+    apiFetch<{ project: TimelineProject; track: AudioTrackItem }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/audio`,
+      {
+        method: "POST",
+        headers: { "X-Studio-Actor": "human" },
+        body: JSON.stringify(track),
+      },
+    ),
+
+  deleteAudioTrack: (projectId: string, audioTrackId: string) =>
+    apiFetch<{ project: TimelineProject }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/audio/${encodeURIComponent(audioTrackId)}`,
+      {
+        method: "DELETE",
+        headers: { "X-Studio-Actor": "human" },
+      },
+    ),
+
+  extractBeats: (
+    projectId: string,
+    body: { assetId: string; minIntervalSec?: number; maxBeats?: number },
+  ) =>
+    apiFetch<{
+      beats: number[];
+      estimatedBpm: number;
+      durationSec: number;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/extract-beats`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
 
   /** Automatically uses 10MB chunked upload for files > 20MB to stay well under Cloudflare 100MB cap */
   async uploadAsset(

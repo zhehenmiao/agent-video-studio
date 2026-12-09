@@ -9,13 +9,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@remotion/player": "4.0.549",
-    "@studio/remotion": "0.1.0",
     "@studio/schema": "0.1.0",
     "lucide-react": "^1.89.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "remotion": "4.0.549"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",

@@ -151,6 +151,38 @@ export const WorkflowStateSchema = z.object({
 });
 export type WorkflowState = z.infer<typeof WorkflowStateSchema>;
 
+export const HyperframesLintReportSchema = z.object({
+  ok: z.boolean(),
+  errors: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  checkedAt: z.string(),
+});
+export type HyperframesLintReport = z.infer<typeof HyperframesLintReportSchema>;
+
+export const HyperframesCompositionSchema = z.object({
+  compositionId: z.string().default("main"),
+  html: z.string().default(""),
+  css: z.string().default(""),
+  script: z.string().default(""),
+  lastLint: HyperframesLintReportSchema.optional(),
+});
+export type HyperframesComposition = z.infer<typeof HyperframesCompositionSchema>;
+
+export const AudioTrackItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["voice", "bgm", "sfx"]).default("voice"),
+  assetId: z.string().min(1),
+  startSec: z.number().min(0).default(0),
+  durationSec: z.number().positive().optional(),
+  trimStartSec: z.number().min(0).default(0),
+  volume: z.number().min(0).max(2).default(1),
+  fadeInSec: z.number().min(0).max(5).default(0.03),
+  fadeOutSec: z.number().min(0).max(5).default(0.03),
+  muted: z.boolean().default(false),
+});
+export type AudioTrackItem = z.infer<typeof AudioTrackItemSchema>;
+
 export const TimelineProjectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -160,6 +192,9 @@ export const TimelineProjectSchema = z.object({
   updatedAt: z.string(),
   meta: ProjectMetaSchema,
   workflow: WorkflowStateSchema.optional(),
+  composition: HyperframesCompositionSchema.optional(),
+  audioTracks: z.array(AudioTrackItemSchema).default([]),
+  beats: z.array(z.number().nonnegative()).default([]),
   assets: z.record(MediaAssetSchema).default({}),
   tracks: z.array(TrackSchema).default([]),
   captions: z.array(WordCaptionSchema).default([]),

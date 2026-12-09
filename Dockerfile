@@ -2,9 +2,10 @@ FROM node:24-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Install FFmpeg, Chromium runtime libs, and CJK/Latin fonts for crisp Chinese + English video rendering
+# Install FFmpeg, Chromium, and CJK/Latin fonts for crisp Chinese + English HyperFrames video rendering
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    chromium \
     curl \
     ffmpeg \
     fonts-liberation \
@@ -38,7 +39,6 @@ WORKDIR /app
 # Copy workspace manifests first for layer caching
 COPY package.json tsconfig.base.json ./
 COPY packages/schema/package.json packages/schema/
-COPY packages/remotion/package.json packages/remotion/
 COPY packages/mcp-stdio/package.json packages/mcp-stdio/
 COPY packages/render-worker/package.json packages/render-worker/
 COPY apps/server/package.json apps/server/
@@ -52,15 +52,12 @@ COPY apps ./apps
 
 RUN npm run build
 
-# Pre-install Remotion headless Chrome into image so first render starts immediately
-RUN npx --workspace=@studio/server remotion browser ensure || true
-
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3000
 ENV DATA_DIR=/data
 ENV RENDER_CONCURRENCY=1
-ENV REMOTION_CONCURRENCY=2
+ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
 
 VOLUME ["/data"]
 EXPOSE 3000

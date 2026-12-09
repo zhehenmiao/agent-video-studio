@@ -1,8 +1,8 @@
-import fs from "node:fs";
 import type { Actor, MediaAsset, TimelineProject } from "@studio/schema";
 import type { StudioStore } from "../db.js";
 import type { RealtimeHub } from "../hub.js";
 import { saveBufferAsProjectAsset } from "./asset-helpers.js";
+import { resolveChromiumBin } from "./hyperframes-engine.js";
 
 export interface CaptureWebpageInput {
   projectId: string;
@@ -42,47 +42,6 @@ export interface CaptureWebpageResult {
   project: TimelineProject;
 }
 
-let cachedBrowserExecutable: string | null = null;
-
-async function resolveChromiumExecutable(): Promise<string | undefined> {
-  if (cachedBrowserExecutable && fs.existsSync(cachedBrowserExecutable)) {
-    return cachedBrowserExecutable;
-  }
-
-  // 1. Reuse Remotion's already-installed headless Chrome / Chromium (zero extra Docker size!)
-  try {
-    const { ensureBrowser } = await import("@remotion/renderer");
-    const ensured = await ensureBrowser();
-    if (ensured && "path" in ensured && typeof ensured.path === "string" && fs.existsSync(ensured.path)) {
-      cachedBrowserExecutable = ensured.path;
-      return ensured.path;
-    }
-  } catch {
-    // Fall through to system Chrome/Edge probe
-  }
-
-  // 2. Fallback to common system Chrome / Edge paths (Windows & Linux)
-  const candidates = [
-    process.env.CHROME_EXECUTABLE_PATH,
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/google-chrome",
-  ].filter(Boolean) as string[];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      cachedBrowserExecutable = candidate;
-      return candidate;
-    }
-  }
-
-  return undefined;
-}
-
 export async function runCaptureWebpage(
   deps: { store: StudioStore; hub: RealtimeHub },
   input: CaptureWebpageInput,
@@ -107,7 +66,7 @@ export async function runCaptureWebpage(
   const waitMs = Math.max(0, Math.min(10_000, Math.round(input.waitMs ?? 800)));
 
   const { chromium } = await import("playwright-core");
-  const executablePath = await resolveChromiumExecutable();
+  const executablePath = await resolveChromiumBin();
 
   const browser = await chromium.launch({
     headless: true,

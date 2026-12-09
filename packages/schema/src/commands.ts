@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   Actor,
+  AudioTrackItemSchema,
   ClipSchema,
+  HyperframesLintReportSchema,
   MediaAssetSchema,
   ProjectMetaSchema,
   TimelineMarkerSchema,
@@ -120,6 +122,35 @@ export const TimelineOperationSchema: z.ZodType<
       stepStatus: z.record(WorkflowStepStatusSchema).optional(),
     }),
     z.object({
+      type: z.literal("composition.set"),
+      compositionId: z.string().optional(),
+      html: z.string().optional(),
+      css: z.string().optional(),
+      script: z.string().optional(),
+      lastLint: HyperframesLintReportSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("audio.upsert"),
+      track: AudioTrackItemSchema.partial({
+        id: true,
+        kind: true,
+        startSec: true,
+        trimStartSec: true,
+        volume: true,
+        fadeInSec: true,
+        fadeOutSec: true,
+        muted: true,
+      }),
+    }),
+    z.object({
+      type: z.literal("audio.delete"),
+      audioTrackId: z.string().min(1),
+    }),
+    z.object({
+      type: z.literal("beats.set"),
+      beats: z.array(z.number().nonnegative()),
+    }),
+    z.object({
       type: z.literal("batch"),
       operations: z.array(TimelineOperationSchema).min(1).max(100),
     }),
@@ -219,6 +250,42 @@ export type TimelineOperation =
       workflowId?: WorkflowId;
       brief?: string;
       stepStatus?: Record<string, WorkflowStepStatus>;
+    }
+  | {
+      type: "composition.set";
+      compositionId?: string;
+      html?: string;
+      css?: string;
+      script?: string;
+      lastLint?: TimelineProject["composition"] extends infer C
+        ? C extends { lastLint?: infer L }
+          ? L
+          : never
+        : never;
+    }
+  | {
+      type: "audio.upsert";
+      track: {
+        id?: string;
+        name: string;
+        kind?: "voice" | "bgm" | "sfx";
+        assetId: string;
+        startSec?: number;
+        durationSec?: number;
+        trimStartSec?: number;
+        volume?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
+        muted?: boolean;
+      };
+    }
+  | {
+      type: "audio.delete";
+      audioTrackId: string;
+    }
+  | {
+      type: "beats.set";
+      beats: number[];
     }
   | {
       type: "batch";
@@ -536,6 +603,52 @@ function applySingle(
         return `更新工作流「${wfDef.shortName}」步骤状态 (${updatedKeys})`;
       }
       return `切换工作流为「${wfDef.shortName}」`;
+    }
+
+    case "composition.set": {
+      const prev = draft.composition ?? {
+        compositionId: "main",
+        html: "",
+        css: "",
+        script: "",
+      };
+      draft.composition = {
+        compositionId: op.compositionId ?? prev.compositionId ?? "main",
+        html: op.html !== undefined ? op.html : prev.html,
+        css: op.css !== undefined ? op.css : prev.css,
+        script: op.script !== undefined ? op.script : prev.script,
+        lastLint: op.lastLint !== undefined ? op.lastLint : prev.lastLint,
+      };
+      return "更新 HyperFrames 画面代码 (HTML / CSS / GSAP)";
+    }
+
+    case "audio.upsert": {
+      const id = op.track.id || `aud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const parsed = AudioTrackItemSchema.parse({
+        ...op.track,
+        id,
+      });
+      const idx = draft.audioTracks.findIndex((a) => a.id === id);
+      if (idx >= 0) {
+        draft.audioTracks[idx] = parsed;
+      } else {
+        draft.audioTracks.push(parsed);
+      }
+      draft.audioTracks.sort((a, b) => a.startSec - b.startSec);
+      return `更新 FFmpeg 音轨「${parsed.name}」`;
+    }
+
+    case "audio.delete": {
+      const before = draft.audioTracks.length;
+      draft.audioTracks = draft.audioTracks.filter((a) => a.id !== op.audioTrackId);
+      return before !== draft.audioTracks.length
+        ? `移除 FFmpeg 音轨「${op.audioTrackId}」`
+        : "未找到目标音轨";
+    }
+
+    case "beats.set": {
+      draft.beats = op.beats.map((b) => Number(b.toFixed(3))).sort((a, b) => a - b);
+      return `更新 ${draft.beats.length} 个 FFmpeg 音乐鼓点锚点`;
     }
 
     case "batch": {

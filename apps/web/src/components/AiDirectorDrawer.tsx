@@ -22,41 +22,47 @@ import {
 interface AiDirectorDrawerProps {
   project: TimelineProject;
   onOpenSettings: () => void;
+  onOpenConnectMcp: () => void;
   onClose: () => void;
+  externalPrompt?: { text: string; nonce: number } | null;
 }
 
 const TOOL_CN: Record<string, string> = {
   skill_search: "检索 Skill 知识库",
   skill_get: "读取深度 Skill",
-  catalog_list_cards: "浏览动效卡目录",
-  catalog_get_card_schema: "查看卡片参数规范",
-  project_get: "读取工程状态",
+  composition_get: "读取当前画面与素材",
+  composition_set: "编写 HyperFrames 画面 + 护栏质检",
+  project_update_meta: "调整分辨率 / 时长",
+  audio_upsert: "配置 FFmpeg 独立音轨",
+  audio_delete: "删除独立音轨",
+  audio_extract_beats: "FFmpeg 提取音乐鼓点",
   workflow_update_step: "更新工作流进度条",
-  timeline_apply: "编排时间轴 / 编写 TSX",
-  tts_synthesize: "AI 配音 + 同步字幕",
-  capture_webpage: "抓取网页 2× 截图",
+  tts_synthesize: "AI 配音 + 自动同步字幕",
+  capture_webpage: "抓取网页 2× 高清截图",
   stock_search_media: "搜索免版权素材",
   sfx_search: "搜索转场音效",
-  asset_import_url: "导入素材到工程",
+  asset_import_url: "导入素材到素材箱",
   ai_generate_image: "AI 生图关键帧",
   ai_generate_video: "提交 AI 生视频",
   ai_media_task_status: "查询 AI 视频进度",
   qa_render_contact_sheet: "生成 4×2 审片拼图",
-  render_mp4: "提交视频渲染",
+  render_mp4: "提交 1080p/2K/4K 渲染",
   export_jianying_draft: "导出剪映草稿",
 };
 
 const QUICK_PROMPTS = [
-  "按当前工作流融合 Skill 帮我优化并补全这支 15 秒视频的镜头节奏",
-  "用 custom-tsx-card 现场写一个带鼓点脉冲和弹簧入场的炫酷 Remotion TSX 动效卡加到主轨",
-  "为当前视频写一段 15 秒高转化中文旁白，用 Edge-TTS 合成配音并自动同步字级字幕",
-  "先帮我生成一张 4×2 审片拼图，并推进当前工作流阶段进度",
+  "按当前工作流融合 Skill 重新编排这支 15 秒视频的画面与 GSAP 动效节奏，并自动过护栏质检",
+  "把第 10 秒到第 15 秒节奏再加快一点，加一个更有冲击力的数据卡点收尾",
+  "写一段 15 秒高转化中文口播旁白，用免费 Edge-TTS 合成配音并自动同步字幕",
+  "做一次全片 4×2 抽帧审片拼图，帮我检查画面构图与安全边距",
 ];
 
 export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   project,
   onOpenSettings,
+  onOpenConnectMcp,
   onClose,
+  externalPrompt,
 }) => {
   const [messages, setMessages] = useState<DirectorMessageItem[]>([]);
   const [configured, setConfigured] = useState(true);
@@ -87,6 +93,17 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, liveTools, liveStatus]);
+
+  // Accept one-click prompts dispatched from AssetBox ("交给 AI 编进画面") or Guardrail ("一键自动修复")
+  useEffect(() => {
+    if (!externalPrompt?.text) return;
+    if (configured && !running) {
+      void handleSend(externalPrompt.text);
+    } else {
+      setInput(externalPrompt.text);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPrompt?.nonce]);
 
   const handleSend = async (customText?: string) => {
     const text = (customText ?? input).trim();
@@ -215,7 +232,7 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
               </span>
             </div>
             <div className="text-[10px] opacity-55 truncate font-mono">
-              {configured ? `大脑: ${modelName || "已配置"} · 支持 TSX 编程` : "尚未配置大脑 LLM Key"}
+              {configured ? `大脑: ${modelName || "已配置"} · HyperFrames 自动质检` : "可配置网页大脑或接外部 MCP"}
             </div>
           </div>
         </div>
@@ -247,16 +264,24 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
       {/* Missing LLM Key CTA */}
       {!configured && (
         <div className="m-3 p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2 shrink-0">
-          <div className="font-semibold text-amber-200">先配置一个大模型 API Key 即可启动内置导演</div>
+          <div className="font-semibold text-amber-200">两种方式指挥 AI 帮你剪片（零剪辑门槛）</div>
           <p className="text-[11px] opacity-80 leading-snug">
-            支持 OpenAI / DeepSeek / Claude 中转 / Gemini 兼容接口。配好后 AI 会自动读取当前 SQLite 融合 Skill、自主调配音/抓图/生图/生视频 API 并直接编写 Remotion TSX 动效！
+            ① 配一个网页内置大模型 Key（OpenAI / DeepSeek / Claude / Gemini）直接在此对话；② 或者点下方直接接外部 Claude / Cursor / Antigravity MCP！
           </p>
-          <button
-            onClick={onOpenSettings}
-            className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
-          >
-            前往「设置中心 → AI 导演大脑」配置
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              onClick={onOpenSettings}
+              className="py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+            >
+              配置内置大脑 Key
+            </button>
+            <button
+              onClick={onOpenConnectMcp}
+              className="py-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-semibold text-[11px] cursor-pointer"
+            >
+              接入外部 MCP
+            </button>
+          </div>
         </div>
       )}
 
@@ -273,10 +298,10 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             >
               <div className="font-semibold flex items-center gap-1.5 text-purple-300">
                 <Code2 className="w-3.5 h-3.5" />
-                已自动注入「{wf.shortName}」融合 Skill + TSX 沙盒能力
+                已接入「{wf.shortName}」融合 Skill + 防翻车护栏
               </div>
               <p className="text-[11px] opacity-70 leading-relaxed">
-                直接告诉我你想做什么视频——我会自动遵循高星 Skill 规范、调用网页抓图/配音/素材/AI 生图生视频 API，还能现场写 Remotion TSX 代码做定制特效。
+                像平时使唤助理一样直接说需求（比如“第 12 秒节奏加快 / 这里加点击特效”）——AI 写完画面会自动跑规范质检与无头浏览器自查，有错自己修好，你只管审片。
               </p>
             </div>
             <div className="space-y-1.5">
@@ -362,7 +387,7 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                 void handleSend();
               }
             }}
-            placeholder="发一句话让 AI 导演编程写动效、抓图、配音或改镜头（Enter 发送）..."
+            placeholder="直接说你想改什么，如“第 12 秒节奏再快点 / 加个点击特效”（Enter 发送）..."
             className="flex-1 rounded-lg px-2.5 py-2 border text-xs resize-none"
             style={{
               backgroundColor: "var(--studio-bg)",
