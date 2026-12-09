@@ -332,16 +332,40 @@ export const App: React.FC = () => {
     await loadProject(res.project.id);
   };
 
-  const handleStartRender = async (kind: "mp4" | "still" | "contact-sheet") => {
+  const handleStartRender = async (
+    kind: "mp4" | "still" | "contact-sheet",
+    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number },
+  ) => {
     if (!project) return;
     try {
       const res = await studioApi.startRender(project.id, {
         kind,
         ...(kind === "still" ? { frame: currentFrame } : {}),
         ...(kind === "contact-sheet" ? { count: 8 } : {}),
+        ...(kind === "mp4" && opts?.codec ? { codec: opts.codec } : {}),
+        ...(kind === "mp4" && opts?.crf !== undefined ? { crf: opts.crf } : {}),
       });
       setRenderJobs((prev) => [res.job, ...prev]);
       flashToast(`已加入渲染队列（${res.job.id}）`, "info");
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleExportJianying = async (mode: "zip" | "local-worker") => {
+    if (!project) return;
+    try {
+      const res = await studioApi.exportJianying(project.id, { mode });
+      if (res.mode === "zip" && res.downloadUrl) {
+        const a = document.createElement("a");
+        a.href = res.downloadUrl;
+        a.download = res.zipFilename || `${project.id}_jianying.zip`;
+        a.click();
+        flashToast(`剪映草稿包已生成并开始下载（${res.draftName}）`, "info");
+      } else if (res.job) {
+        setRenderJobs((prev) => [res.job!, ...prev]);
+        flashToast(`已发送本机剪映草稿直写任务（${res.job.id}）`, "info");
+      }
     } catch (err) {
       flashToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -714,7 +738,8 @@ export const App: React.FC = () => {
                 : `${project.meta.width}×${project.meta.height}`
               : "1080p"
           }
-          onStartRender={(kind) => void handleStartRender(kind)}
+          onStartRender={(kind, opts) => void handleStartRender(kind, opts)}
+          onExportJianying={(mode) => handleExportJianying(mode)}
           onClose={() => setShowExportModal(false)}
         />
       )}

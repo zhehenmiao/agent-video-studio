@@ -123,13 +123,29 @@ export class RenderQueue {
       });
 
       if (job.kind === "mp4") {
-        const filename = `${project.id}-${job.id}.mp4`;
+        const videoCodec = String(job.params.codec || "h264") as
+          | "h264"
+          | "h265"
+          | "vp9-alpha";
+        const isAlphaWebm = videoCodec === "vp9-alpha";
+        const ext = isAlphaWebm ? "webm" : "mp4";
+        const crf =
+          typeof job.params.crf === "number"
+            ? job.params.crf
+            : videoCodec === "h265"
+              ? 20
+              : isAlphaWebm
+                ? 24
+                : 18;
+        const filename = `${project.id}-${videoCodec}-${job.id}.${ext}`;
         const outputPath = path.join(config.rendersDir, filename);
 
         await renderMedia({
           composition,
           serveUrl,
-          codec: "h264",
+          codec: isAlphaWebm ? "vp9" : videoCodec,
+          crf,
+          ...(isAlphaWebm ? { pixelFormat: "yuva420p" as const, imageFormat: "png" as const } : {}),
           outputLocation: outputPath,
           inputProps,
           concurrency: config.remotionConcurrency,

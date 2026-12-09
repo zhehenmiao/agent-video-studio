@@ -16,6 +16,7 @@
  *   POLL_INTERVAL_MS     Poll interval in ms (default 2500)
  */
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -23,7 +24,11 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
-import type { RenderJob, TimelineProject } from "@studio/schema";
+import {
+  buildJianyingDraft,
+  type RenderJob,
+  type TimelineProject,
+} from "@studio/schema";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -68,8 +73,112 @@ const REMOTION_CONCURRENCY = Number(
 );
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.POLL_INTERVAL_MS || 2500));
 const REMOTION_ENTRY = path.join(REPO_ROOT, "packages/remotion/src/entry.ts");
+const ASSET_CACHE_DIR = path.join(LOCAL_RENDERS_DIR, ".asset-cache");
+const JIANYING_DRAFTS_ENV = (process.env.JIANYING_DRAFTS_DIR || "").trim();
 
 fs.mkdirSync(LOCAL_RENDERS_DIR, { recursive: true });
+fs.mkdirSync(ASSET_CACHE_DIR, { recursive: true });
+
+/** Detect Windows JianYing Pro draft root or fallback to ./local-renders/jianying-drafts */
+function resolveJianyingDraftsDir(overrideDir?: string): { dir: string; isNativeJianying: boolean } {
+  const candidates = [
+    overrideDir?.trim(),
+    JIANYING_DRAFTS_ENV,
+    process.env.LOCALAPPDATA
+      ? path.join(
+          process.env.LOCALAPPDATA,
+          "JianyingPro",
+          "User Data",
+          "Projects",
+          "com.lveditor.draft",
+        )
+      : "",
+    path.join(os.homedir(), "JianyingPro Drafts"),
+  ].filter(Boolean) as string[];
+
+  for (const c of candidates) {
+    if (fs.existsSync(c) && fs.statSync(c).isDirectory()) {
+      return { dir: c, isNativeJianying: true };
+    }
+  }
+  const fallback = path.join(LOCAL_RENDERS_DIR, "jianying-drafts");
+  fs.mkdirSync(fallback, { recursive: true });
+  return { dir: fallback, isNativeJianying: false };
+}
+
+/** Tiny local 127.0.0.1 HTTP server serving cached assets at zero tunnel latency during 4K renders */
+let assetCacheServerUrl: string | null = null;
+async function ensureAssetCacheServer(): Promise<string> {
+  if (assetCacheServerUrl) return assetCacheServerUrl;
+  const server = http.createServer((req, res) => {
+    const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
+    const cleanRel = reqPath.replace(/^\/+/, "");
+    if (!cleanRel || cleanRel.includes("..")) {
+      res.writeHead(400);
+      res.end("Bad path");
+      return;
+    }
+    const localFile = path.join(ASSET_CACHE_DIR, cleanRel);
+    if (!fs.existsSync(localFile) || !fs.statSync(localFile).isFile()) {
+      res.writeHead(404);
+      res.end("Not cached");
+      return;
+    }
+    const stat = fs.statSync(localFile);
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+        res.writeHead(206, {
+          "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": end - start + 1,
+        });
+        fs.createReadStream(localFile, { start, end }).pipe(res);
+        return;
+      }
+    }
+    res.writeHead(200, {
+      "Content-Length": stat.size,
+      "Accept-Ranges": "bytes",
+    });
+    fs.createReadStream(localFile).pipe(res);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  assetCacheServerUrl = `http://127.0.0.1:${port}`;
+  console.log(`[worker] Local asset cache proxy ready at ${assetCacheServerUrl}`);
+  return assetCacheServerUrl;
+}
+
+/** Pre-downloads any remote /media/* assets used by the project into local disk cache once */
+async function warmProjectAssetCache(project: TimelineProject): Promise<Map<string, string>> {
+  const localFileMap = new Map<string, string>();
+  const assets = Object.values(project.assets);
+  for (const asset of assets) {
+    if (!asset.url.startsWith("/media/")) continue;
+    const rel = asset.url.replace(/^\/+/, "");
+    const cacheFile = path.join(ASSET_CACHE_DIR, rel);
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
+      const remoteUrl = `${STUDIO_URL}${asset.url}`;
+      const res = await fetch(remoteUrl, { headers: authHeaders() });
+      if (!res.ok) {
+        console.warn(`[worker] Failed to cache asset ${asset.name} (${res.status})`);
+        continue;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(cacheFile, buf);
+      console.log(`[worker] Cached asset locally: ${asset.name} (${Math.round(buf.length / 1024)} KB)`);
+    }
+    localFileMap.set(asset.id, cacheFile);
+  }
+  return localFileMap;
+}
 
 let bundlePromise: Promise<string> | null = null;
 async function ensureBundle(): Promise<string> {
@@ -166,12 +275,67 @@ async function processJob(job: RenderJob, project: TimelineProject) {
   );
 
   try {
+    // Handle Mode 2 Direct-to-Windows JianYing Pro draft write cleanly (no Remotion render needed)
+    if (job.kind === "jianying-draft") {
+      await reportProgress(job.id, 15);
+      const cachedFiles = await warmProjectAssetCache(project);
+      await reportProgress(job.id, 45);
+
+      const { dir: draftsRoot, isNativeJianying } = resolveJianyingDraftsDir(
+        typeof job.params.draftsDir === "string" ? job.params.draftsDir : undefined,
+      );
+      const customDraftName =
+        typeof job.params.draftName === "string" && job.params.draftName.trim()
+          ? job.params.draftName.trim()
+          : `${project.name}_v${project.version}`;
+
+      const safeDraftFolder =
+        customDraftName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 64) ||
+        `StudioDraft_${project.id}`;
+      const targetDir = path.join(draftsRoot, safeDraftFolder);
+      const resDir = path.join(targetDir, "Resources");
+      fs.mkdirSync(resDir, { recursive: true });
+
+      const draft = buildJianyingDraft(project, {
+        draftName: safeDraftFolder,
+        assetPathResolver: (_asset, bundledFilename) => path.join(resDir, bundledFilename),
+      });
+
+      // Copy cached media files into draft Resources/
+      for (const item of draft.bundledAssets) {
+        const src = cachedFiles.get(item.asset.id);
+        if (src && fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(resDir, item.bundledFilename));
+        }
+      }
+
+      const contentJson = JSON.stringify(draft.draftContent);
+      const metaJson = JSON.stringify(draft.draftMetaInfo);
+      fs.writeFileSync(path.join(targetDir, "draft_content.json"), contentJson, "utf8");
+      fs.writeFileSync(path.join(targetDir, "draft_info.json"), contentJson, "utf8");
+      fs.writeFileSync(path.join(targetDir, "draft_meta_info.json"), metaJson, "utf8");
+      fs.writeFileSync(path.join(targetDir, "README-剪映导入说明.txt"), draft.readmeText, "utf8");
+
+      console.log(
+        `[worker] JianYing draft written directly to: ${targetDir} (${isNativeJianying ? "Native JianYing Pro Dir" : "Local Fallback Dir"})`,
+      );
+      await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
+        localOnlyPath: targetDir,
+        filename: safeDraftFolder,
+      });
+      return;
+    }
+
     const serveUrl = await ensureBundle();
     await reportProgress(job.id, 10);
 
+    // Pre-cache all remote server assets locally so 4K rendering never re-fetches over CF Tunnel
+    const cacheBaseUrl = await ensureAssetCacheServer();
+    await warmProjectAssetCache(project);
+
     const inputProps = {
       project,
-      assetBaseUrl: STUDIO_URL,
+      assetBaseUrl: cacheBaseUrl,
     };
 
     const composition = await selectComposition({
@@ -181,15 +345,27 @@ async function processJob(job: RenderJob, project: TimelineProject) {
     });
 
     if (job.kind === "mp4") {
-      const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${job.id}.mp4`;
+      const videoCodec = String(job.params.codec || "h264") as "h264" | "h265" | "vp9-alpha";
+      const isAlphaWebm = videoCodec === "vp9-alpha";
+      const ext = isAlphaWebm ? "webm" : "mp4";
+      const crf =
+        typeof job.params.crf === "number"
+          ? job.params.crf
+          : videoCodec === "h265"
+            ? 20
+            : isAlphaWebm
+              ? 24
+              : 18;
+      const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${videoCodec}-${job.id}.${ext}`;
       const localPath = path.join(projDir, filename);
       let lastReported = 10;
 
       await renderMedia({
         composition,
         serveUrl,
-        codec: "h264",
-        crf: 18, // crisp 4K/1080p mastering quality
+        codec: isAlphaWebm ? "vp9" : videoCodec,
+        crf,
+        ...(isAlphaWebm ? { pixelFormat: "yuva420p" as const, imageFormat: "png" as const } : {}),
         outputLocation: localPath,
         inputProps,
         concurrency: REMOTION_CONCURRENCY,
@@ -202,7 +378,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         },
       });
 
-      console.log(`[worker] Local MP4 ready: ${localPath}`);
+      console.log(`[worker] Local ${ext.toUpperCase()} (${videoCodec}) ready: ${localPath}`);
       await reportProgress(job.id, 95);
       await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);

@@ -10,6 +10,7 @@ import websocket from "@fastify/websocket";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   ActorSchema,
+  buildJianyingDraft,
   CARD_CATALOG,
   getCardDefinition,
   MediaAsset,
@@ -36,6 +37,7 @@ import {
   runGenerateAiImage,
   runGenerateAiVideo,
 } from "./tools/ai-media.js";
+import { buildZipBuffer, type ZipEntryInput } from "./tools/zip.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -102,6 +104,64 @@ async function main() {
     );
     hub.broadcastProject(applied.project, applied.entry);
     return asset;
+  };
+
+  const exportJianyingZip = (
+    projectId: string,
+    draftName?: string,
+  ): {
+    draftName: string;
+    zipFilename: string;
+    downloadUrl: string;
+    sizeBytes: number;
+    stats: {
+      videoSegments: number;
+      audioSegments: number;
+      textSegments: number;
+      durationUs: number;
+    };
+  } => {
+    const project = store.getProject(projectId);
+    if (!project) throw new Error(`工程 "${projectId}" 不存在。`);
+
+    const draft = buildJianyingDraft(project, {
+      draftName,
+      assetPathResolver: (_asset, bundledFilename) => `Resources/${bundledFilename}`,
+    });
+
+    const folder = draft.draftName;
+    const contentJson = JSON.stringify(draft.draftContent, null, 2);
+    const metaJson = JSON.stringify(draft.draftMetaInfo, null, 2);
+
+    const entries: ZipEntryInput[] = [
+      { name: `${folder}/draft_content.json`, data: contentJson },
+      { name: `${folder}/draft_info.json`, data: contentJson },
+      { name: `${folder}/draft_meta_info.json`, data: metaJson },
+      { name: `${folder}/README-剪映导入说明.txt`, data: draft.readmeText },
+    ];
+
+    for (const item of draft.bundledAssets) {
+      if (item.asset.localPath && fs.existsSync(item.asset.localPath)) {
+        entries.push({
+          name: `${folder}/Resources/${item.bundledFilename}`,
+          data: fs.readFileSync(item.asset.localPath),
+          storeOnly: true,
+        });
+      }
+    }
+
+    const zipBuf = buildZipBuffer(entries);
+    const zipFilename = `${sanitizeFilename(project.id)}_jianying_${Date.now().toString(36)}.zip`;
+    const destPath = path.join(config.rendersDir, zipFilename);
+    fs.writeFileSync(destPath, zipBuf);
+
+    return {
+      draftName: draft.draftName,
+      zipFilename,
+      downloadUrl: `/media/renders/${zipFilename}`,
+      sizeBytes: zipBuf.length,
+      stats: draft.stats,
+    };
   };
 
   // Optional Bearer Token auth on /api/v1/* and /mcp when API_TOKEN is configured
@@ -198,6 +258,7 @@ async function main() {
       renderQueue,
       settings,
       importUrlAsset,
+      exportJianyingZip,
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -719,21 +780,56 @@ async function main() {
     }
   });
 
+  // ── Dual-Mode JianYing Pro Draft Export (Web ZIP + Local PC Direct Write) ─
+  app.post("/api/v1/projects/:id/export/jianying", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      mode?: "zip" | "local-worker";
+      draftName?: string;
+      draftsDir?: string;
+    };
+
+    if (body.mode === "local-worker") {
+      const job = renderQueue.enqueue(id, "jianying-draft", {
+        ...(body.draftName ? { draftName: body.draftName } : {}),
+        ...(body.draftsDir ? { draftsDir: body.draftsDir } : {}),
+      });
+      return reply.code(202).send({ mode: "local-worker", job });
+    }
+
+    try {
+      const out = exportJianyingZip(id, body.draftName);
+      return reply.code(201).send({ mode: "zip", ...out });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   // ── Async Renders & Visual QA ───────────────────────────────────────────
   app.post("/api/v1/projects/:id/render", async (request, reply) => {
     const { id } = request.params as { id: string };
     if (!store.getProject(id)) return reply.code(404).send({ error: "Project not found" });
     const body = (request.body ?? {}) as {
-      kind?: "mp4" | "still" | "contact-sheet";
+      kind?: "mp4" | "still" | "contact-sheet" | "jianying-draft";
       frame?: number;
       count?: number;
       frames?: number[];
+      codec?: "h264" | "h265" | "vp9-alpha";
+      crf?: number;
+      draftName?: string;
+      draftsDir?: string;
     };
     const kind = body.kind ?? "mp4";
     const job = renderQueue.enqueue(id, kind, {
       ...(body.frame !== undefined ? { frame: body.frame } : {}),
       ...(body.count !== undefined ? { count: body.count } : {}),
       ...(body.frames !== undefined ? { frames: body.frames } : {}),
+      ...(body.codec !== undefined ? { codec: body.codec } : {}),
+      ...(body.crf !== undefined ? { crf: body.crf } : {}),
+      ...(body.draftName !== undefined ? { draftName: body.draftName } : {}),
+      ...(body.draftsDir !== undefined ? { draftsDir: body.draftsDir } : {}),
     });
     return reply.code(202).send({ job });
   });
@@ -820,17 +916,31 @@ async function main() {
     const { jobId } = request.params as { jobId: string };
     const existing = store.getRenderJob(jobId);
     if (!existing) return reply.code(404).send({ error: "Render job not found" });
-    const body = (request.body ?? {}) as { filename?: string };
+    const body = (request.body ?? {}) as { filename?: string; localOnlyPath?: string };
+
+    // Direct local disk jobs (e.g., Windows JianYing draft folder write) complete without chunk upload
+    if (body.localOnlyPath) {
+      const updated = store.updateRenderJob(jobId, {
+        status: "completed",
+        progress: 100,
+        outputPath: body.localOnlyPath,
+        outputUrl: null,
+        error: null,
+      });
+      if (updated) hub.broadcastRenderJob(updated);
+      return { job: updated };
+    }
+
     const dir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
     if (!fs.existsSync(dir)) {
       return reply.code(400).send({ error: "No uploaded chunks found for this render job" });
     }
     const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
-    const isMp4 = existing.kind === "mp4";
-    const targetDir = isMp4 ? config.rendersDir : config.qaDir;
-    const urlPrefix = isMp4 ? "/media/renders/" : "/media/qa/";
+    const isVideo = existing.kind === "mp4";
+    const targetDir = isVideo ? config.rendersDir : config.qaDir;
+    const urlPrefix = isVideo ? "/media/renders/" : "/media/qa/";
     const safeName = sanitizeFilename(
-      body.filename || `${existing.projectId}-${jobId}.${isMp4 ? "mp4" : "png"}`,
+      body.filename || `${existing.projectId}-${jobId}.${isVideo ? "mp4" : "png"}`,
     );
     const destPath = path.join(targetDir, safeName);
 

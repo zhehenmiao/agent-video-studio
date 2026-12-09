@@ -54,7 +54,7 @@ ${cardsTable}
 - **TTS & Captions**: \`tts_synthesize\` (Edge-TTS free default / BreezeBlue Breeze TTS 2 / Fish Audio / OpenAI TTS + word-level captions), \`caption_transcribe_asset\` (Whisper word timestamps)
 - **Web Capture & Stock**: \`capture_webpage\` (2x Chromium screenshot + exact CSS selector % bounding boxes), \`stock_search_media\` (Pexels / Pixabay), \`sfx_search\` (Freesound)
 - **AI Generation**: \`ai_generate_image\` (Gemini / OpenAI Image), \`ai_generate_video\` (Veo / Kling / Seedance async + Webhook), \`ai_media_task_status\`
-- **Visual QA & Export**: \`qa_render_still\`, \`qa_render_contact_sheet\`, \`render_mp4\`, \`render_status\`
+- **Visual QA & Export**: \`qa_render_still\`, \`qa_render_contact_sheet\`, \`render_mp4\` (H.264 / H.265 4K / VP9 Alpha WebM), \`export_jianying_draft\` (Web .zip or local Windows JianYing Pro folder), \`render_status\`
 
 ## Quick REST Fallback (curl)
 

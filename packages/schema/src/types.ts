@@ -167,10 +167,13 @@ export const RenderJobStatusSchema = z.enum([
 
 export type RenderJobStatus = z.infer<typeof RenderJobStatusSchema>;
 
+export const VideoExportCodecSchema = z.enum(["h264", "h265", "vp9-alpha"]);
+export type VideoExportCodec = z.infer<typeof VideoExportCodecSchema>;
+
 export const RenderJobSchema = z.object({
   id: z.string(),
   projectId: z.string(),
-  kind: z.enum(["mp4", "still", "contact-sheet"]),
+  kind: z.enum(["mp4", "still", "contact-sheet", "jianying-draft"]),
   status: RenderJobStatusSchema,
   progress: z.number().min(0).max(100),
   outputPath: z.string().nullable(),

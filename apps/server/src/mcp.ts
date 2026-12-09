@@ -44,8 +44,15 @@ export function createStudioMcpServer(deps: {
   renderQueue: RenderQueue;
   settings: SettingsManager;
   importUrlAsset: (projectId: string, url: string, name?: string) => Promise<unknown>;
+  exportJianyingZip: (projectId: string, draftName?: string) => {
+    draftName: string;
+    zipFilename: string;
+    downloadUrl: string;
+    sizeBytes: number;
+    stats: Record<string, number>;
+  };
 }) {
-  const { store, hub, renderQueue, settings, importUrlAsset } = deps;
+  const { store, hub, renderQueue, settings, importUrlAsset, exportJianyingZip } = deps;
 
   const server = new McpServer({
     name: "agent-video-studio",
@@ -706,12 +713,49 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "render_mp4",
-    "Queue a full H.264 MP4 export in the server's serial render queue (returns immediately to avoid Cloudflare 100s timeout).",
-    { projectId: z.string().min(1) },
-    async ({ projectId }) => {
+    "Queue a full video export (H.264 MP4, H.265/HEVC 4K MP4, or VP9 Alpha transparent WebM) in the render queue. Returns immediately to avoid Cloudflare 100s timeout.",
+    {
+      projectId: z.string().min(1),
+      codec: z.enum(["h264", "h265", "vp9-alpha"]).optional(),
+      crf: z.number().int().min(10).max(35).optional(),
+    },
+    async ({ projectId, codec, crf }) => {
       try {
-        const job = renderQueue.enqueue(projectId, "mp4", {});
+        const job = renderQueue.enqueue(projectId, "mp4", {
+          ...(codec ? { codec } : {}),
+          ...(crf !== undefined ? { crf } : {}),
+        });
         return ok({ job });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "export_jianying_draft",
+    "Export the project as a JianYing Pro (剪映专业版) editable draft with all bundled media, timeline tracks, motion text cues, and synchronized captions. Supports mode='zip' (instant downloadable .zip archive) or mode='local-worker' (writes directly into the local Windows PC JianYing Pro Drafts folder).",
+    {
+      projectId: z.string().min(1),
+      mode: z.enum(["zip", "local-worker"]).optional(),
+      draftName: z.string().optional(),
+      draftsDir: z.string().optional(),
+    },
+    async ({ projectId, mode, draftName, draftsDir }) => {
+      try {
+        if (mode === "local-worker") {
+          const job = renderQueue.enqueue(projectId, "jianying-draft", {
+            ...(draftName ? { draftName } : {}),
+            ...(draftsDir ? { draftsDir } : {}),
+          });
+          return ok({ mode: "local-worker", job });
+        }
+        const out = exportJianyingZip(projectId, draftName);
+        return ok({
+          mode: "zip",
+          ...out,
+          absoluteDownloadUrl: `${config.publicBaseUrl}${out.downloadUrl}`,
+        });
       } catch (err) {
         return fail(err);
       }

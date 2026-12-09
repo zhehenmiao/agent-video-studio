@@ -209,7 +209,14 @@ export const studioApi = {
 
   startRender: (
     projectId: string,
-    body: { kind: "mp4" | "still" | "contact-sheet"; frame?: number; count?: number },
+    body: {
+      kind: "mp4" | "still" | "contact-sheet" | "jianying-draft";
+      frame?: number;
+      count?: number;
+      codec?: "h264" | "h265" | "vp9-alpha";
+      crf?: number;
+      draftName?: string;
+    },
   ) =>
     apiFetch<{ job: RenderJob }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/render`,
@@ -218,6 +225,23 @@ export const studioApi = {
         body: JSON.stringify(body),
       },
     ),
+
+  exportJianying: (
+    projectId: string,
+    body: { mode: "zip" | "local-worker"; draftName?: string; draftsDir?: string },
+  ) =>
+    apiFetch<{
+      mode: "zip" | "local-worker";
+      draftName?: string;
+      zipFilename?: string;
+      downloadUrl?: string;
+      sizeBytes?: number;
+      stats?: { videoSegments: number; audioSegments: number; textSegments: number };
+      job?: RenderJob;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/export/jianying`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   // ── Settings Center ─────────────────────────────────────────────────────
   getSettings: () =>
