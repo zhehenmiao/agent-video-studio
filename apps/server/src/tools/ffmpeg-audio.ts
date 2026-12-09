@@ -257,7 +257,7 @@ export interface SilenceTrimResult {
 export async function detectAudioSilences(
   inputPath: string,
   options?: { noiseDb?: number; minSilenceSec?: number },
-): Promise<{ totalDurationSec: number; silences: SilenceInterval[] }> {
+): Promise<{ totalDurationSec: number; hasAudio: boolean; silences: SilenceInterval[] }> {
   if (!fs.existsSync(inputPath)) {
     throw new Error(`音视频素材不存在: ${inputPath}`);
   }
@@ -265,27 +265,47 @@ export async function detectAudioSilences(
   const noiseDb = Math.min(-10, Math.max(-70, options?.noiseDb ?? -35));
   const minSilenceSec = Math.min(5, Math.max(0.15, options?.minSilenceSec ?? 0.45));
 
-  const { stderr } = await execFileAsync(
-    ffmpeg,
-    [
-      "-hide_banner",
-      "-i",
-      inputPath,
-      "-af",
-      `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`,
-      "-f",
-      "null",
-      "-",
-    ],
-    { maxBuffer: 16 * 1024 * 1024, timeout: 45_000 },
-  );
+  let log = "";
+  try {
+    const { stderr } = await execFileAsync(
+      ffmpeg,
+      [
+        "-hide_banner",
+        "-i",
+        inputPath,
+        "-af",
+        `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`,
+        "-f",
+        "null",
+        "-",
+      ],
+      { maxBuffer: 16 * 1024 * 1024, timeout: 45_000 },
+    );
+    log = String(stderr ?? "");
+  } catch (err) {
+    const errStderr = String((err as { stderr?: string }).stderr ?? "");
+    if (
+      /does not contain any stream|matches no streams|Stream map/i.test(errStderr) ||
+      !/Stream\s+#\d+:\d+.*Audio:/i.test(errStderr)
+    ) {
+      return { totalDurationSec: 0, hasAudio: false, silences: [] };
+    }
+    throw err;
+  }
 
-  const log = String(stderr ?? "");
+  const hasAudio = /Stream\s+#\d+:\d+.*Audio:/i.test(log);
   let totalDurationSec = 0;
   const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(log);
   if (durMatch) {
     totalDurationSec =
       Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]);
+  }
+  if (!hasAudio) {
+    return {
+      totalDurationSec: Number(totalDurationSec.toFixed(3)),
+      hasAudio: false,
+      silences: [],
+    };
   }
 
   const silences: SilenceInterval[] = [];
@@ -319,6 +339,7 @@ export async function detectAudioSilences(
 
   return {
     totalDurationSec: Number(totalDurationSec.toFixed(3)),
+    hasAudio: true,
     silences,
   };
 }
@@ -336,10 +357,22 @@ export async function trimAssetSilences(params: {
   marginSec?: number;
 }): Promise<SilenceTrimResult> {
   const marginSec = Math.min(0.6, Math.max(0.04, params.marginSec ?? 0.18));
-  const { totalDurationSec, silences } = await detectAudioSilences(params.inputPath, {
+  const { totalDurationSec, hasAudio, silences } = await detectAudioSilences(params.inputPath, {
     noiseDb: params.noiseDb,
     minSilenceSec: params.minSilenceSec,
   });
+
+  if (!hasAudio) {
+    return {
+      trimmed: false,
+      reason: "该素材不含音频轨，无需去气口",
+      originalDurationSec: totalDurationSec,
+      newDurationSec: totalDurationSec,
+      removedSec: 0,
+      silenceCount: 0,
+      keepSegments: totalDurationSec > 0 ? [{ startSec: 0, endSec: totalDurationSec }] : [],
+    };
+  }
 
   if (totalDurationSec <= 0.3 || silences.length === 0) {
     return {

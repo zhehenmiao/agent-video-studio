@@ -75,6 +75,7 @@ export class RenderQueue {
 
   private async executeJob(job: RenderJob) {
     this.updateJob(job.id, { status: "running", progress: 2 });
+    const tempDir = path.join(config.qaDir, `_tmp_${job.id}`);
 
     try {
       const project = this.store.getProject(job.projectId);
@@ -89,7 +90,6 @@ export class RenderQueue {
       const internalBase = `http://127.0.0.1:${config.port}`;
       const tokenSuffix = config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : "";
       const previewUrl = `${internalBase}/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?render=1${tokenSuffix}`;
-      const tempDir = path.join(config.qaDir, `_tmp_${job.id}`);
 
       const resolveAssetLocalPath = (assetId: string) => {
         const asset = project.assets[assetId];
@@ -115,7 +115,6 @@ export class RenderQueue {
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
         });
 
-        fs.rmSync(tempDir, { recursive: true, force: true });
         this.updateJob(job.id, {
           status: "completed",
           progress: 100,
@@ -141,7 +140,6 @@ export class RenderQueue {
           resolveAssetLocalPath,
         });
 
-        fs.rmSync(tempDir, { recursive: true, force: true });
         this.updateJob(job.id, {
           status: "completed",
           progress: 100,
@@ -172,7 +170,6 @@ export class RenderQueue {
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
         });
 
-        fs.rmSync(tempDir, { recursive: true, force: true });
         this.updateJob(job.id, {
           status: "completed",
           progress: 100,
@@ -184,6 +181,10 @@ export class RenderQueue {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.updateJob(job.id, { status: "failed", error: msg });
+    } finally {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch {}
     }
   }
 }

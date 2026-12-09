@@ -360,11 +360,18 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       await page.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
+      await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
 
       const seekTo = async (f: number) => {
-        await page.evaluate((sec: number) => {
-          const w = window as unknown as { __hfSeek?: (s: number) => void };
+        await page.evaluate(async (sec: number) => {
+          const w = window as unknown as {
+            __hfSeek?: (s: number) => void;
+            __hfWaitMediaReady?: () => Promise<void>;
+          };
           w.__hfSeek?.(sec);
+          if (w.__hfWaitMediaReady) {
+            await w.__hfWaitMediaReady();
+          }
         }, f / fps);
         await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
       };
@@ -386,26 +393,32 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         const frames = Array.from({ length: count }, (_, idx) =>
           count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
         );
-        const tileDir = path.join(projDir, job.id);
+        const tileDir = path.join(projDir, `_tiles_${job.id}`);
         fs.mkdirSync(tileDir, { recursive: true });
-        const tiles: string[] = [];
-        for (let i = 0; i < frames.length; i++) {
-          await seekTo(frames[i]);
-          const fp = path.join(tileDir, `t${i}.png`);
-          await page.screenshot({ path: fp, type: "png" });
-          tiles.push(fp);
-          await reportProgress(job.id, Math.round(15 + ((i + 1) / frames.length) * 70));
+        try {
+          const tiles: string[] = [];
+          for (let i = 0; i < frames.length; i++) {
+            await seekTo(frames[i]);
+            const fp = path.join(tileDir, `t${i}.png`);
+            await page.screenshot({ path: fp, type: "png" });
+            tiles.push(fp);
+            await reportProgress(job.id, Math.round(15 + ((i + 1) / frames.length) * 70));
+          }
+          const sheetName = `${project.id}-sheet-${job.id}.png`;
+          const sheetPath = path.join(projDir, sheetName);
+          const ffmpeg = await resolveFfmpegBin();
+          const cols = Math.min(4, tiles.length);
+          const rows = Math.ceil(tiles.length / cols);
+          const inputs = tiles.flatMap((t) => ["-i", t]);
+          const filter = `${tiles.map((_, i) => `[${i}:v]scale=480:-1[v${i}]`).join(";")};${tiles.map((_, i) => `[v${i}]`).join("")}concat=n=${tiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
+          await execFileAsync(ffmpeg, ["-y", ...inputs, "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", sheetPath]);
+          await uploadOutputChunked(job.id, sheetPath, sheetName);
+          console.log(`[worker] Contact sheet uploaded: ${sheetPath}`);
+        } finally {
+          try {
+            fs.rmSync(tileDir, { recursive: true, force: true });
+          } catch {}
         }
-        const sheetName = `${project.id}-sheet-${job.id}.png`;
-        const sheetPath = path.join(projDir, sheetName);
-        const ffmpeg = await resolveFfmpegBin();
-        const cols = Math.min(4, tiles.length);
-        const rows = Math.ceil(tiles.length / cols);
-        const inputs = tiles.flatMap((t) => ["-i", t]);
-        const filter = `${tiles.map((_, i) => `[${i}:v]scale=480:-1[v${i}]`).join(";")};${tiles.map((_, i) => `[v${i}]`).join("")}concat=n=${tiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
-        await execFileAsync(ffmpeg, ["-y", ...inputs, "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", sheetPath]);
-        await uploadOutputChunked(job.id, sheetPath, sheetName);
-        console.log(`[worker] Contact sheet uploaded: ${sheetPath}`);
         return;
       }
 
@@ -454,24 +467,36 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       });
 
       let lastPct = 12;
-      for (let f = 0; f < totalFrames; f++) {
-        await seekTo(f);
-        const buf = await page.screenshot({
-          type: isAlpha ? "png" : "jpeg",
-          ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
-        });
-        if (!ffProc.stdin.write(buf)) {
-          await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+      try {
+        for (let f = 0; f < totalFrames; f++) {
+          await seekTo(f);
+          const buf = await page.screenshot({
+            type: isAlpha ? "png" : "jpeg",
+            ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
+          });
+          if (!ffProc.stdin.write(buf)) {
+            await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+          }
+          const pct = Math.min(93, Math.round(12 + ((f + 1) / totalFrames) * 81));
+          if (pct >= lastPct + 3) {
+            lastPct = pct;
+            void reportProgress(job.id, pct);
+          }
         }
-        const pct = Math.min(93, Math.round(12 + ((f + 1) / totalFrames) * 81));
-        if (pct >= lastPct + 3) {
-          lastPct = pct;
-          void reportProgress(job.id, pct);
+        ffProc.stdin.end();
+        await ffDone;
+      } catch (err) {
+        try {
+          ffProc.kill("SIGKILL");
+        } catch {}
+        throw err;
+      } finally {
+        if (fs.existsSync(mixedWav)) {
+          try {
+            fs.rmSync(mixedWav, { force: true });
+          } catch {}
         }
       }
-      ffProc.stdin.end();
-      await ffDone;
-      if (fs.existsSync(mixedWav)) fs.rmSync(mixedWav, { force: true });
 
       console.log(`[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath}`);
       await reportProgress(job.id, 96);

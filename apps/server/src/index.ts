@@ -88,18 +88,30 @@ async function main() {
     url: string,
     customName?: string,
   ): Promise<MediaAsset> => {
-    const res = await fetch(url);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new Error("无效的素材 URL 格式");
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error("仅允许导入 http:// 或 https:// 协议的远程素材");
+    }
+    const res = await fetch(parsedUrl.toString(), { signal: AbortSignal.timeout(30_000) });
     if (!res.ok) {
       throw new Error(`Failed to fetch URL (${res.status} ${res.statusText})`);
     }
     const contentType = res.headers.get("content-type") || "application/octet-stream";
-    const urlName = path.basename(new URL(url).pathname) || "remote-asset";
+    const urlName = path.basename(parsedUrl.pathname) || "remote-asset";
     const safeName = sanitizeFilename(customName || urlName);
     const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
     const storedName = `${assetId}_${safeName}`;
     const destPath = path.join(config.assetsDir, storedName);
 
     const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 95 * 1024 * 1024) {
+      throw new Error("远程素材超过 95MB 大小限制");
+    }
     fs.writeFileSync(destPath, buf);
 
     const asset: MediaAsset = {
@@ -181,10 +193,22 @@ async function main() {
     };
   };
 
-  // Optional Bearer Token auth on /api/v1/* and /mcp when API_TOKEN is configured
+  // Optional Bearer Token auth on /api/v1/* and /mcp when API_TOKEN is configured,
+  // plus strict isolation blocking any direct DB/chunks access via /media/*
   app.addHook("onRequest", async (request, reply) => {
-    if (!config.apiToken) return;
     const urlPath = request.url.split("?")[0];
+    if (urlPath.startsWith("/media/")) {
+      const allowedMediaPrefix =
+        urlPath.startsWith("/media/assets/") ||
+        urlPath.startsWith("/media/renders/") ||
+        urlPath.startsWith("/media/qa/");
+      if (!allowedMediaPrefix || /\.sqlite/i.test(urlPath) || urlPath.includes("..")) {
+        reply.code(403).send({ error: "Forbidden media path" });
+        return;
+      }
+    }
+
+    if (!config.apiToken) return;
     const protectedRoute =
       urlPath.startsWith("/api/v1/") || urlPath === "/mcp";
     if (!protectedRoute) return;
@@ -207,10 +231,20 @@ async function main() {
     }
   });
 
-  // ── Media Static Files & Local Vendor Libraries (GSAP for HyperFrames) ──
+  // ── Media Static Files (STRICTLY scoped to assets/renders/qa — NEVER expose studio.sqlite!) ──
   await app.register(fastifyStatic, {
-    root: config.dataDir,
-    prefix: "/media/",
+    root: config.assetsDir,
+    prefix: "/media/assets/",
+    decorateReply: false,
+  });
+  await app.register(fastifyStatic, {
+    root: config.rendersDir,
+    prefix: "/media/renders/",
+    decorateReply: false,
+  });
+  await app.register(fastifyStatic, {
+    root: config.qaDir,
+    prefix: "/media/qa/",
     decorateReply: false,
   });
 
@@ -226,16 +260,18 @@ async function main() {
   });
 
   // ── Health & Skill Discovery ────────────────────────────────────────────
-  app.get("/health", async () => ({
+  const healthPayload = () => ({
     ok: true,
     service: "agent-video-studio",
-    version: "2.0.0",
+    version: "2.2.1",
     engine: "hyperframes",
     renderConcurrency: config.renderConcurrency,
     renderMode: config.renderMode,
     worker: renderQueue.getWorkerStatus(),
     authEnabled: Boolean(config.apiToken),
-  }));
+  });
+  app.get("/health", async () => healthPayload());
+  app.get("/healthz", async () => healthPayload());
 
   app.get("/skill.md", async (request, reply) => {
     const proto =

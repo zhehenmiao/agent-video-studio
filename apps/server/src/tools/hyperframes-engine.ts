@@ -248,16 +248,21 @@ export function buildHyperframesDocument(
 
   const renderMode = Boolean(options?.renderMode);
 
-  // Use safe JSON escaping so </script> inside captions/data can never break HTML
+  // Use safe JSON & HTML escaping so </script> or special chars in captions/titles can never break DOM
   const safeJson = (obj: unknown) =>
     JSON.stringify(obj).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  const safeTitle = String(project.name || "HyperFrames")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${project.name} — HyperFrames</title>
+  <title>${safeTitle} — HyperFrames</title>
   <script src="${gsapUrl}"></script>
   <style>
     html, body {
@@ -416,19 +421,27 @@ export function buildHyperframesDocument(
         var styleMode = ${safeJson(captionStyle)};
         var accent = ${safeJson(skin.accent)};
         var html = "";
+        var escText = function (s) {
+          return String(s == null ? "" : s)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        };
         for (var k = winStart; k <= winEnd; k++) {
           var w = window.__captions[k];
+          var txt = escText(w.text);
           var isNow = k === activeIdx;
           if (styleMode === "karaoke-bold") {
-            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '4px 14px' : '4px 4px') + ';border-radius:10px;background:' + (isNow ? '#facc15' : 'transparent') + ';color:' + (isNow ? '#0f172a' : '#ffffff') + ';font-size:46px;font-weight:900;text-shadow:' + (isNow ? 'none' : '0 4px 16px rgba(0,0,0,0.9)') + ';">' + w.text + '</span>';
+            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '4px 14px' : '4px 4px') + ';border-radius:10px;background:' + (isNow ? '#facc15' : 'transparent') + ';color:' + (isNow ? '#0f172a' : '#ffffff') + ';font-size:46px;font-weight:900;text-shadow:' + (isNow ? 'none' : '0 4px 16px rgba(0,0,0,0.9)') + ';">' + txt + '</span>';
           } else if (styleMode === "cinema-bar") {
-            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? '#fde68a' : '#e7e5e4') + ';font-size:34px;font-weight:500;letter-spacing:0.06em;">' + w.text + '</span>';
+            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? '#fde68a' : '#e7e5e4') + ';font-size:34px;font-weight:500;letter-spacing:0.06em;">' + txt + '</span>';
           } else if (styleMode === "minimal-clean") {
-            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? accent : '#ffffff') + ';font-size:40px;font-weight:700;text-shadow:0 3px 14px rgba(0,0,0,0.85);">' + w.text + '</span>';
+            html += '<span style="display:inline-block;margin:0 3px;color:' + (isNow ? accent : '#ffffff') + ';font-size:40px;font-weight:700;text-shadow:0 3px 14px rgba(0,0,0,0.85);">' + txt + '</span>';
           } else if (styleMode === "neon-pop") {
-            html += '<span style="display:inline-block;margin:0 5px;padding:' + (isNow ? '3px 12px' : '3px 2px') + ';border-radius:10px;color:' + (isNow ? '#ffffff' : '#e9d5ff') + ';background:' + (isNow ? 'linear-gradient(135deg,#ec4899,#6366f1)' : 'transparent') + ';font-size:44px;font-weight:900;box-shadow:' + (isNow ? '0 0 24px rgba(236,72,153,0.65)' : 'none') + ';">' + w.text + '</span>';
+            html += '<span style="display:inline-block;margin:0 5px;padding:' + (isNow ? '3px 12px' : '3px 2px') + ';border-radius:10px;color:' + (isNow ? '#ffffff' : '#e9d5ff') + ';background:' + (isNow ? 'linear-gradient(135deg,#ec4899,#6366f1)' : 'transparent') + ';font-size:44px;font-weight:900;box-shadow:' + (isNow ? '0 0 24px rgba(236,72,153,0.65)' : 'none') + ';">' + txt + '</span>';
           } else {
-            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '2px 10px' : '2px 2px') + ';border-radius:8px;background:' + (isNow ? 'rgba(56,189,248,0.28)' : 'transparent') + ';color:' + (isNow ? accent : '#ffffff') + ';font-size:38px;font-weight:700;">' + w.text + '</span>';
+            html += '<span style="display:inline-block;margin:0 4px;padding:' + (isNow ? '2px 10px' : '2px 2px') + ';border-radius:8px;background:' + (isNow ? 'rgba(56,189,248,0.28)' : 'transparent') + ';color:' + (isNow ? accent : '#ffffff') + ';font-size:38px;font-weight:700;">' + txt + '</span>';
           }
         }
         if (styleMode === "cinema-bar") {
@@ -444,16 +457,48 @@ export function buildHyperframesDocument(
         var vids = rootEl.querySelectorAll("video");
         for (var i = 0; i < vids.length; i++) {
           var v = vids[i];
+          v.muted = true;
+          v.preload = "auto";
           var clipParent = v.closest(".clip[data-start]") || v;
           var st = parseFloat(clipParent.getAttribute("data-start") || "0");
           var target = Math.max(0, timeSec - st);
-          if (Number.isFinite(v.duration) && target < v.duration) {
-            if (Math.abs(v.currentTime - target) > 0.04) {
-              try { v.currentTime = target; } catch (e) {}
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            var clamped = Math.min(Math.max(0, v.duration - 0.02), target);
+            if (Math.abs(v.currentTime - clamped) > 0.02) {
+              try { v.currentTime = clamped; } catch (e) {}
             }
           }
         }
       }
+
+      // Ensures embedded <video> elements (Google Flow / Kling / Talking-Head MP4s) finish decoding before 4K capture
+      window.__hfWaitMediaReady = function () {
+        var vids = rootEl.querySelectorAll("video");
+        var pending = [];
+        for (var i = 0; i < vids.length; i++) {
+          (function (v) {
+            var clipParent = v.closest(".clip[data-start]");
+            if (clipParent && clipParent.style.visibility === "hidden") return;
+            if (!v.seeking && v.readyState >= 2) return;
+            pending.push(new Promise(function (resolve) {
+              var done = false;
+              var finish = function () {
+                if (done) return;
+                done = true;
+                v.removeEventListener("seeked", finish);
+                v.removeEventListener("loadeddata", finish);
+                v.removeEventListener("error", finish);
+                resolve();
+              };
+              v.addEventListener("seeked", finish, { once: true });
+              v.addEventListener("loadeddata", finish, { once: true });
+              v.addEventListener("error", finish, { once: true });
+              setTimeout(finish, 1500);
+            }));
+          })(vids[i]);
+        }
+        return pending.length > 0 ? Promise.all(pending) : Promise.resolve();
+      };
 
       window.__hfSeek = function (timeSec) {
         var t = Math.max(0, Math.min(${durationSec}, Number(timeSec) || 0));
@@ -617,11 +662,17 @@ export async function renderHyperframesJob(params: {
 
     const seekToFrame = async (f: number) => {
       const sec = f / fps;
-      await page.evaluate((t: number) => {
-        const w = window as unknown as { __hfSeek?: (s: number) => void };
+      await page.evaluate(async (t: number) => {
+        const w = window as unknown as {
+          __hfSeek?: (s: number) => void;
+          __hfWaitMediaReady?: () => Promise<void>;
+        };
         w.__hfSeek?.(t);
+        if (w.__hfWaitMediaReady) {
+          await w.__hfWaitMediaReady();
+        }
       }, sec);
-      // Allow Chromium 1 paint tick for layout/SVG/canvas flush
+      // Allow Chromium 1 paint tick for layout/SVG/canvas/video frame flush
       await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
       );
@@ -752,24 +803,31 @@ export async function renderHyperframesJob(params: {
     });
 
     let lastPct = 10;
-    for (let f = 0; f < totalFrames; f++) {
-      await seekToFrame(f);
-      const buf = await page.screenshot({
-        type: isAlpha ? "png" : "jpeg",
-        ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
-      });
-      if (!ffProc.stdin.write(buf)) {
-        await new Promise<void>((resolve) => ffProc.stdin.once("drain", resolve));
+    try {
+      for (let f = 0; f < totalFrames; f++) {
+        await seekToFrame(f);
+        const buf = await page.screenshot({
+          type: isAlpha ? "png" : "jpeg",
+          ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
+        });
+        if (!ffProc.stdin.write(buf)) {
+          await new Promise<void>((resolve) => ffProc.stdin.once("drain", resolve));
+        }
+        const pct = Math.min(96, Math.round(12 + ((f + 1) / totalFrames) * 84));
+        if (pct >= lastPct + 3) {
+          lastPct = pct;
+          params.onProgress?.(pct);
+        }
       }
-      const pct = Math.min(96, Math.round(12 + ((f + 1) / totalFrames) * 84));
-      if (pct >= lastPct + 3) {
-        lastPct = pct;
-        params.onProgress?.(pct);
-      }
-    }
 
-    ffProc.stdin.end();
-    await ffExit;
+      ffProc.stdin.end();
+      await ffExit;
+    } catch (err) {
+      try {
+        ffProc.kill("SIGKILL");
+      } catch {}
+      throw err;
+    }
     params.onProgress?.(100);
     return { outputPath };
   } finally {

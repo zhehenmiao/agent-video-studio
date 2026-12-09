@@ -222,6 +222,13 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [mutedPreview, project.assets, project.audioTracks, totalSec],
   );
 
+  // Stop playback & clear annotation draft cleanly whenever switching projects
+  useEffect(() => {
+    setIsPlaying(false);
+    setPinDraft(null);
+    setAnnotateMode(false);
+  }, [project.id]);
+
   useEffect(() => {
     const onMsg = (evt: MessageEvent) => {
       if (!evt.data || typeof evt.data !== "object") return;

@@ -912,8 +912,8 @@ export async function runBuiltInDirectorChat(
     `1. 【护栏 #1 自动质检 + 睁眼看片闭环】：修改画面前先调用 composition_get 查看当前源码与素材引用（asset://<id>），再用 composition_set 提交完整 HTML/CSS/GSAP（支持定义 Hypit 风格的 variables 数组与 {{varKey}} 变量槽方便用户换词出变体）。提交后系统自动跑规范校验 + 无头浏览器 3 帧审计；**只要 ok: false 必须立即自修重提**！完成大幅改版后，务必调用一次 \`qa_visual_inspect\` 亲眼查看 4×2 抽帧拼图，发现文字遮挡/裁切/难看立即修复后再汇报！`,
     `2. 【护栏 #2 独立 FFmpeg 混音与鼓点】：配音（tts_synthesize 会自动入轨）、BGM、音效统一用 audio_upsert 管时间点与音量，BGM 上传后可调 audio_extract_beats 提取鼓点到 window.__beats 供 GSAP 精准卡点；严禁在网页里用 Audio() 硬播音频。`,
     `3. 【Hypit 参考视频复刻】：当用户提供参考视频素材 ID 要求复刻时，先调 \`reference_analyze_video\` 拆镜看图，再把文案/主色/图片抽成 \`variables\` 变量槽复刻成可复用模板。`,
-    `3. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画必须挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
-    `4. 推进工作流每一步时调用 workflow_update_step 更新顶部进度条。`,
+    `4. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画必须挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
+    `5. 推进工作流每一步时调用 workflow_update_step 更新顶部进度条。`,
     `\n===== 当前工作流融合导演手册（来自 SQLite Skill 知识库） =====\n${fusedSkill.markdown}`,
     `\n===== 当前工程实时状态 =====\n${summarizeProjectForDirector(project)}`,
   ].join("\n");
@@ -953,6 +953,7 @@ export async function runBuiltInDirectorChat(
     const callModel = () =>
       fetch(endpoint, {
         method: "POST",
+        signal: AbortSignal.timeout(120_000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${llmCfg.apiKey}`,

@@ -550,7 +550,7 @@ const DirectorConsoleApp: React.FC = () => {
 
           <button
             onClick={() => setShowWorkflowLobby(true)}
-            title="4 大视频工作流大厅"
+            title="6 大视频工作流大厅"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
           >
             <Clapperboard className="w-3.5 h-3.5" />
