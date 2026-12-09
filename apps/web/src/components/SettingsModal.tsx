@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bot,
   CheckCircle2,
   Image as ImageIcon,
   Loader2,
@@ -22,7 +23,7 @@ interface SettingsModalProps {
 type TestResult = { ok: boolean; latencyMs: number; message: string };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }) => {
-  const [tab, setTab] = useState<"tts" | "stock" | "ai">("tts");
+  const [tab, setTab] = useState<"director" | "tts" | "stock" | "ai">("director");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -180,6 +181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
         >
           {(
             [
+              ["director", "AI 导演大脑 (LLM)", Bot],
               ["tts", "配音与字幕 (TTS / Whisper)", Mic],
               ["stock", "免版权素材与音效", Search],
               ["ai", "AI 生图与生视频", Sparkles],
@@ -209,6 +211,103 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
             </div>
           ) : (
             <>
+              {tab === "director" && (
+                <div className="space-y-4">
+                  <section
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold flex items-center gap-2">
+                          <Bot className="w-4 h-4 text-purple-400" />
+                          网页内置 AI 导演大脑（OpenAI 兼容接口）
+                          {renderStatusBadge(data.director.configured)}
+                        </div>
+                        <p className="text-[11px] opacity-65 mt-1 leading-relaxed">
+                          配置后，直接在网页右上角点「AI 导演」就能一句话让 AI 读着 SQLite 融合 Skill、自主调用抓图/配音/生图/生视频 API，并直接编写 Remotion TSX 动效代码实时预览！支持 GPT-4o、Claude 中转、DeepSeek、Gemini OpenAI 兼容或本地 Ollama。
+                        </p>
+                      </div>
+                      {renderTestBtn("director")}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Base URL</label>
+                        <input
+                          type="text"
+                          value={data.director.apiBase}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              director: { ...data.director, apiBase: e.target.value },
+                            })
+                          }
+                          placeholder="https://api.openai.com/v1"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">API Key</label>
+                        <input
+                          type="password"
+                          value={data.director.apiKey}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              director: { ...data.director, apiKey: e.target.value },
+                            })
+                          }
+                          placeholder="sk-xxxxxxxx"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">
+                          模型名称（推荐强代码/工具调用模型）
+                        </label>
+                        <input
+                          type="text"
+                          value={data.director.model}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              director: { ...data.director, model: e.target.value },
+                            })
+                          }
+                          placeholder="gpt-4o / claude-sonnet-4-5 / deepseek-chat"
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] opacity-70 mb-1">
+                          单轮自主工具调用上限（3–25 步）
+                        </label>
+                        <input
+                          type="number"
+                          min={3}
+                          max={25}
+                          value={data.director.maxSteps}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              director: {
+                                ...data.director,
+                                maxSteps: Math.max(3, Math.min(25, Number(e.target.value) || 12)),
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+
               {tab === "tts" && (
                 <div className="space-y-4">
                   {/* Default TTS Selector */}

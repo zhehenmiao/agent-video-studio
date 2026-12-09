@@ -46,6 +46,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { WorkflowLobbyModal } from "./components/WorkflowLobbyModal";
 import { WorkflowGuideBar } from "./components/WorkflowGuideBar";
 import { SkillLibraryModal } from "./components/SkillLibraryModal";
+import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 
 function formatTimecode(frame: number, fps: number): string {
   const totalSec = Math.floor(frame / fps);
@@ -78,6 +79,7 @@ export const App: React.FC = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showWorkflowLobby, setShowWorkflowLobby] = useState(false);
   const [showSkillLibrary, setShowSkillLibrary] = useState(false);
+  const [showAiDirector, setShowAiDirector] = useState(false);
   const [pickingCoords, setPickingCoords] = useState(false);
   const [leftNav, setLeftNav] = useState<{
     tab?: "cards" | "assets" | "tools" | "log";
@@ -523,6 +525,19 @@ export const App: React.FC = () => {
           </div>
 
           <button
+            onClick={() => setShowAiDirector((v) => !v)}
+            title="打开 / 收起网页内置 AI 导演（自动读融合 Skill、调 API 并直接编写 Remotion TSX 动效）"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+              showAiDirector
+                ? "border-purple-400 bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow"
+                : "border-purple-500/45 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">AI 导演</span>
+          </button>
+
+          <button
             onClick={() => setShowWorkflowLobby(true)}
             title="打开 4 大视频工作流大厅与高星 Skill 矩阵"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
@@ -791,6 +806,15 @@ export const App: React.FC = () => {
               onExportJson={handleExportJson}
               onImportJson={(raw) => void handleImportJson(raw)}
             />
+
+            {/* Built-in Web AI Director Drawer */}
+            {showAiDirector && (
+              <AiDirectorDrawer
+                project={project}
+                onOpenSettings={() => setShowSettingsModal(true)}
+                onClose={() => setShowAiDirector(false)}
+              />
+            )}
           </div>
 
           {/* Bottom Multi-Track Timeline */}

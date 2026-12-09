@@ -42,6 +42,7 @@ import {
   runGenerateAiVideo,
 } from "./tools/ai-media.js";
 import { buildZipBuffer, type ZipEntryInput } from "./tools/zip.js";
+import { runBuiltInDirectorChat } from "./tools/ai-director.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -933,6 +934,72 @@ async function main() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return reply.code(msg.includes("签名") ? 403 : 400).send({ error: msg });
+    }
+  });
+
+  // ── Built-in Web AI Director Chat (Streaming NDJSON, Cloudflare-safe) ───
+  app.get("/api/v1/projects/:id/director/messages", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    return {
+      messages: store.listDirectorMessages(id, 60),
+      directorConfigured: Boolean(settings.getEffective().director.apiKey),
+      directorModel: settings.getEffective().director.model,
+    };
+  });
+
+  app.delete("/api/v1/projects/:id/director/messages", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    store.clearDirectorMessages(id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/projects/:id/director/chat", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as { message?: string };
+    const userMessage = String(body.message ?? "").trim();
+    if (!userMessage) return reply.code(400).send({ error: "请输入导演指令" });
+
+    const proto =
+      (request.headers["x-forwarded-proto"] as string) || request.protocol || "http";
+    const host =
+      (request.headers["x-forwarded-host"] as string) || request.headers.host;
+    const inferredBase =
+      process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    const writeEvent = (ev: unknown) => {
+      try {
+        reply.raw.write(`${JSON.stringify(ev)}\n`);
+      } catch {}
+    };
+
+    try {
+      await runBuiltInDirectorChat(
+        { store, hub, renderQueue, settings, importUrlAsset, exportJianyingZip },
+        {
+          projectId: id,
+          userMessage,
+          publicBaseUrl: inferredBase,
+          emit: writeEvent,
+        },
+      );
+    } catch (err) {
+      writeEvent({
+        type: "error",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      reply.raw.end();
     }
   });
 

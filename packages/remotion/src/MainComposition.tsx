@@ -36,7 +36,7 @@ import {
   TimelineMilestoneCard,
   WebpageScrollTourCard,
 } from "./cards/AdvancedCards.js";
-import { CustomHtmlCard } from "./cards/CustomSandboxCard.js";
+import { CustomHtmlCard, CustomTsxCard } from "./cards/CustomSandboxCard.js";
 import {
   CinematicLetterboxSceneCard,
   FormulaStepBoardCard,
@@ -70,6 +70,7 @@ const CARD_RENDERERS: Record<string, React.FC<CardRenderContext>> = {
   "audio-spectrum-bars": AudioSpectrumBarsCard,
   "outro-cta-card": OutroCtaCard,
   "custom-html-card": CustomHtmlCard,
+  "custom-tsx-card": CustomTsxCard,
   "line-trend-chart": LineTrendChartCard,
   "formula-step-board": FormulaStepBoardCard,
   "cinematic-letterbox-scene": CinematicLetterboxSceneCard,

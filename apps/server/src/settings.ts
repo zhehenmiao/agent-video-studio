@@ -12,9 +12,16 @@ export type SettingsTestProviderId =
   | "openaiImage"
   | "gemini"
   | "kling"
-  | "seedance";
+  | "seedance"
+  | "director";
 
 export interface StudioProviderSettings {
+  director: {
+    apiBase: string;
+    apiKey: string;
+    model: string;
+    maxSteps: number;
+  };
   tts: {
     defaultProvider: TtsProviderId;
     edge: {
@@ -88,6 +95,12 @@ function envStr(name: string, fallback = ""): string {
 
 export function getEnvDefaultSettings(): StudioProviderSettings {
   return {
+    director: {
+      apiBase: envStr("DIRECTOR_LLM_API_BASE", envStr("OPENAI_API_BASE", "https://api.openai.com/v1")),
+      apiKey: envStr("DIRECTOR_LLM_API_KEY", envStr("OPENAI_API_KEY")),
+      model: envStr("DIRECTOR_LLM_MODEL", "gpt-4o"),
+      maxSteps: Math.max(3, Math.min(25, Number(process.env.DIRECTOR_LLM_MAX_STEPS || 12))),
+    },
     tts: {
       defaultProvider: (envStr("DEFAULT_TTS_PROVIDER", "edge") as TtsProviderId) || "edge",
       edge: {
@@ -186,6 +199,14 @@ function deepMergeSettings(
   if (!patch || typeof patch !== "object") return structuredClone(base);
   const next = structuredClone(base);
 
+  const pDir = (patch.director ?? {}) as Record<string, unknown>;
+  next.director.apiBase = mergeLeafString(next.director.apiBase, pDir.apiBase);
+  next.director.apiKey = mergeLeafString(next.director.apiKey, pDir.apiKey, true);
+  next.director.model = mergeLeafString(next.director.model, pDir.model);
+  if (typeof pDir.maxSteps === "number" && Number.isFinite(pDir.maxSteps)) {
+    next.director.maxSteps = Math.max(3, Math.min(25, Math.round(pDir.maxSteps)));
+  }
+
   const pTts = (patch.tts ?? {}) as Record<string, unknown>;
   if (typeof pTts.defaultProvider === "string") {
     if (["edge", "breezeblue", "fish", "openai"].includes(pTts.defaultProvider)) {
@@ -273,6 +294,13 @@ export class SettingsManager {
   getSanitizedForClient() {
     const s = this.getEffective();
     return {
+      director: {
+        apiBase: s.director.apiBase,
+        apiKey: maskSecret(s.director.apiKey),
+        configured: Boolean(s.director.apiKey),
+        model: s.director.model,
+        maxSteps: s.director.maxSteps,
+      },
       tts: {
         defaultProvider: s.tts.defaultProvider,
         edge: { ...s.tts.edge, configured: true },
@@ -487,6 +515,26 @@ export class SettingsManager {
               return pass(`Seedance / 火山方舟接口可达（HTTP ${res.status}）`);
             }
             return fail(`Seedance 返回 HTTP ${res.status}: ${res.statusText}`);
+          }
+          case "director": {
+            const { apiBase, apiKey, model } = s.director;
+            if (!apiKey) return fail("尚未配置 AI 导演大模型 API Key");
+            const res = await fetch(`${apiBase.replace(/\/$/, "")}/chat/completions`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: JSON.stringify({
+                model: model || "gpt-4o",
+                messages: [{ role: "user", content: "hi" }],
+                max_tokens: 5,
+              }),
+              signal: controller.signal,
+            });
+            if (res.ok) return pass(`AI 导演大脑 (${model}) 对话测试通过！`);
+            const errTxt = (await res.text()).slice(0, 180);
+            return fail(`大模型返回 HTTP ${res.status}: ${errTxt || res.statusText}`);
           }
         }
       } finally {

@@ -480,7 +480,91 @@ export const studioApi = {
     apiFetch<MergedSkillPreview>(
       `/api/v1/skills/merged/${encodeURIComponent(workflowId)}${full ? "?full=1" : ""}`,
     ),
+
+  // ── Built-in Web AI Director Chat ───────────────────────────────────────
+  getDirectorMessages: (projectId: string) =>
+    apiFetch<{
+      messages: DirectorMessageItem[];
+      directorConfigured: boolean;
+      directorModel: string;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/director/messages`),
+
+  clearDirectorMessages: (projectId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/director/messages`,
+      { method: "DELETE" },
+    ),
+
+  async streamDirectorChat(
+    projectId: string,
+    message: string,
+    onEvent: (ev: DirectorStreamEvent) => void,
+  ): Promise<void> {
+    const token = getSavedToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const res = await fetch(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/director/chat`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ message }),
+      },
+    );
+    if (!res.ok || !res.body) {
+      const errBody = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(errBody.error || `HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          onEvent(JSON.parse(trimmed) as DirectorStreamEvent);
+        } catch {}
+      }
+    }
+    if (buffer.trim()) {
+      try {
+        onEvent(JSON.parse(buffer.trim()) as DirectorStreamEvent);
+      } catch {}
+    }
+  },
 };
+
+export interface DirectorToolEventItem {
+  id: string;
+  toolName: string;
+  status: "running" | "done" | "error";
+  argsPreview?: string;
+  resultPreview?: string;
+}
+
+export interface DirectorMessageItem {
+  id: string;
+  projectId: string;
+  role: "user" | "assistant";
+  content: string;
+  toolEvents: DirectorToolEventItem[];
+  createdAt: string;
+}
+
+export type DirectorStreamEvent =
+  | { type: "status"; text: string }
+  | { type: "tool_start"; event: DirectorToolEventItem }
+  | { type: "tool_end"; event: DirectorToolEventItem }
+  | { type: "assistant"; content: string; toolEvents: DirectorToolEventItem[] }
+  | { type: "error"; error: string };
 
 export interface SkillModuleItem {
   slug: string;
@@ -540,6 +624,13 @@ export interface AiMediaTask {
 }
 
 export interface StudioClientSettings {
+  director: {
+    apiBase: string;
+    apiKey: string;
+    configured: boolean;
+    model: string;
+    maxSteps: number;
+  };
   tts: {
     defaultProvider: "edge" | "breezeblue" | "fish" | "openai";
     edge: { defaultVoice: string; configured: boolean };

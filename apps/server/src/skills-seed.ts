@@ -88,6 +88,29 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 3. **精准对帧与显式截断**：SFX 必须钉在真实视觉切换/弹出帧（偏差 ≤3 帧）；长音频样本必须设好精确 \`durationInFrames\`，严禁动作已结束音效还在拖尾。
 4. **声音与时间轴锁定**：先用 \`markers_set\` 标出节拍/章节锚点，再依据锚点落画面与音效，调节奏时同步调整。`,
   },
+  {
+    slug: "core-tsx-sandbox-coding",
+    title: "运行时 Remotion TSX 编程规范（custom-tsx-card）",
+    category: "shared-core",
+    tier: "core",
+    workflows: ["all"],
+    sourceAttribution: "Sucrase Runtime TSX + remotion-dev/skills (9.0k★) + web-sims",
+    summary: "当内置 29 张卡无法满足特定创意时，直接写标准 React/Remotion TSX 零编译秒预览并原生 4K 渲染。",
+    priority: 35,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 何时用 \`custom-tsx-card\` 现场编程
+当你需要定制复杂数据可视化、特殊品牌动效、交互组件演示、粒子/几何 SVG 或跨镜头统一视觉语言时，直接向轨道添加 \`cardId: "custom-tsx-card"\`，在 \`props.code\` 里编写标准 React/Remotion TSX（**无需写 import 语句**，已由 Sucrase 1ms 热转译并由 ErrorBoundary 隔离）。
+
+### 已全局注入的 API（直接解构或使用）
+- **Remotion 动画**：\`AbsoluteFill\`, \`Sequence\`, \`Img\`, \`OffthreadVideo\`, \`spring\`, \`interpolate\`, \`interpolateColors\`, \`Easing\`, \`EASE_OUT\`, \`EASE_IN\`, \`EASE_IN_OUT\`
+- **跨镜全局上下文**：\`frame\`（局部帧）、\`globalFrame\`（整片绝对帧，适合跨镜头连贯背景/舞台）、\`fps\`、\`durationInFrames\`、\`progress\`（0–1）、\`beatIntensity\`（0–1 实时音乐鼓点脉冲）、\`theme\`（全片色板与字体）、\`markers\`、\`captions\`、\`data\`（自定义 JSON）
+- **图标与素材**：\`Icons\`（如 \`<Icons.Sparkles size={32} />\`, \`Icons.Rocket\`, \`Icons.Cpu\`, \`Icons.TrendingUp\`, \`Icons.Play\`, \`Icons.Shield\` 等 36 个高频图标）、\`assetUrl(assetId)\`（将工程素材 ID 解析为渲染 URL）、\`rand(seed)\`（确定性伪随机，替代 \`Math.random()\`）
+
+### 4K 零闪烁铁律
+1. **必须纯帧驱动**：严禁 CSS \`@keyframes\`、\`transition\`、\`setTimeout\`、\`requestAnimationFrame\`、\`Math.random()\`。
+2. **资源防闪白**：若在 TSX 中使用工程图片素材，请把对应 \`assetId\` 填入 \`props.preloadAssetIds\`，宿主会自动触发 \`delayRender() / continueRender()\` 等待加载完毕再拍首帧。`,
+  },
 
   // ── B. 4 大垂类核心融合导演法 ──────────────────────────────────────────
   {

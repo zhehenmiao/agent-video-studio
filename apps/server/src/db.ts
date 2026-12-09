@@ -118,6 +118,19 @@ export class StudioStore {
         is_builtin INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS director_messages (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        tool_events_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_director_messages_project
+        ON director_messages(project_id, created_at ASC);
     `);
     this.seedBuiltinSkillsIfMissing();
   }
@@ -908,6 +921,76 @@ export class StudioStore {
       updatedAt: String(r.updated_at ?? ""),
     };
   }
+
+  // ── Built-in AI Director Chat Persistence ───────────────────────────────
+
+  listDirectorMessages(projectId: string, limit = 60): DirectorMessageRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM director_messages WHERE project_id = ? ORDER BY created_at ASC LIMIT ?",
+      )
+      .all(projectId, limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      projectId: String(r.project_id),
+      role: String(r.role) as "user" | "assistant",
+      content: String(r.content ?? ""),
+      toolEvents: JSON.parse(String(r.tool_events_json ?? "[]")),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  appendDirectorMessage(input: {
+    projectId: string;
+    role: "user" | "assistant";
+    content: string;
+    toolEvents?: DirectorToolEvent[];
+  }): DirectorMessageRecord {
+    const id = `dm_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO director_messages (id, project_id, role, content, tool_events_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.projectId,
+        input.role,
+        input.content,
+        JSON.stringify(input.toolEvents ?? []),
+        now,
+      );
+    return {
+      id,
+      projectId: input.projectId,
+      role: input.role,
+      content: input.content,
+      toolEvents: input.toolEvents ?? [],
+      createdAt: now,
+    };
+  }
+
+  clearDirectorMessages(projectId: string): void {
+    this.db.prepare("DELETE FROM director_messages WHERE project_id = ?").run(projectId);
+  }
+}
+
+export interface DirectorToolEvent {
+  id: string;
+  toolName: string;
+  status: "running" | "done" | "error";
+  argsPreview?: string;
+  resultPreview?: string;
+}
+
+export interface DirectorMessageRecord {
+  id: string;
+  projectId: string;
+  role: "user" | "assistant";
+  content: string;
+  toolEvents: DirectorToolEvent[];
+  createdAt: string;
 }
 
 export interface AiMediaTaskRecord {
