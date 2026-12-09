@@ -233,3 +233,286 @@ export async function mixProjectAudioWithFfmpeg(params: {
     outputWavPath: params.outputWavPath,
   };
 }
+
+export interface SilenceInterval {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface SilenceTrimResult {
+  trimmed: boolean;
+  reason?: string;
+  originalDurationSec: number;
+  newDurationSec: number;
+  removedSec: number;
+  silenceCount: number;
+  keepSegments: Array<{ startSec: number; endSec: number }>;
+}
+
+/**
+ * Detects silent dead-air intervals in an audio/video file in a single FFmpeg pass
+ * (inspired by kajisho5/ffmpeg-skill `silence.py`, zero ffprobe dependency).
+ */
+export async function detectAudioSilences(
+  inputPath: string,
+  options?: { noiseDb?: number; minSilenceSec?: number },
+): Promise<{ totalDurationSec: number; silences: SilenceInterval[] }> {
+  if (!fs.existsSync(inputPath)) {
+    throw new Error(`音视频素材不存在: ${inputPath}`);
+  }
+  const ffmpeg = await resolveFfmpegBin();
+  const noiseDb = Math.min(-10, Math.max(-70, options?.noiseDb ?? -35));
+  const minSilenceSec = Math.min(5, Math.max(0.15, options?.minSilenceSec ?? 0.45));
+
+  const { stderr } = await execFileAsync(
+    ffmpeg,
+    [
+      "-hide_banner",
+      "-i",
+      inputPath,
+      "-af",
+      `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`,
+      "-f",
+      "null",
+      "-",
+    ],
+    { maxBuffer: 16 * 1024 * 1024, timeout: 45_000 },
+  );
+
+  const log = String(stderr ?? "");
+  let totalDurationSec = 0;
+  const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(log);
+  if (durMatch) {
+    totalDurationSec =
+      Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]);
+  }
+
+  const silences: SilenceInterval[] = [];
+  let pendingStart: number | null = null;
+  for (const line of log.split(/\r?\n/)) {
+    const startM = /silence_start:\s*([0-9.]+)/.exec(line);
+    if (startM) {
+      pendingStart = Number(startM[1]);
+      continue;
+    }
+    const endM = /silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)/.exec(line);
+    if (endM) {
+      const endSec = Number(endM[1]);
+      const dur = Number(endM[2]);
+      const startSec = pendingStart !== null ? pendingStart : Math.max(0, endSec - dur);
+      silences.push({
+        startSec: Number(startSec.toFixed(3)),
+        endSec: Number(endSec.toFixed(3)),
+        durationSec: Number(Math.max(0, endSec - startSec).toFixed(3)),
+      });
+      pendingStart = null;
+    }
+  }
+  if (pendingStart !== null && totalDurationSec > pendingStart) {
+    silences.push({
+      startSec: Number(pendingStart.toFixed(3)),
+      endSec: Number(totalDurationSec.toFixed(3)),
+      durationSec: Number((totalDurationSec - pendingStart).toFixed(3)),
+    });
+  }
+
+  return {
+    totalDurationSec: Number(totalDurationSec.toFixed(3)),
+    silences,
+  };
+}
+
+/**
+ * Removes dead-air pauses from an audio or talking-head video asset while preserving
+ * natural speech breathing margins (default 0.18s padding, inspired by kajisho5/ffmpeg-skill).
+ */
+export async function trimAssetSilences(params: {
+  inputPath: string;
+  outputPath: string;
+  isVideo: boolean;
+  noiseDb?: number;
+  minSilenceSec?: number;
+  marginSec?: number;
+}): Promise<SilenceTrimResult> {
+  const marginSec = Math.min(0.6, Math.max(0.04, params.marginSec ?? 0.18));
+  const { totalDurationSec, silences } = await detectAudioSilences(params.inputPath, {
+    noiseDb: params.noiseDb,
+    minSilenceSec: params.minSilenceSec,
+  });
+
+  if (totalDurationSec <= 0.3 || silences.length === 0) {
+    return {
+      trimmed: false,
+      reason: "未检测到明显的长静音气口，素材节奏已经很紧凑",
+      originalDurationSec: totalDurationSec,
+      newDurationSec: totalDurationSec,
+      removedSec: 0,
+      silenceCount: 0,
+      keepSegments: totalDurationSec > 0 ? [{ startSec: 0, endSec: totalDurationSec }] : [],
+    };
+  }
+
+  // Invert silence intervals to speech intervals
+  const rawSpeech: Array<{ startSec: number; endSec: number }> = [];
+  let cursor = 0;
+  for (const s of silences) {
+    if (s.startSec > cursor + 0.03) {
+      rawSpeech.push({ startSec: cursor, endSec: s.startSec });
+    }
+    cursor = Math.max(cursor, s.endSec);
+  }
+  if (totalDurationSec > cursor + 0.03) {
+    rawSpeech.push({ startSec: cursor, endSec: totalDurationSec });
+  }
+
+  if (rawSpeech.length === 0) {
+    return {
+      trimmed: false,
+      reason: "整段素材音量均低于静音阈值，请调低 noiseDb（例如 -45）后重试",
+      originalDurationSec: totalDurationSec,
+      newDurationSec: totalDurationSec,
+      removedSec: 0,
+      silenceCount: silences.length,
+      keepSegments: [],
+    };
+  }
+
+  // Expand each speech segment by natural breath margin and merge overlaps
+  const padded = rawSpeech.map((seg) => ({
+    startSec: Math.max(0, Number((seg.startSec - marginSec).toFixed(3))),
+    endSec: Math.min(totalDurationSec, Number((seg.endSec + marginSec).toFixed(3))),
+  }));
+
+  const merged: Array<{ startSec: number; endSec: number }> = [];
+  for (const seg of padded) {
+    if (merged.length === 0) {
+      merged.push({ ...seg });
+      continue;
+    }
+    const prev = merged[merged.length - 1];
+    if (seg.startSec <= prev.endSec + 0.05) {
+      prev.endSec = Math.max(prev.endSec, seg.endSec);
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+
+  // Cap max segments at 75 by merging smallest gaps if very long recording
+  while (merged.length > 75) {
+    let minGapIdx = 0;
+    let minGap = Infinity;
+    for (let i = 0; i < merged.length - 1; i++) {
+      const gap = merged[i + 1].startSec - merged[i].endSec;
+      if (gap < minGap) {
+        minGap = gap;
+        minGapIdx = i;
+      }
+    }
+    merged[minGapIdx].endSec = merged[minGapIdx + 1].endSec;
+    merged.splice(minGapIdx + 1, 1);
+  }
+
+  const newDurationSec = Number(
+    merged.reduce((acc, s) => acc + Math.max(0, s.endSec - s.startSec), 0).toFixed(3),
+  );
+  const removedSec = Number(Math.max(0, totalDurationSec - newDurationSec).toFixed(3));
+
+  if (removedSec < 0.25) {
+    return {
+      trimmed: false,
+      reason: "保留自然呼吸边距后可裁剪静音不足 0.25 秒，无需重复裁剪",
+      originalDurationSec: totalDurationSec,
+      newDurationSec: totalDurationSec,
+      removedSec: 0,
+      silenceCount: silences.length,
+      keepSegments: merged,
+    };
+  }
+
+  const ffmpeg = await resolveFfmpegBin();
+  fs.mkdirSync(path.dirname(params.outputPath), { recursive: true });
+
+  const filterParts: string[] = [];
+  const concatInputs: string[] = [];
+
+  if (params.isVideo) {
+    merged.forEach((seg, idx) => {
+      filterParts.push(
+        `[0:v]trim=start=${seg.startSec.toFixed(3)}:end=${seg.endSec.toFixed(3)},setpts=PTS-STARTPTS[v${idx}]`,
+      );
+      filterParts.push(
+        `[0:a]atrim=start=${seg.startSec.toFixed(3)}:end=${seg.endSec.toFixed(3)},asetpts=PTS-STARTPTS[a${idx}]`,
+      );
+      concatInputs.push(`[v${idx}][a${idx}]`);
+    });
+    filterParts.push(
+      `${concatInputs.join("")}concat=n=${merged.length}:v=1:a=1[vout][aout]`,
+    );
+    await execFileAsync(
+      ffmpeg,
+      [
+        "-y",
+        "-i",
+        params.inputPath,
+        "-filter_complex",
+        filterParts.join(";"),
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        params.outputPath,
+      ],
+      { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+    );
+  } else {
+    merged.forEach((seg, idx) => {
+      filterParts.push(
+        `[0:a]atrim=start=${seg.startSec.toFixed(3)}:end=${seg.endSec.toFixed(3)},asetpts=PTS-STARTPTS[a${idx}]`,
+      );
+      concatInputs.push(`[a${idx}]`);
+    });
+    filterParts.push(`${concatInputs.join("")}concat=n=${merged.length}:v=0:a=1[aout]`);
+    const ext = path.extname(params.outputPath).toLowerCase();
+    const audioCodecArgs =
+      ext === ".wav" ? ["-c:a", "pcm_s16le"] : ["-c:a", "libmp3lame", "-b:a", "192k"];
+    await execFileAsync(
+      ffmpeg,
+      [
+        "-y",
+        "-i",
+        params.inputPath,
+        "-filter_complex",
+        filterParts.join(";"),
+        "-map",
+        "[aout]",
+        ...audioCodecArgs,
+        params.outputPath,
+      ],
+      { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+    );
+  }
+
+  return {
+    trimmed: true,
+    originalDurationSec: totalDurationSec,
+    newDurationSec,
+    removedSec,
+    silenceCount: silences.length,
+    keepSegments: merged,
+  };
+}

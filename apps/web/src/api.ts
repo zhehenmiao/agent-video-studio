@@ -6,6 +6,7 @@ import type {
   RenderJob,
   TimelineOperation,
   TimelineProject,
+  WorkflowId,
 } from "@studio/schema";
 
 const TOKEN_STORAGE_KEY = "avs_api_token";
@@ -87,7 +88,7 @@ export const studioApi = {
   createProject: (body: {
     name: string;
     template?: "blank" | "demo";
-    workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
+    workflowId?: WorkflowId;
     brief?: string;
     width?: number;
     height?: number;
@@ -199,6 +200,25 @@ export const studioApi = {
       durationSec: number;
       project: TimelineProject;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/extract-beats`, {
+      method: "POST",
+      headers: { "X-Studio-Actor": "human" },
+      body: JSON.stringify(body),
+    }),
+
+  trimSilences: (
+    projectId: string,
+    body: { assetId: string; noiseDb?: number; minSilenceSec?: number; marginSec?: number },
+  ) =>
+    apiFetch<{
+      trimmed: boolean;
+      reason?: string;
+      originalDurationSec: number;
+      newDurationSec: number;
+      removedSec: number;
+      silenceCount: number;
+      newAsset: MediaAsset | null;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tools/trim-silences`, {
       method: "POST",
       headers: { "X-Studio-Actor": "human" },
       body: JSON.stringify(body),
@@ -723,6 +743,8 @@ export interface SkillModuleItem {
     | "talking-head"
     | "data-story"
     | "ai-drama"
+    | "short-viral"
+    | "video-recap"
     | "model-syntax"
     | "custom";
   tier: "core" | "deep";

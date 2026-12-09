@@ -132,6 +132,8 @@ export const WorkflowIdSchema = z.enum([
   "talking-head",
   "data-story",
   "ai-drama",
+  "short-viral",
+  "video-recap",
   "freeform",
 ]);
 export type WorkflowId = z.infer<typeof WorkflowIdSchema>;

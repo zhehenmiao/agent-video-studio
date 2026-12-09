@@ -34,6 +34,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   "talking-head": "口播科普",
   "data-story": "数据科普",
   "ai-drama": "AI 短片",
+  "short-viral": "竖屏爆款/带货",
+  "video-recap": "影视解说/混剪",
   "model-syntax": "模型语法",
   custom: "自定义",
 };
@@ -44,6 +46,8 @@ const WORKFLOW_BIND_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "talking-head", label: "口播科普" },
   { id: "data-story", label: "数据科普" },
   { id: "ai-drama", label: "AI 剧情短片" },
+  { id: "short-viral", label: "竖屏爆款/带货" },
+  { id: "video-recap", label: "影视解说/混剪" },
 ];
 
 export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({

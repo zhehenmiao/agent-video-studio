@@ -25,8 +25,9 @@ import {
   renderHyperframesJob,
   runHyperframesRuntimeAudit,
 } from "./hyperframes-engine.js";
-import { extractAudioBeats } from "./ffmpeg-audio.js";
+import { extractAudioBeats, trimAssetSilences } from "./ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./reference-video.js";
+import crypto from "node:crypto";
 
 export interface DirectorDeps {
   store: StudioStore;
@@ -179,6 +180,23 @@ const DIRECTOR_TOOLS = [
           assetId: { type: "string" },
           minIntervalSec: { type: "number" },
           maxBeats: { type: "number" },
+        },
+        required: ["assetId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audio_trim_silences",
+      description: "Smart silence removal (kajisho5/ffmpeg-skill): automatically cut dead-air pauses from an audio or talking-head video asset while keeping 0.18s natural breath margin, saving a new trimmed asset.",
+      parameters: {
+        type: "object",
+        properties: {
+          assetId: { type: "string" },
+          noiseDb: { type: "number", description: "Default -35" },
+          minSilenceSec: { type: "number", description: "Default 0.45" },
+          marginSec: { type: "number", description: "Default 0.18" },
         },
         required: ["assetId"],
       },
@@ -605,6 +623,54 @@ async function executeDirectorTool(
         durationSec: extracted.durationSec,
         beatCount: extracted.beats.length,
         beats: extracted.beats,
+      };
+    }
+    case "audio_trim_silences": {
+      const p = deps.store.getProject(projectId);
+      if (!p) throw new Error("工程不存在");
+      const assetId = String(rawArgs.assetId ?? "");
+      const asset = p.assets[assetId];
+      if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+        throw new Error(`未找到音视频素材 "${assetId}"`);
+      }
+      if (asset.kind !== "audio" && asset.kind !== "video") {
+        throw new Error("智能去气口仅支持音频或视频素材");
+      }
+      const isVideo = asset.kind === "video";
+      const outExt = isVideo ? ".mp4" : ".mp3";
+      const outAssetId = `asset_${crypto.randomBytes(4).toString("hex")}`;
+      const projectAssetsDir = path.join(config.assetsDir, projectId);
+      fs.mkdirSync(projectAssetsDir, { recursive: true });
+      const filename = `${outAssetId}_trimmed${outExt}`;
+      const outPath = path.join(projectAssetsDir, filename);
+      const res = await trimAssetSilences({
+        inputPath: asset.localPath,
+        outputPath: outPath,
+        isVideo,
+        noiseDb: typeof rawArgs.noiseDb === "number" ? rawArgs.noiseDb : undefined,
+        minSilenceSec: typeof rawArgs.minSilenceSec === "number" ? rawArgs.minSilenceSec : undefined,
+        marginSec: typeof rawArgs.marginSec === "number" ? rawArgs.marginSec : undefined,
+      });
+      if (!res.trimmed) return res;
+      const stat = fs.statSync(outPath);
+      const baseName = asset.name.replace(/\.[^.]+$/, "");
+      const newAsset = {
+        id: outAssetId,
+        name: `已去气口 · ${baseName}${outExt}`,
+        kind: (isVideo ? "video" : "audio") as "video" | "audio",
+        url: `/media/assets/${projectId}/${filename}`,
+        localPath: outPath,
+        mimeType: isVideo ? "video/mp4" : "audio/mpeg",
+        sizeBytes: stat.size,
+        durationSec: res.newDurationSec,
+        createdAt: new Date().toISOString(),
+      };
+      applyOp({ type: "asset.upsert", asset: newAsset }, "audio_trim_silences");
+      return {
+        ...res,
+        newAssetId: newAsset.id,
+        newAssetName: newAsset.name,
+        assetRef: `asset://${newAsset.id}`,
       };
     }
     case "workflow_update_step": {

@@ -4,6 +4,8 @@ export type SkillModuleCategory =
   | "talking-head"
   | "data-story"
   | "ai-drama"
+  | "short-viral"
+  | "video-recap"
   | "model-syntax"
   | "custom";
 
@@ -32,20 +34,22 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
     category: "shared-core",
     tier: "core",
     workflows: ["all"],
-    sourceAttribution: "heygen-com/hyperframes + browser-use/video-use (32.1k★) + review-loop + video-shotcraft (24.4k★)",
-    summary: "不可妥协的生产正确性底线、安全边距与 4×2 拼图视觉闭环自检清单。",
+    sourceAttribution: "heygen-com/hyperframes + browser-use/video-use (32.1k★) + review-loop + video-shotcraft (24.4k★) + linyqh/speclip-skills",
+    summary: "不可妥协的生产正确性底线、横竖屏平台安全区与 4×2 拼图视觉闭环自检清单。",
     priority: 10,
     enabled: true,
     isBuiltin: true,
     contentMd: `### 硬性生产红线（Non-Negotiable）
-1. **字幕永远位于最顶层**：字幕通过 \`captions_set\` 或 \`tts_synthesize\` 写入 \`project.captions\`，由 HyperFrames 宿主自动置顶渲染在 80% 标题安全区底部，绝不被背景或卡片遮挡。
+1. **字幕永远位于最顶层**：字幕通过 \`captions_set\` 或 \`tts_synthesize\` 写入 \`project.captions\`，由 HyperFrames 宿主自动置顶渲染在安全区，绝不被背景或卡片遮挡。
 2. **第 0 秒严禁黑屏**：第 0.0 秒必须立刻呈现清晰开场构图（它会成为平台封面缩略图）。
 3. **单帧单主角**：同一时刻画面只保留一个视觉焦点；若两样元素争抢注意力，必须让其中一个退后或错峰进场。
-4. **安全边距与手机可读性**：主体内容保留在 90% 动作安全区内，核心文字与字幕保留在 80% 标题安全区内（1080p 基准距边缘 ≥60px）；文字处于阅读态时严禁继续晃动。
+4. **横竖屏平台安全区红线**：
+   - **16:9 横屏（1920×1080 基准）**：主体保留在 90% 动作安全区，核心文字/字幕距边缘 ≥60px、底部留白 ≥90px（避开播放器进度条）；文字阅读态严禁晃动。
+   - **9:16 竖屏（1080×1920 基准，抖音/小红书/视频号）**：顶部留白 **≥150px**、右侧点赞交互栏留白 **≥150px**、底部账号文案栏留白 **≥380px**；竖屏字幕放在画面高度 **66%–76%** 黄金区（细则查 \`skill_get("deep-platform-safe-zones")\`）。
 5. **数据与隐私红线**：绝不编造未经确认的功能宣称或统计数字；真实截图不得泄露客户姓名、私密密钥或内网地址。
 
 ### 视觉自检闭环（交付前必做）
-- 每次调用 \`composition_set\` 修改画面后，服务端自动跑**护栏 #1 静态规范校验 + 无头浏览器 3 帧运行审计**；交付前再调 \`qa_render_contact_sheet\` 生成 4×2 抽帧拼图审视构图、节奏留白与配色统一性。`,
+- 每次调用 \`composition_set\` 修改画面后，服务端自动跑**护栏 #1 静态规范校验 + 无头浏览器 3 帧运行审计**；交付前再调 \`qa_visual_inspect\` 亲眼检查 4×2 抽帧拼图，确认无裁切、无遮挡、无穿帮。`,
   },
   {
     slug: "core-hyperframes-contract",
@@ -104,15 +108,16 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
     category: "shared-core",
     tier: "core",
     workflows: ["all"],
-    sourceAttribution: "sound-design + browser-use/video-use (32.1k★) + FFmpeg Audio Engine",
-    summary: "独立 FFmpeg 多轨混音、≥30ms 防爆音淡入淡出、-14 LUFS 响度层级与鼓点提取规范。",
+    sourceAttribution: "sound-design + browser-use/video-use (32.1k★) + kajisho5/ffmpeg-skill (15.3k★) + FFmpeg Audio Engine",
+    summary: "独立 FFmpeg 多轨混音、智能去气口静音切除、≥30ms 防爆音淡入淡出、-14 LUFS 响度与鼓点提取规范。",
     priority: 30,
     enabled: true,
     isBuiltin: true,
     contentMd: `### 音频工程铁律（护栏 #2：独立 FFmpeg 多轨混音）
-1. **声音绝不交给网页内嵌 \`<audio>\` 硬拼**：BGM、口播配音、转场 SFX 全部通过 \`audio_upsert\` 写入工程独立音轨 \`project.audioTracks\`，由后端 FFmpeg 在导出时统一精确延迟（\`adelay\`）、强制防爆音淡入淡出（\`afade ≥ 0.03s\`）并标准化至 **-14 LUFS**。
+1. **声音绝不交给网页内嵌 \`<audio>\` 硬拼**：BGM、口播配音、转场 SFX 全部通过 \`audio_upsert\` 写入工程独立音轨 \`project.audioTracks\`，由后端 FFmpeg 在导出时统一精确延迟（\`adelay\`）、强制防爆音淡入淡出（\`afade ≥ 0.03s\`）并标准化至 **-14 LUFS / ≤-1.0 dBTP**。
 2. **响度层级建议**：人声旁白 \`kind: "voice"\`（volume \`1.0\`，fadeInSec \`0.03\`）；转场/交互音效 \`kind: "sfx"\`（volume \`0.35–0.55\`）；背景 BGM \`kind: "bgm"\`（volume \`0.15–0.22\`，fadeInSec \`0.4\`，fadeOutSec \`0.8\`），绝不让 BGM 盖过人声。
-3. **自动提鼓点卡点**：用户上传 BGM 后，立即调用 \`audio_extract_beats({ assetId })\`，FFmpeg 会在 ~150ms 内提取鼓点秒数写入 \`window.__beats\`，直接在 GSAP 时间线中按鼓点切镜或做主角缩放脉冲！`,
+3. **智能去气口（来自 \`kajisho5/ffmpeg-skill\`）**：遇到用户上传的实拍/长口播素材停顿过多时，先调 \`audio_trim_silences({ assetId, marginSec: 0.18 })\` 自动切除 >0.45s 的死寂气口并保留自然呼吸边距（绝不剪断尾音），再入轨编排。
+4. **自动提鼓点卡点**：用户上传 BGM 后，立即调用 \`audio_extract_beats({ assetId })\`，FFmpeg 会在 ~150ms 内提取鼓点秒数写入 \`window.__beats\`，直接在 GSAP 时间线中按鼓点切镜或做主角缩放脉冲！`,
   },
 
   // ── B. 4 大垂类核心融合导演法（100% 适配 HyperFrames v2.0） ──────────────
@@ -143,22 +148,23 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
     category: "talking-head",
     tier: "core",
     workflows: ["talking-head"],
-    sourceAttribution: "Vincentwei1021/video-talkcraft + browser-use/video-use (32.1k★) + heygen-com/hyperframes",
-    summary: "音频与字级时间戳为唯一锚点、语义拍让位反 PPT、圆形画中画与自动置顶高亮字幕编排。",
+    sourceAttribution: "Vincentwei1021/video-talkcraft + iart-ai/b-roll-skills (2.8k★) + QQTangBa/cangshu-koubo + browser-use/video-use (32.1k★)",
+    summary: "音频与字级时间戳锚点、七层反 PPT 语义拍、B-Roll 四条节奏自检护栏与中文删前保后划重点。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
     contentMd: `### 口播 / 知识科普 HyperFrames 核心技法
-1. **声音先行，时间戳为真值**：
-   - 无现成录音时：先写口播稿（钩子放第 1 句，数字尽量写汉字便于中文字级对齐），调用 \`tts_synthesize\`（Edge-TTS 免费词级时间戳 / BreezeBlue 情感声线），自动加入 FFmpeg \`voice\` 音轨并写入 \`project.captions\`；
-   - 有真人录音/数字人素材时：上传后先调 \`caption_transcribe_asset\` 提取字级时间戳，并把真人视频通过 \`<video src="asset://<id>" muted playsinline>\` 放到圆形/分屏画中画容器中，音频由 \`audio_upsert\` 走 FFmpeg 独立混音。
-2. **反 PPT 铁律（拒绝“一句一个新元素”）**：
-   - 新视觉分幕（\`.clip\`）只在**语义段落边界**切换（每 3.5–5 秒换一幕），禁止每句话硬塞新卡片造成堆积感；
-   - **一个节拍只有一个视觉主角，说完立刻让位**，底部预留 18% 空间给宿主自动渲染的同步字幕条。
-3. **典型分幕 HTML/GSAP 配方**：
-   - **破题金句幕**：极简深色或暖纸底 + 大号引用金句 + 关键词荧光笔划过（GSAP \`scaleX: 0 -> 1\` 背景条）。
-   - **新旧对比幕**：左右 50/50 对比卡，左侧低饱和痛点、右侧高亮新方案。
-   - **主讲人陪伴层**：右上或右下角圆形画中画（避开底部字幕区）+ 开场 4 秒左下角人物身份名牌。`,
+1. **声音先行，先去气口再对齐时间戳**：
+   - 无现成录音时：先写口播稿（钩子放第 1 句，数字尽量写汉字便于中文字级对齐），调用 \`tts_synthesize\` 自动入轨并生成 \`project.captions\`；
+   - 有真人录音/口播视频时：先调 \`audio_trim_silences\` 切掉死寂气口（保留 0.18s 自然边距），再调 \`caption_transcribe_asset\` 提取字级时间戳；若博主同一句重说多遍遵循**「删前保后」**只留最后一遍最顺畅的；真人画面用 \`<video src="asset://<id>" muted playsinline>\` 放画中画。
+2. **B-Roll 节奏四条自检铁律（来自 \`iart-ai/b-roll-skills\`）**：
+   - 纯人脸口播连续停留 **不超过 8 秒**，必须切信息卡或 B-Roll 打破视觉疲劳；
+   - 单段全屏动效/B-Roll 保持 **3–8 秒**（<3s 太闪看不清，>8s 丢失人物亲和力）；
+   - **绝不连续放置两段全屏动效**，中间必须回切主讲人呼吸；
+   - 开头与结尾尽量回到主讲人画面；局部叠加卡片/标签**严禁入侵主讲人脸部区域**！
+3. **反 PPT 与中文智能划重点**：
+   - 只在语义段落边界切分幕（每 3.5–5 秒换一幕），一个节拍一个主角，说完即让位；
+   - 中文金句与字幕遵循「主体纯白深描边 + 每句最多高亮 **1 组 2–4 字关键词**（亮黄/青色荧光笔扫过）」，细节可调 \`skill_get("deep-cn-talking-head-polish")\`。`,
   },
   {
     slug: "wf-data-story-director",
@@ -187,21 +193,65 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
     category: "ai-drama",
     tier: "core",
     workflows: ["ai-drama"],
-    sourceAttribution: "zenstory-ai/drama-skills (5.5k★) + smixs/visual-skills/video + heygen-com/hyperframes",
-    summary: "剧本角色视觉圣经 + 静态关键帧预演 Animatic + 2.39:1 宽银幕 GSAP 运镜 + 三细节法则与峰值收尾。",
+    sourceAttribution: "zenstory-ai/drama-skills (5.5k★) + niuhuoshan/generate-comic-drama-video + smixs/visual-skills/video + heygen-com/hyperframes",
+    summary: "防烧钱双检查点 + 剧本角色视觉圣经 + 静态关键帧预演 Animatic + 2.39:1 宽银幕 GSAP 运镜与三细节法则。",
     priority: 40,
     enabled: true,
     isBuiltin: true,
-    contentMd: `### AI 剧情短片工业管线（融合 drama-skills + visual-skills/video + HyperFrames）
-1. **角色视觉圣经优先（防串脸铁律）**：开工先在工程 \`brief\` 写死每个角色的外貌锚定词（年龄、发型、服装材质、标志道具）与全片色调/光照基调；后续每镜生图与生视频提示词必须原样复用这套锚定词。
-2. **先做故事板预演（Animatic First），再烧视频算力**：
-   - 先调 \`ai_generate_image\`（Gemini / OpenAI）快速产出 4–6 个镜头的静态关键帧；
-   - 在 HyperFrames HTML 中用 2.39:1 电影宽银幕黑边（上下各 11% 黑遮幅）+ \`<img src="asset://<id>">\` 配合 GSAP 缓慢推拉摇移（\`scale: 1 -> 1.08, x: 0 -> -24\`）搭齐完整故事板审片；
-   - 节奏满意后，再逐镜调 \`ai_generate_video\`（Seedance / Kling / Veo，传关键帧 \`imageUrl\`）替换为 \`<video src="asset://<id>" muted playsinline>\` 动态镜头，对白与环境音交由 \`tts_synthesize\` + \`audio_upsert\` 走 FFmpeg 独立混音。
+    contentMd: `### AI 剧情短片 / 漫剧工业管线（融合 drama-skills + generate-comic-drama-video + visual-skills/video）
+1. **防烧钱双检查点（来自 \`niuhuoshan/generate-comic-drama-video\`）**：
+   - **检查点 ①（剧本与风格锚点先确认）**：先在对话中给出完整剧本、分镜表与每个角色的外貌锚定词（年龄、发型、服装材质、标志道具、全片光影色板），并写入工程 \`brief\`；**若准备批量调付费生图/生视频 API，优先征得用户确认风格后再批量发任务**，绝不盲目抽废卡烧额度！
+   - **检查点 ②（先 Animatic 预演，再升动态镜头）**：先用 \`ai_generate_image\` 快速出 4–6 张关键帧，在 HyperFrames 中用 2.39:1 宽银幕黑边或漫剧分格 + GSAP 推拉摇移（\`scale: 1 -> 1.08\`）跑通完整配音故事板，确认节奏满意后再逐镜调 \`ai_generate_video\`（Seedance / Kling / Veo）替换为动态镜头。
+2. **角色视觉圣经铁律（防串脸）**：每镜生图与生视频提示词必须原样复用 \`brief\` 中的角色外貌锚定词与色调基调。
 3. **Details Law 三细节法则（消除 AI “壁纸感/糊片”）**：
    - 每镜提示词必须具备：**① 1 个环境压力**（冷蓝光/湿沥青/雨打窗面）+ **② 1 个物理微动作**（下颌咬紧/指节发白，禁用抽象情绪词）+ **③ 1 个声音或视觉母题**；
    - 禁用懒惰废词（\`cinematic, masterpiece, stunning\`），每个 5 秒镜头只做 **1 个主导运镜**。
 4. **剪辑留存率双检**：淘汰首尾无推进的无效镜头，明确全片最强高潮点（Peak）与最后定格画面（Final Image）。`,
+  },
+  {
+    slug: "wf-short-viral-director",
+    title: "9:16 竖屏爆款 / 电商带货导演法",
+    category: "short-viral",
+    tier: "core",
+    workflows: ["short-viral"],
+    sourceAttribution: "iart-ai/motion-skills (tiktok + ecommerce, 2.8k★) + linyqh/speclip-skills + hypit-ai/hypit",
+    summary: "单一结论留存契约、前 3 秒钩子、每 2–3.5s 视觉打断、抖音/小红书安全区与电商 SKU {{变量槽}} 批量生产法。",
+    priority: 40,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 9:16 竖屏爆款与电商带货核心技法
+1. **拇指留存契约（One Idea Rule）**：一条 10–30 秒竖屏视频**只讲 1 个核心结论或 1 个最炸卖点**！绝不贪多塞 3 个主题导致中段划走。
+2. **前 3 秒防划走 + 高频视觉打断（Pattern Interrupt）**：
+   - **0–3s**：首帧即出结果画面或冲突痛点大字（≤10 汉字），绝不放缓慢片头 Logo；
+   - **每 2–3.5 秒**必须制造一次视觉重置（切景别 / 换色块卡片 / 卖点标签弹入 / 价格划线冲击 / 鼓点微缩放），同时在顶部加一根细进度条拉升完播率。
+3. **国内竖屏平台生死安全区（1080×1920 基准，来自 \`linyqh/speclip-skills\`）**：
+   - 顶部留白 **≥150px**，右侧点赞/头像栏留白 **≥150px**，底部账号/文案栏留白 **≥380px**；
+   - 同步字幕固定在画面高度 **66%–76%**（约 \`bottom: 420px\`），单行 **≤12 个汉字**，采用大字高对比卡拉 OK 重点色。
+4. **电商带货专属动效 + Hypit 批量 SKU 变体**：
+   - 商品图放入精致悬浮卡片框 + 卖点角标错峰弹出 + **原价斜线划掉（GSAP \`scaleX: 0 -> 1\`）→ 特惠价 \`back.out(1.7)\` 弹跳放大** + 限时倒计时条；
+   - 务必把 \`hookTop / productName / origPrice / salePrice / productImg / accentColor\` 抽离为 \`composition.variables\`（\`{{varKey}}\`），方便商家在左侧面板填表改词秒出下一款商品视频！`,
+  },
+  {
+    slug: "wf-video-recap-director",
+    title: "影视解说 / 混剪二创全链路导演法",
+    category: "video-recap",
+    tier: "core",
+    workflows: ["video-recap"],
+    sourceAttribution: "zenstory-ai/video-recap-skills (~600★) + linyqh/speclip-skills + kajisho5/ffmpeg-skill (15.3k★)",
+    summary: "拉片拆镜 → 倒叙悬念重构节拍表 → 原声穿插与原片字幕避让 → -14 LUFS/-1.0 dBTP 混音 → 剪映草稿交付。",
+    priority: 40,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 影视解说 / 混剪二创核心管线（融合 video-recap-skills + speclip-skills）
+1. **先拉片拆镜，再写叙事节拍表（Beat Sheet）**：
+   - 拿到用户上传的原片/片段后，第一步调 \`reference_analyze_video({ assetId })\` 自动切出镜头切点与编号拼图；
+   - **严禁流水账复述剧情**：必须用**倒叙高能钩子（0–4s 抛最大冲突/悬念问句）→ 信息差层层推进 → 反转高潮 → 悬念留白片尾**重构结构。
+2. **解说词与原片原声的“黄金穿插”**：
+   - 全程念稿会枯燥！每 15–25 秒刻意留出 **1.5–3 秒原片经典台词/爆发原声**（解说音轨暂停，原声音轨推起），情绪张力直接翻倍；
+   - 音频严格遵守 **-14 LUFS 与 ≤-1.0 dBTP 真峰值防削波**，若解说录音气口过多先调 \`audio_trim_silences\` 提速节奏。
+3. **原片硬字幕防重影策略（核心避坑）**：
+   - 当原片自带烧死字幕时，必须在 HyperFrames 中采用以下方案之一彻底消重影：**① 上下 2.39:1 电影黑遮幅**（直接盖住原片底部硬字幕，并把新解说字幕居中放在下黑遮幅里）；或 **② 局部底部微暗渐变/模糊遮罩条**；严禁新旧两排字幕叠在一起！
+4. **双交付通道**：解说画面与混音可直接导出 1080p/4K MP4，若用户还想进一步精调原片镜头裁剪点，引导其一键**导出剪映专业版草稿**无缝续剪。`,
   },
 
   // ── C. 渐进式按需深度模块（tier: "deep"，含官方 HyperFrames 系列精华与模型语法）──
@@ -376,6 +426,73 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 - **Q2 文字发糊排查链**：透视/放大镜头文字出现锯齿或发糊时，先查截图倍率（必须 2× 以上）→ 再查缩放路径（优先原生高分辨率向下采样而非低分拉伸），不要盲目调景深模糊。
 - **Q6 机位可读性边界**：情绪/抽象镜头可倾斜，但**列表页、表格、代码、文档页必须保持正视或水平侧拍**，避免仰拍/俯拍毁掉文字可读性。
 - **Q7 物件/组件特写四件套**：侧面倾斜角 + 堆叠厚度感 + 镜头缓慢环绕 + 反差深色材质底，再通过拉远衔接回主界面。`,
+  },
+  {
+    slug: "deep-ffmpeg-local-edit",
+    title: "FFmpeg 智能去气口、横转竖与防坑剪辑契约",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["all"],
+    sourceAttribution: "kajisho5/ffmpeg-skill (15.3k★)",
+    summary: "智能静音切除参数（-35dB / 0.45s / 0.18s 自然边距）、16:9↔9:16 主体居中重构图与音画零漂移校验。",
+    priority: 54,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### FFmpeg 本地剪辑防翻车规范（提炼自 kajisho5/ffmpeg-skill）
+1. **智能去气口（Silence Removal）黄金参数**：
+   - 默认检测阈值 \`noiseDb: -35\`、最短静音时长 \`minSilenceSec: 0.45\`、每段语音前后保留自然呼吸边距 \`marginSec: 0.18\`（切勿设 0，否则会吞掉声母/尾音显得极其生硬）；
+   - 直接调用内置工具 \`audio_trim_silences({ assetId, noiseDb: -35, minSilenceSec: 0.45, marginSec: 0.18 })\`，系统自动生成一份全新去气口素材（保留原始素材不破坏），并同步返回节省秒数与片段数。
+2. **16:9 横屏转 9:16 竖屏重构图策略**：
+   - 真人/商品居中素材：用 \`object-fit: cover; object-position: 50% 35%\` 保持人脸/商品处于中上黄金区，避免头顶被切；
+   - 含宽屏 PPT/电脑界面录屏：改用**三段式竖屏构图**（上 22% 醒目大标题条 + 中 46% 完整 16:9 清晰画面带微圆角阴影 + 下 32% 安全区字幕与留白），绝不硬裁左右画面导致字被砍半！
+3. **响度与音画同步红线**：
+   - 成片统一遵循 EBU R128 规范（目标 \`-14 LUFS\`，真峰值 \`TP=-1.0 ~ -1.5 dBTP\`），杜绝手机外放爆音破音。`,
+  },
+  {
+    slug: "deep-cn-talking-head-polish",
+    title: "中文口播「删前保后」精剪与智能划重点排版法",
+    category: "talking-head",
+    tier: "deep",
+    workflows: ["talking-head", "short-viral"],
+    sourceAttribution: "QQTangBa/cangshu-koubo-video-skills + cocolayuan/videoclip-AI-skill + iart-ai/b-roll-skills",
+    summary: "中文口播重说删前保后法、口水词清理清单、智能划重点配色层级与 B-Roll 4 条自检护栏细则。",
+    priority: 57,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 中文口播头部博主精剪与包装清单
+1. **「删前保后」与口水词剔除**：
+   - 审查 ASR 字幕稿时，凡是博主同一句卡壳说了 2–3 遍（例如“这个功能其实…呃…这个核心功能其实特别简单”），**果断删除前面失败遍，只保留最后一遍最顺畅的**；
+   - 剔除无意义填充词（“嗯、啊、那个、就是说、对吧”）以及 >0.45s 死寂停顿，让语速保持紧凑干脆的“信息密度感”。
+2. **中文智能划重点字幕规范**：
+   - **主字样**：无衬线粗体（苹方/思源黑体/微软雅黑 Bold），纯白 \`#FFFFFF\` + 深黑细描边/柔投影，确保任何底色下 0.2 秒可读；
+   - **关键词高亮**：每句话只挑 **1 组 2–4 字核心词**做高亮（亮黄 \`#FDE047\` 或青色 \`#38BDF8\`，字号放大 \`1.15×\` 或加底色荧光笔条），严禁一句里出现 3 种以上颜色变成“夜市大字报”。
+3. **B-Roll 叠加 4 条防丑自检（来自 \`iart-ai/b-roll-skills\`）**：
+   - ① 纯主讲人单镜头连续时长 **≤8 秒**；
+   - ② 全屏动效/证据图停留 **3–8 秒**；
+   - ③ 严禁两段全屏动效无缝紧挨，中间回切主讲人保持互动感；
+   - ④ 局部弹出的信息卡/金句条绝不遮挡主讲人面部（人脸在左则卡片在右，人脸在中则卡片居中下安全区）。`,
+  },
+  {
+    slug: "deep-platform-safe-zones",
+    title: "抖音 / 小红书 / 视频号 / B站 精确安全区像素表",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["short-viral", "talking-head", "video-recap", "product-promo"],
+    sourceAttribution: "linyqh/speclip-skills (~110★) + iart-ai/tiktok-video-skills",
+    summary: "各主流视频平台横竖屏精确避让像素边界、字幕黄金高度区与单行字数红线。",
+    priority: 59,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 主流平台精确安全区速查表
+| 平台与画幅 | 顶部避让 | 底部避让 | 右侧避让 | 左侧避让 | 字幕黄金锚定区与字数 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **抖音 / 视频号 / 快手 (9:16 · 1080×1920)** | \`≥150px\`（状态栏/顶Tab） | \`≥380–420px\`（昵称/文案/进度条） | \`≥150px\`（头像/点赞/评论/收藏） | \`≥56px\` | 高度 **66%–76%**（\`bottom: 420px\`），单行 **≤12 汉字** |
+| **小红书 (9:16 / 3:4)** | \`≥140px\` | \`≥360px\` | \`≥130px\` | \`≥56px\` | 高度 **68%–78%**，偏杂志风暖白/黑描边大字 |
+| **TikTok / Reels / Shorts (9:16)** | \`≥160px\` | \`≥400px\` | \`≥150px\` | \`≥60px\` | 高度 **65%–74%**，英文每行 3–5 词卡拉 OK 跳字 |
+| **B站 / YouTube (16:9 · 1920×1080)** | \`≥70px\`（轻避顶部弹幕） | \`≥96px\`（进度条与控制栏） | \`≥72px\` | \`≥72px\` | 底部 \`bottom: 48–64px\`，单行 **≤20 汉字** |
+
+### 竖屏折行铁律
+- 绝不在标点前断行或把一个 2–4 字中文词拆到两行；若单句超 12 字，优先按语义拆成两拍轮播，不要强行缩小字号导致手机看不清。`,
   },
   {
     slug: "deep-retention-audit",

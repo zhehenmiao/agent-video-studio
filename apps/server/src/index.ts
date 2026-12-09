@@ -53,7 +53,7 @@ import {
   lintHyperframesComposition,
   runHyperframesRuntimeAudit,
 } from "./tools/hyperframes-engine.js";
-import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
+import { extractAudioBeats, trimAssetSilences } from "./tools/ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./tools/reference-video.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
@@ -681,6 +681,74 @@ async function main() {
       );
       hub.broadcastProject(applied.project, applied.entry);
       return { ...result, project: applied.project };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ── Smart Silence Removal (kajisho5/ffmpeg-skill inspired) ─────────────
+  app.post("/api/v1/projects/:id/tools/trim-silences", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      assetId?: string;
+      noiseDb?: number;
+      minSilenceSec?: number;
+      marginSec?: number;
+    };
+    const asset = body.assetId ? project.assets[body.assetId] : undefined;
+    if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+      return reply.code(400).send({ error: "未找到指定的音视频素材，请先上传音频或视频" });
+    }
+    if (asset.kind !== "audio" && asset.kind !== "video") {
+      return reply.code(400).send({ error: "智能去气口仅支持音频或视频素材" });
+    }
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const isVideo = asset.kind === "video";
+      const outExt = isVideo ? ".mp4" : ".mp3";
+      const outAssetId = `asset_${crypto.randomBytes(4).toString("hex")}`;
+      const projectAssetsDir = path.join(config.assetsDir, id);
+      fs.mkdirSync(projectAssetsDir, { recursive: true });
+      const filename = `${outAssetId}_trimmed${outExt}`;
+      const outPath = path.join(projectAssetsDir, filename);
+
+      const res = await trimAssetSilences({
+        inputPath: asset.localPath,
+        outputPath: outPath,
+        isVideo,
+        noiseDb: body.noiseDb,
+        minSilenceSec: body.minSilenceSec,
+        marginSec: body.marginSec,
+      });
+
+      if (!res.trimmed) {
+        return { ...res, newAsset: null, project };
+      }
+
+      const stat = fs.statSync(outPath);
+      const baseName = asset.name.replace(/\.[^.]+$/, "");
+      const newAsset: MediaAsset = {
+        id: outAssetId,
+        name: `已去气口 · ${baseName}${outExt}`,
+        kind: isVideo ? "video" : "audio",
+        url: `/media/assets/${id}/${filename}`,
+        localPath: outPath,
+        mimeType: isVideo ? "video/mp4" : "audio/mpeg",
+        sizeBytes: stat.size,
+        durationSec: res.newDurationSec,
+        createdAt: new Date().toISOString(),
+      };
+
+      const applied = store.applyOperation(
+        id,
+        { type: "asset.upsert", asset: newAsset },
+        actor,
+        "audio_trim_silences",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+      return { ...res, newAsset, project: applied.project };
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }

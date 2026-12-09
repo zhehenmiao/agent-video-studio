@@ -84,6 +84,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const [tab, setTab] = useState<"assets" | "tools" | "log">("assets");
   const [uploading, setUploading] = useState<number | null>(null);
   const [extractingAssetId, setExtractingAssetId] = useState<string | null>(null);
+  const [trimmingSilenceId, setTrimmingSilenceId] = useState<string | null>(null);
   const [analyzingRefId, setAnalyzingRefId] = useState<string | null>(null);
   const [refResult, setRefResult] = useState<{ assetId: string; data: ReferenceAnalysisResult } | null>(
     null,
@@ -163,6 +164,26 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
       onToast(err instanceof Error ? err.message : "提取鼓点失败", "error");
     } finally {
       setExtractingAssetId(null);
+    }
+  };
+
+  const handleTrimSilences = async (asset: MediaAsset) => {
+    setTrimmingSilenceId(asset.id);
+    try {
+      const res = await studioApi.trimSilences(project.id, { assetId: asset.id });
+      if (!res.trimmed) {
+        onToast(res.reason || "未检测到可裁剪的明显静音气口", "info");
+      } else {
+        onProjectUpdated(res.project);
+        onToast(
+          `去气口完成：切除 ${res.silenceCount} 处静音（省去 ${res.removedSec.toFixed(1)}s），已生成新素材！`,
+          "info",
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "智能去气口失败", "error");
+    } finally {
+      setTrimmingSilenceId(null);
     }
   };
 
@@ -566,6 +587,22 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           <Copy className="w-2.5 h-2.5" />
                           复制引用
                         </button>
+
+                        {(asset.kind === "audio" || asset.kind === "video") && (
+                          <button
+                            disabled={trimmingSilenceId === asset.id}
+                            onClick={() => void handleTrimSilences(asset)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                            title="智能切除 >0.45s 死寂气口并保留 0.18s 自然呼吸边距（生成新素材，不覆盖原文件）"
+                          >
+                            {trimmingSilenceId === asset.id ? (
+                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                            ) : (
+                              <Scissors className="w-2.5 h-2.5" />
+                            )}
+                            去气口
+                          </button>
+                        )}
 
                         {asset.kind === "video" && (
                           <button

@@ -316,8 +316,8 @@ export function createWorkflowStarterProject(
     return createBlankProject(id, name, opts);
   }
   const now = new Date().toISOString();
-  const width = opts?.width ?? 1920;
-  const height = opts?.height ?? 1080;
+  const width = opts?.width ?? (workflowId === "short-viral" ? 1080 : 1920);
+  const height = opts?.height ?? (workflowId === "short-viral" ? 1920 : 1080);
   const fps = opts?.fps ?? 30;
   const durationInFrames = opts?.durationInFrames ?? 450;
   const workflow = createInitialWorkflowState(workflowId, opts?.brief ?? "");
@@ -733,6 +733,92 @@ export function createWorkflowStarterProject(
     });
   }
 
+  if (workflowId === "short-viral") {
+    return TimelineProjectSchema.parse({
+      id,
+      name,
+      description: "9:16 竖屏爆款 / 电商带货工作流模板：严格避开抖音/小红书安全区，内置前 3 秒钩子、原价划线折扣与批量 SKU 变量槽。",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      meta: {
+        width,
+        height,
+        fps,
+        durationInFrames,
+        theme: {
+          mode: "dark",
+          bgColor: "#0b0812",
+          surfaceColor: "#161022",
+          textColor: "#ffffff",
+          mutedTextColor: "#cbd5e1",
+          accentColor: "#f97316",
+          secondaryAccent: "#ec4899",
+          borderRadius: 24,
+        },
+      },
+      workflow,
+      composition: createHyperframesStarter("short-viral"),
+      audioTracks: [],
+      beats: [],
+      assets: {},
+      tracks: [
+        { id: "track-motion", type: "motion", name: "9:16 竖屏主画面", clips: [] },
+        { id: "track-subtitle", type: "subtitle", name: "安全区爆款字幕", clips: [] },
+        { id: "track-audio", type: "audio", name: "口播 / 鼓点 BGM / 音效", clips: [] },
+      ],
+      captions: [],
+      markers: [
+        { id: "sv1", frame: 0, label: "前 3 秒钩子", kind: "chapter", color: "#f97316" },
+        { id: "sv2", frame: 105, label: "卖点视觉打断", kind: "chapter", color: "#ec4899" },
+        { id: "sv3", frame: 255, label: "划线折扣 CTA", kind: "chapter", color: "#ef4444" },
+      ],
+    });
+  }
+
+  if (workflowId === "video-recap") {
+    return TimelineProjectSchema.parse({
+      id,
+      name,
+      description: "影视解说 / 混剪二创工作流模板：2.39:1 宽银幕遮幅防原片字幕重影、倒叙悬念开场与剪映草稿无缝交付。",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      meta: {
+        width,
+        height,
+        fps,
+        durationInFrames,
+        theme: {
+          mode: "dark",
+          bgColor: "#070709",
+          surfaceColor: "#141210",
+          textColor: "#fafaf9",
+          mutedTextColor: "#a8a29e",
+          accentColor: "#eab308",
+          secondaryAccent: "#f43f5e",
+          borderRadius: 16,
+        },
+      },
+      workflow,
+      composition: createHyperframesStarter("video-recap"),
+      audioTracks: [],
+      beats: [],
+      assets: {},
+      tracks: [
+        { id: "track-motion", type: "motion", name: "解说宽银幕主画面", clips: [] },
+        { id: "track-subtitle", type: "subtitle", name: "底部遮幅解说字幕", clips: [] },
+        { id: "track-audio", type: "audio", name: "解说旁白 / 原片原声 / 配乐", clips: [] },
+      ],
+      captions: [],
+      markers: [
+        { id: "vr1", frame: 0, label: "倒叙高能钩子", kind: "chapter", color: "#f43f5e" },
+        { id: "vr2", frame: 135, label: "拉片反转推进", kind: "chapter", color: "#eab308" },
+        { id: "vr3", frame: 300, label: "悬念定格片尾", kind: "chapter", color: "#f59e0b" },
+      ],
+    });
+  }
+
   // ai-drama starter
   return TimelineProjectSchema.parse({
     id,
@@ -758,6 +844,9 @@ export function createWorkflowStarterProject(
       },
     },
     workflow,
+    composition: createHyperframesStarter("ai-drama"),
+    audioTracks: [],
+    beats: [],
     assets: {},
     tracks: [
       {

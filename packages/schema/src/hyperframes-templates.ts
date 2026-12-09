@@ -258,6 +258,216 @@ window.__timelines["main"] = tl;`,
     };
   }
 
+  if (workflowId === "short-viral") {
+    return {
+      compositionId: "main",
+      variables: [
+        { key: "hookTop", label: "开场痛点标签", type: "text", value: "别再花 3 小时剪视频了" },
+        { key: "productName", label: "核心商品 / 卖点名", type: "text", value: "AI 一键爆款剪辑台" },
+        { key: "origPrice", label: "划线原价", type: "text", value: "¥299" },
+        { key: "salePrice", label: "限时特惠价", type: "text", value: "¥99" },
+        { key: "accentColor", label: "爆款主强调色", type: "color", value: "#f97316" },
+      ],
+      themePreset: "default",
+      captionStyle: "neon-pop",
+      html: `<div class="stage">
+  <div class="bg-glow g1"></div>
+  <div class="bg-glow g2"></div>
+  <div class="top-progress"><div class="top-progress-fill"></div></div>
+
+  <!-- 幕 1 (0-3.5s): 前 3 秒强钩子（严格遵守抖音/小红书安全区：顶>=150px 右>=150px 底>=380px） -->
+  <section id="scene-hook" class="clip safe-zone" data-start="0" data-duration="3.5" data-track-index="1">
+    <div class="hook-box">
+      <div class="hot-tag">🔥 {{hookTop}}</div>
+      <h1>3 秒抓住注意力<br/><span>一条视频只打一个爆点</span></h1>
+      <div class="hook-sub">9:16 安全区防遮挡 · 右侧点赞栏自动避让</div>
+    </div>
+  </section>
+
+  <!-- 幕 2 (3.5-8.5s): 商品核心展示 + 视觉打断卖点卡 -->
+  <section id="scene-sku" class="clip safe-zone" data-start="3.5" data-duration="5" data-track-index="1">
+    <div class="sku-card">
+      <div class="sku-badge">爆款推荐 · SKU 01</div>
+      <div class="sku-visual">
+        <div class="sku-ring"></div>
+        <div class="sku-title">{{productName}}</div>
+      </div>
+      <div class="sell-points">
+        <div class="sp sp1">✦ 1080×1920 竖屏原生高清</div>
+        <div class="sp sp2">✦ 左侧填表改词秒出下一款</div>
+        <div class="sp sp3">✦ 自动卡点 BGM + 爆款字幕</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 幕 3 (8.5-15s): 原价划线 + 限时折扣倒计时收尾 -->
+  <section id="scene-offer" class="clip safe-zone" data-start="8.5" data-duration="6.5" data-track-index="1">
+    <div class="offer-box">
+      <div class="countdown-pill">⚡ 限时福利 · 仅剩今日</div>
+      <div class="price-row">
+        <span class="orig-price">{{origPrice}}<i class="strike"></i></span>
+        <span class="sale-price">{{salePrice}}</span>
+      </div>
+      <div class="offer-name">{{productName}}</div>
+      <div class="cta-btn">点击下方立即体验 ↗</div>
+    </div>
+  </section>
+
+  <div id="hf-caption-bar" class="caption-bar"></div>
+</div>`,
+      css: `* { box-sizing: border-box; margin: 0; padding: 0; }
+.stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #0b0812; color: #ffffff; font-family: 'PingFang SC', 'Microsoft YaHei', Inter, system-ui, sans-serif; }
+.bg-glow { position: absolute; border-radius: 50%; filter: blur(110px); opacity: 0.45; }
+.g1 { width: 620px; height: 620px; background: {{accentColor}}; left: -160px; top: 120px; }
+.g2 { width: 580px; height: 580px; background: #ec4899; right: -160px; bottom: 260px; }
+.top-progress { position: absolute; left: 48px; right: 48px; top: 112px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden; z-index: 30; }
+.top-progress-fill { width: 100%; height: 100%; background: linear-gradient(90deg, {{accentColor}}, #f43f5e); transform-origin: left center; }
+/* 严格抖音/小红书 9:16 安全区：顶部>=160px，右侧>=150px 避点赞栏，底部>=400px 避文案栏 */
+.safe-zone { position: absolute; inset: 0; padding: 170px 156px 410px 64px; display: flex; align-items: center; justify-content: center; }
+.hook-box { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 30px; }
+.hot-tag { padding: 14px 28px; border-radius: 999px; background: rgba(249,115,22,0.22); border: 2px solid {{accentColor}}; color: #fed7aa; font-size: 32px; font-weight: 800; }
+.hook-box h1 { font-size: 76px; font-weight: 900; line-height: 1.22; letter-spacing: -1px; }
+.hook-box h1 span { color: {{accentColor}}; }
+.hook-sub { font-size: 30px; color: #cbd5e1; padding: 14px 22px; border-left: 6px solid {{accentColor}}; background: rgba(255,255,255,0.06); border-radius: 0 16px 16px 0; }
+.sku-card { width: 100%; border-radius: 36px; padding: 48px 40px; background: rgba(18,14,28,0.88); border: 2px solid rgba(255,255,255,0.14); box-shadow: 0 36px 100px rgba(0,0,0,0.65); display: flex; flex-direction: column; gap: 32px; }
+.sku-badge { align-self: flex-start; padding: 10px 24px; border-radius: 999px; background: {{accentColor}}; color: #09090b; font-size: 26px; font-weight: 900; }
+.sku-visual { position: relative; height: 340px; border-radius: 26px; background: radial-gradient(circle at 50% 40%, rgba(249,115,22,0.34), rgba(15,12,24,0.95)); border: 1.5px solid rgba(249,115,22,0.45); display: flex; align-items: center; justify-content: center; padding: 28px; text-align: center; overflow: hidden; }
+.sku-ring { position: absolute; width: 280px; height: 280px; border-radius: 50%; border: 3px dashed rgba(255,255,255,0.22); }
+.sku-title { position: relative; z-index: 2; font-size: 56px; font-weight: 900; line-height: 1.25; }
+.sell-points { display: flex; flex-direction: column; gap: 18px; }
+.sp { padding: 20px 26px; border-radius: 18px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); font-size: 30px; font-weight: 700; color: #f8fafc; }
+.offer-box { width: 100%; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 32px; padding: 54px 36px; border-radius: 38px; background: rgba(20,12,24,0.9); border: 2px solid {{accentColor}}; box-shadow: 0 32px 100px rgba(249,115,22,0.3); }
+.countdown-pill { padding: 12px 30px; border-radius: 999px; background: rgba(244,63,94,0.22); border: 1.5px solid #fb7185; color: #fda4af; font-size: 30px; font-weight: 800; }
+.price-row { display: flex; align-items: baseline; justify-content: center; gap: 28px; }
+.orig-price { position: relative; font-size: 58px; font-weight: 700; color: #94a3b8; }
+.strike { position: absolute; left: -6px; right: -6px; top: 52%; height: 7px; background: #ef4444; transform: rotate(-8deg); transform-origin: left center; }
+.sale-price { font-size: 124px; font-weight: 900; color: {{accentColor}}; line-height: 1; text-shadow: 0 12px 40px rgba(249,115,22,0.45); }
+.offer-name { font-size: 40px; font-weight: 800; color: #f8fafc; }
+.cta-btn { width: 100%; padding: 26px 32px; border-radius: 22px; background: linear-gradient(135deg, {{accentColor}}, #ec4899); color: #fff; font-size: 36px; font-weight: 900; box-shadow: 0 18px 50px rgba(236,72,153,0.45); }
+/* 字幕黄金区：9:16 高度 68%-76% 区域，严禁落入底部 380px 平台文案栏 */
+.caption-bar { position: absolute; left: 56px; right: 156px; bottom: 420px; z-index: 99; text-align: center; font-size: 46px; font-weight: 900; color: #fde047; text-shadow: 0 4px 18px rgba(0,0,0,0.95); pointer-events: none; }`,
+      script: `const tl = gsap.timeline({ paused: true });
+tl.fromTo(".top-progress-fill", { scaleX: 0 }, { scaleX: 1, duration: 15, ease: "none" }, 0);
+tl.to(".g1", { y: 180, duration: 15, ease: "none" }, 0);
+tl.to(".g2", { y: -160, duration: 15, ease: "none" }, 0);
+
+// 幕 1: 前 3 秒极速强钩子
+tl.from(".hot-tag", { scale: 0.75, opacity: 0, duration: 0.4, ease: "back.out(1.6)" }, 0.08);
+tl.from(".hook-box h1", { y: 44, opacity: 0, duration: 0.55, ease: "power3.out" }, 0.2);
+tl.from(".hook-sub", { x: -32, opacity: 0, duration: 0.5, ease: "power2.out" }, 0.55);
+
+// 幕 2: 商品展示 + 卖点视觉打断
+tl.from(".sku-card", { y: 60, scale: 0.94, opacity: 0, duration: 0.55, ease: "power3.out" }, 3.6);
+tl.to(".sku-ring", { rotation: 120, duration: 4.6, ease: "none" }, 3.7);
+tl.from(".sp", { x: 40, opacity: 0, stagger: 0.35, duration: 0.45, ease: "power3.out" }, 4.2);
+
+// 幕 3: 原价划线 + 折扣价弹跳定格
+tl.from(".offer-box", { scale: 0.88, opacity: 0, duration: 0.5, ease: "power3.out" }, 8.6);
+tl.from(".strike", { scaleX: 0, duration: 0.35, ease: "power2.out" }, 9.2);
+tl.from(".sale-price", { scale: 1.5, opacity: 0, duration: 0.55, ease: "back.out(1.7)" }, 9.5);
+tl.from(".cta-btn", { y: 30, opacity: 0, duration: 0.45, ease: "power3.out" }, 10.1);
+
+window.__timelines["main"] = tl;`,
+    };
+  }
+
+  if (workflowId === "video-recap") {
+    return {
+      compositionId: "main",
+      variables: [
+        { key: "filmTitle", label: "解说影片 / 主题名", type: "text", value: "《逆转最后 3 分钟》" },
+        { key: "hookQuote", label: "倒叙悬念开场词", type: "text", value: "谁也没想到，真正按下按钮的人就在房间里。" },
+        { key: "accentColor", label: "电影金强调色", type: "color", value: "#eab308" },
+      ],
+      themePreset: "cinema-gold",
+      captionStyle: "cinema-bar",
+      html: `<div class="stage">
+  <div class="film-bg"></div>
+  <!-- 电影 2.39:1 上下黑遮幅（下遮幅同步完美遮盖原片硬字幕，绝不重影） -->
+  <div class="letterbox top">
+    <div class="lb-left">RECAP · 影视深度解说</div>
+    <div class="lb-chapter"><span class="ch-dot"></span> {{filmTitle}}</div>
+    <div class="lb-progress"><div class="lb-fill"></div></div>
+  </div>
+  <div class="letterbox bottom"></div>
+
+  <!-- 幕 1 (0-4.5s): 倒叙高能钩子 -->
+  <section id="scene-coldopen" class="clip frame-area" data-start="0" data-duration="4.5" data-track-index="1">
+    <div class="cold-wrap">
+      <div class="time-stamp">倒叙高能 · 00:00:00</div>
+      <h1>{{hookQuote}}</h1>
+      <p class="hint">上传原片后点左侧「拆镜」，AI 自动按镜头节拍表混剪并可导出剪映草稿</p>
+    </div>
+  </section>
+
+  <!-- 幕 2 (4.5-10s): 拉片拆解与原声穿插幕 -->
+  <section id="scene-beat" class="clip frame-area" data-start="4.5" data-duration="5.5" data-track-index="1">
+    <div class="recap-grid">
+      <div class="shot-card sc1"><span class="sc-num">SHOT 01</span><strong>建置悬念</strong><em>原声留白 2 秒</em></div>
+      <div class="shot-card sc2"><span class="sc-num">SHOT 02</span><strong>核心反转</strong><em>解说推进 + BGM 骤停</em></div>
+      <div class="shot-card sc3"><span class="sc-num">SHOT 03</span><strong>高潮落点</strong><em>-14 LUFS / -1.0 dBTP</em></div>
+    </div>
+  </section>
+
+  <!-- 幕 3 (10-15s): 悬念定格片尾 -->
+  <section id="scene-cliffhanger" class="clip frame-area" data-start="10" data-duration="5" data-track-index="1">
+    <div class="end-wrap">
+      <div class="end-kicker">EPISODE RECAP · 待续</div>
+      <h2>{{filmTitle}}</h2>
+      <div class="end-sub">关注追更下一集 · 支持直出 4K 或导出剪映草稿精调</div>
+    </div>
+  </section>
+
+  <!-- 解说同步字幕固定在底部黑遮幅正中，彻底避免与原片字幕打架 -->
+  <div id="hf-caption-bar" class="caption-bar"></div>
+</div>`,
+      css: `* { box-sizing: border-box; margin: 0; padding: 0; }
+.stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #070709; color: #fafaf9; font-family: 'PingFang SC', 'Microsoft YaHei', Inter, system-ui, sans-serif; }
+.film-bg { position: absolute; inset: 0; background: radial-gradient(circle at 50% 42%, rgba(234,179,8,0.22), rgba(244,63,94,0.1) 45%, #060608 82%); }
+.letterbox { position: absolute; left: 0; right: 0; height: 122px; background: #020203; z-index: 40; }
+.letterbox.top { top: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 72px; border-bottom: 1px solid rgba(234,179,8,0.24); }
+.letterbox.bottom { bottom: 0; border-top: 1px solid rgba(234,179,8,0.24); }
+.lb-left { font-family: monospace; font-size: 20px; letter-spacing: 3px; color: {{accentColor}}; font-weight: 800; }
+.lb-chapter { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 800; color: #f5f5f4; }
+.ch-dot { width: 10px; height: 10px; border-radius: 50%; background: #f43f5e; }
+.lb-progress { width: 260px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden; }
+.lb-fill { width: 100%; height: 100%; background: linear-gradient(90deg, {{accentColor}}, #f43f5e); transform-origin: left center; }
+.frame-area { position: absolute; left: 0; right: 0; top: 122px; bottom: 122px; display: flex; align-items: center; justify-content: center; padding: 48px 110px; }
+.cold-wrap { max-width: 1460px; text-align: center; }
+.time-stamp { display: inline-block; padding: 8px 24px; border-radius: 6px; background: rgba(244,63,94,0.2); border: 1px solid rgba(244,63,94,0.55); color: #fda4af; font-family: monospace; font-size: 22px; font-weight: 800; letter-spacing: 3px; margin-bottom: 30px; }
+.cold-wrap h1 { font-size: 74px; font-weight: 900; line-height: 1.25; margin-bottom: 24px; }
+.cold-wrap .hint { font-size: 28px; color: #a8a29e; }
+.recap-grid { width: 1520px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.shot-card { padding: 44px 36px; border-radius: 22px; background: rgba(18,16,15,0.88); border: 1.5px solid rgba(234,179,8,0.34); display: flex; flex-direction: column; gap: 18px; box-shadow: 0 28px 80px rgba(0,0,0,0.6); }
+.sc-num { font-family: monospace; font-size: 20px; color: {{accentColor}}; letter-spacing: 3px; font-weight: 800; }
+.shot-card strong { font-size: 42px; font-weight: 900; }
+.shot-card em { font-style: normal; font-size: 24px; color: #d6d3d1; }
+.end-wrap { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.end-kicker { font-family: monospace; color: {{accentColor}}; font-size: 22px; letter-spacing: 5px; font-weight: 800; }
+.end-wrap h2 { font-size: 84px; font-weight: 900; }
+.end-sub { font-size: 28px; color: #d6d3d1; padding: 14px 34px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(234,179,8,0.38); }
+.caption-bar { position: absolute; left: 100px; right: 100px; bottom: 34px; z-index: 99; text-align: center; font-size: 40px; font-weight: 800; color: #fef08a; text-shadow: 0 2px 12px rgba(0,0,0,0.95); pointer-events: none; }`,
+      script: `const tl = gsap.timeline({ paused: true });
+tl.fromTo(".lb-fill", { scaleX: 0 }, { scaleX: 1, duration: 15, ease: "none" }, 0);
+tl.to(".film-bg", { scale: 1.08, duration: 15, ease: "none" }, 0);
+
+// 幕 1
+tl.from(".time-stamp", { y: 20, opacity: 0, duration: 0.45, ease: "power3.out" }, 0.1);
+tl.from(".cold-wrap h1", { y: 38, opacity: 0, duration: 0.65, ease: "power3.out" }, 0.25);
+tl.from(".cold-wrap .hint", { opacity: 0, duration: 0.5 }, 0.65);
+
+// 幕 2
+tl.from(".shot-card", { y: 48, opacity: 0, stagger: 0.22, duration: 0.55, ease: "power3.out" }, 4.65);
+
+// 幕 3
+tl.from(".end-kicker", { letterSpacing: "12px", opacity: 0, duration: 0.6, ease: "power2.out" }, 10.15);
+tl.from(".end-wrap h2", { scale: 0.92, opacity: 0, duration: 0.7, ease: "power3.out" }, 10.4);
+tl.from(".end-sub", { y: 22, opacity: 0, duration: 0.55, ease: "power2.out" }, 10.8);
+
+window.__timelines["main"] = tl;`,
+    };
+  }
+
   // Default: product-promo & freeform flagship HyperFrames launch film
   return {
     compositionId: "main",

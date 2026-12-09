@@ -31,7 +31,7 @@ Connected Studio instance: **${cleanBase}**
 
 ${authNote}
 
-## 4 Specialized Video Production Workflows (Pick One First!)
+## 6 Specialized Video Production Workflows (Pick One First!)
 
 Before building a video, call \`workflow_list\` / \`workflow_get_guide\` (or read the corresponding specialized Skill URL below) and create the project via \`workflow_create_project\`. Update stage progress in real time via \`workflow_update_step\`.
 
@@ -55,8 +55,8 @@ ${workflowsTable}
 
 - **Workflows**: \`workflow_list\`, \`workflow_get_guide\`, \`workflow_create_project\`, \`workflow_update_step\`
 - **SQLite Skill Knowledge Base**: \`skill_list\`, \`skill_search\`, \`skill_get\` (progressively pull distilled HyperFrames registry recipes, style-sampling grammars, reverse-any-video rules, Seedance/Kling/Veo syntax & aesthetic cases)
-- **HyperFrames Composition & Guardrail #1**: \`composition_get\`, \`composition_set\` (auto static lint + Playwright runtime audit with \`Fix:\` hints), \`composition_audit\`
-- **Independent FFmpeg Audio & Beat Sync (Guardrail #2)**: \`audio_upsert\`, \`audio_delete\`, \`audio_extract_beats\`
+- **HyperFrames Composition & Guardrail #1**: \`composition_get\`, \`composition_set\` (auto static lint + Playwright runtime audit with \`Fix:\` hints), \`composition_audit\`, \`composition_patch_vars\` (Hypit \`{{varKey}}\` instant variant swap), \`reference_analyze_video\` (FFmpeg shot-cut + beat breakdown)
+- **Independent FFmpeg Audio & Beat Sync (Guardrail #2)**: \`audio_upsert\`, \`audio_delete\`, \`audio_extract_beats\`, \`audio_trim_silences\` (smart dead-air removal with 0.18s breathing margin)
 - **Projects & Subtitles**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`, \`captions_set\`, \`markers_set\`
 - **History**: \`history_list\`, \`history_undo\`, \`history_redo\`
 - **Assets**: \`asset_list\`, \`asset_import_url\`

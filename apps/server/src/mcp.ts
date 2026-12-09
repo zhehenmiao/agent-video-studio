@@ -32,9 +32,11 @@ import {
   lintHyperframesComposition,
   runHyperframesRuntimeAudit,
 } from "./tools/hyperframes-engine.js";
-import { extractAudioBeats } from "./tools/ffmpeg-audio.js";
+import { extractAudioBeats, trimAssetSilences } from "./tools/ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./tools/reference-video.js";
 import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
 
 function ok(data: unknown) {
   return {
@@ -78,9 +80,9 @@ export function createStudioMcpServer(deps: {
       instructions: [
         "You are connected to Agent Video Studio v2.0 — a pure HyperFrames (HTML + CSS + paused GSAP Timeline) video production studio with Independent FFmpeg Multi-Track Audio and 3 Anti-Breakage Guardrails.",
         "ALWAYS follow this workflow when creating or editing videos for the user:",
-        "1. Pick the best matching workflow (product-promo | talking-head | data-story | ai-drama | freeform) and call `workflow_get_guide` FIRST to load the live SQLite-fused Director Skill (also use `skill_search` / `skill_get` for deep modules such as `deep-hyperframes-recipes`, `deep-style-sampling`, `deep-reverse-any-video`, `deep-model-seedance`, `deep-model-kling`, `deep-model-veo`).",
+        "1. Pick the best matching workflow (product-promo | talking-head | data-story | ai-drama | short-viral | video-recap | freeform) and call `workflow_get_guide` FIRST to load the live SQLite-fused Director Skill (also use `skill_search` / `skill_get` for deep modules such as `deep-hyperframes-recipes`, `deep-ffmpeg-local-edit`, `deep-cn-talking-head-polish`, `deep-platform-safe-zones`, `deep-hypit-viral-clone`, `deep-style-sampling`, `deep-reverse-any-video`, `deep-model-seedance`, `deep-model-kling`, `deep-model-veo`).",
         "2. Create or inspect a project via `workflow_create_project` or `composition_get`, and update stage progress via `workflow_update_step`.",
-        "3. Prepare real media & audio before visuals: `capture_webpage` (2x screenshot + DOM % coords), `tts_synthesize` (auto-adds FFmpeg voice track + word captions), `stock_search_media`, `sfx_search`, `ai_generate_image`, `ai_generate_video`, `audio_upsert` (independent FFmpeg voice/bgm/sfx tracks with -14 LUFS mix), and `audio_extract_beats` (extracts BGM beat timestamps into `window.__beats`).",
+        "3. Prepare real media & audio before visuals: `capture_webpage` (2x screenshot + DOM % coords), `tts_synthesize` (auto-adds FFmpeg voice track + word captions), `audio_trim_silences` (auto-cuts dead-air pauses with 0.18s breathing margin), `stock_search_media`, `sfx_search`, `ai_generate_image`, `ai_generate_video`, `audio_upsert` (independent FFmpeg voice/bgm/sfx tracks with -14 LUFS mix), and `audio_extract_beats` (extracts BGM beat timestamps into `window.__beats`).",
         "4. Write deterministic visuals via `composition_set({ projectId, html, css, script, runRuntimeAudit: true })` using `.clip[data-start][data-duration]`, `asset://<assetId>`, and `const tl = gsap.timeline({ paused: true }); window.__timelines['main'] = tl;`. NEVER use setTimeout/setInterval/requestAnimationFrame/Date.now()/Math.random()/CSS @keyframes/transition/animation/repeat:-1.",
         "5. Guardrail #1 Auto-Repair: if `composition_set` returns `ok: false`, read every error and `Fix:` hint, repair your code immediately, and re-submit until `ok: true` before replying to the user.",
         "6. Before final delivery, call `qa_render_contact_sheet` to visually verify layout, then deliver via `render_mp4` (1080p/2K/4K H.264/H.265/VP9-Alpha) or `export_jianying_draft`.",
@@ -113,7 +115,7 @@ export function createStudioMcpServer(deps: {
   // ── Workflows & Specialized Skill Guides ────────────────────────────────
   server.tool(
     "workflow_list",
-    "List all 5 specialized video production workflows (product-promo, talking-head, data-story, ai-drama, freeform) with their curated GitHub high-star Skills, pipeline steps, and recommended cards.",
+    "List all 7 specialized video production workflows (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, freeform) with their curated GitHub high-star Skills, pipeline steps, and recommended cards.",
     {},
     async () =>
       ok({
@@ -227,7 +229,7 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "workflow_create_project",
-    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, or freeform) and live step progress tracking.",
+    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, or freeform) and live step progress tracking.",
     {
       workflowId: WorkflowIdSchema,
       name: z.string().min(1),
@@ -888,6 +890,77 @@ export function createStudioMcpServer(deps: {
           durationSec: extracted.durationSec,
           beatCount: extracted.beats.length,
           beats: extracted.beats,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "audio_trim_silences",
+    "Automatically detect and remove dead-air silences from an audio or talking-head video asset using FFmpeg with natural speech padding (default 0.18s margin, inspired by kajisho5/ffmpeg-skill). Registers a new trimmed asset without overwriting the original.",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+      noiseDb: z.number().min(-70).max(-10).optional().describe("Silence threshold in dB (default -35)"),
+      minSilenceSec: z.number().min(0.15).max(5).optional().describe("Minimum pause duration to cut (default 0.45s)"),
+      marginSec: z.number().min(0.04).max(0.6).optional().describe("Natural breathing padding preserved around speech (default 0.18s)"),
+    },
+    async ({ projectId, assetId, noiseDb, minSilenceSec, marginSec }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const asset = project.assets[assetId];
+        if (!asset || !asset.localPath || !fs.existsSync(asset.localPath)) {
+          return fail(new Error(`Asset "${assetId}" not found on disk.`));
+        }
+        if (asset.kind !== "audio" && asset.kind !== "video") {
+          return fail(new Error(`Asset "${assetId}" is not audio or video.`));
+        }
+        const isVideo = asset.kind === "video";
+        const outExt = isVideo ? ".mp4" : ".mp3";
+        const outAssetId = `asset_${crypto.randomBytes(4).toString("hex")}`;
+        const projectAssetsDir = path.join(config.assetsDir, projectId);
+        fs.mkdirSync(projectAssetsDir, { recursive: true });
+        const filename = `${outAssetId}_trimmed${outExt}`;
+        const outPath = path.join(projectAssetsDir, filename);
+
+        const res = await trimAssetSilences({
+          inputPath: asset.localPath,
+          outputPath: outPath,
+          isVideo,
+          noiseDb,
+          minSilenceSec,
+          marginSec,
+        });
+
+        if (!res.trimmed) {
+          return ok({ ...res, newAsset: null });
+        }
+
+        const stat = fs.statSync(outPath);
+        const baseName = asset.name.replace(/\.[^.]+$/, "");
+        const newAsset = {
+          id: outAssetId,
+          name: `已去气口 · ${baseName}${outExt}`,
+          kind: (isVideo ? "video" : "audio") as "video" | "audio",
+          url: `/media/assets/${projectId}/${filename}`,
+          localPath: outPath,
+          mimeType: isVideo ? "video/mp4" : "audio/mpeg",
+          sizeBytes: stat.size,
+          durationSec: res.newDurationSec,
+          createdAt: new Date().toISOString(),
+        };
+        const applied = applyAgentOp(
+          projectId,
+          { type: "asset.upsert", asset: newAsset },
+          "audio_trim_silences",
+        );
+        return ok({
+          ...res,
+          version: applied.project.version,
+          newAsset: { id: newAsset.id, name: newAsset.name, url: newAsset.url, durationSec: newAsset.durationSec },
         });
       } catch (err) {
         return fail(err);

@@ -103,7 +103,7 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
               <Clapperboard className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-bold text-sm">视频创作工作流大厅 · 4 大专精工作室 + 高星 Skill 矩阵</h2>
+              <h2 className="font-bold text-sm">视频创作工作流大厅 · 6 大专精工作室 + 高星 Skill 矩阵</h2>
               <p className="text-[11px] opacity-60">
                 按创作类型自动匹配专属中文模板、推荐动效卡池、顶部阶段进度条与 GitHub 高星 Agent 导演手册
               </p>
@@ -130,7 +130,10 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
               return (
                 <button
                   key={wf.id}
-                  onClick={() => setSelectedId(wf.id)}
+                  onClick={() => {
+                    setSelectedId(wf.id);
+                    setResIndex(wf.id === "short-viral" ? 2 : 0);
+                  }}
                   className={`w-full text-left p-3 rounded-xl border transition cursor-pointer relative overflow-hidden ${
                     active
                       ? "border-indigo-400/70 bg-indigo-500/12 shadow-md"
