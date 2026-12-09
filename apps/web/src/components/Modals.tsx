@@ -478,14 +478,17 @@ export const ExportAndQaModal: React.FC<{
 export const NewProjectModal: React.FC<{
   onCreate: (opts: {
     name: string;
-    template: "blank" | "demo";
+    template?: "blank" | "demo";
+    workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
     width: number;
     height: number;
   }) => void;
   onClose: () => void;
 }> = ({ onCreate, onClose }) => {
   const [name, setName] = useState("新建视频工程");
-  const [template, setTemplate] = useState<"blank" | "demo">("demo");
+  const [workflowId, setWorkflowId] = useState<
+    "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform"
+  >("product-promo");
   const [aspect, setAspect] = useState<"1080p-16:9" | "4k-16:9" | "1080p-9:16" | "4k-9:16">(
     "1080p-16:9",
   );
@@ -533,23 +536,26 @@ export const NewProjectModal: React.FC<{
           </label>
 
           <div className="space-y-1.5">
-            <span className="opacity-70 block">初始模板</span>
+            <span className="opacity-70 block">选择创作工作流（自动加载专属模板与推荐卡片）</span>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  ["demo", "15 秒混合演示样片"],
-                  ["blank", "空白多轨时间轴"],
+                  ["product-promo", "软件 / 产品宣传片"],
+                  ["talking-head", "口播 / 知识科普"],
+                  ["data-story", "数据故事 / 硬核科普"],
+                  ["ai-drama", "AI 剧情短片 / 漫剧"],
+                  ["freeform", "自由画布（空白）"],
                 ] as const
               ).map(([id, label]) => (
                 <button
                   key={id}
-                  onClick={() => setTemplate(id)}
-                  className={`py-2 px-3 rounded-lg border font-medium cursor-pointer ${
-                    template === id
+                  onClick={() => setWorkflowId(id)}
+                  className={`py-2 px-2.5 rounded-lg border font-medium text-left text-[11px] cursor-pointer ${
+                    workflowId === id
                       ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
-                      : "opacity-70 hover:opacity-100"
-                  }`}
-                  style={{ borderColor: template === id ? undefined : "var(--studio-border)" }}
+                      : "opacity-75 hover:opacity-100"
+                  } ${id === "freeform" ? "col-span-2 text-center" : ""}`}
+                  style={{ borderColor: workflowId === id ? undefined : "var(--studio-border)" }}
                 >
                   {label}
                 </button>
@@ -594,7 +600,12 @@ export const NewProjectModal: React.FC<{
             </button>
             <button
               onClick={() => {
-                onCreate({ name: name.trim() || "未命名视频", template, ...dims });
+                onCreate({
+                  name: name.trim() || "未命名视频",
+                  workflowId,
+                  template: workflowId === "freeform" ? "blank" : undefined,
+                  ...dims,
+                });
                 onClose();
               }}
               className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold cursor-pointer"

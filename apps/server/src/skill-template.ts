@@ -1,4 +1,4 @@
-import { CARD_CATALOG } from "@studio/schema";
+import { CARD_CATALOG, WORKFLOW_CATALOG } from "@studio/schema";
 import { config } from "./config.js";
 
 export function generateSkillMarkdown(baseUrl = config.publicBaseUrl): string {
@@ -6,6 +6,13 @@ export function generateSkillMarkdown(baseUrl = config.publicBaseUrl): string {
   const authNote = config.apiToken
     ? `All \`/mcp\` and \`/api/v1/*\` requests require header:\n\n\`\`\`http\nAuthorization: Bearer <STUDIO_API_TOKEN>\n\`\`\``
     : `Authentication is currently disabled (local development mode).`;
+
+  const workflowsTable = WORKFLOW_CATALOG.filter((w) => w.id !== "freeform")
+    .map(
+      (w) =>
+        `| \`${w.id}\` | ${w.name} | \`${cleanBase}${w.skillPath}\` | ${w.curatedSkills.map((s) => s.name).join(", ")} |`,
+    )
+    .join("\n");
 
   const cardsTable = CARD_CATALOG.map(
     (c) =>
@@ -29,6 +36,14 @@ Connected Studio instance: **${cleanBase}**
 
 ${authNote}
 
+## 4 Specialized Video Production Workflows (Pick One First!)
+
+Before building a video, call \`workflow_list\` / \`workflow_get_guide\` (or read the corresponding specialized Skill URL below) and create the project via \`workflow_create_project\`. Update stage progress in real time via \`workflow_update_step\`.
+
+| Workflow ID | Category | Specialized Skill URL | Curated High-Star Skills |
+| :--- | :--- | :--- | :--- |
+${workflowsTable}
+
 ## Golden Workflow (Always Follow)
 
 1. **Discover cards first**: Call \`catalog_list_cards\` (or \`catalog_get_card_schema\`) before creating clips so every \`props\` field matches the exact schema.
@@ -46,6 +61,7 @@ ${cardsTable}
 
 ## Key MCP Tools
 
+- **Workflows**: \`workflow_list\`, \`workflow_get_guide\`, \`workflow_create_project\`, \`workflow_update_step\`
 - **Projects**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`
 - **Catalog**: \`catalog_list_cards\`, \`catalog_get_card_schema\`
 - **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`clip_split\`, \`clip_duplicate\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`

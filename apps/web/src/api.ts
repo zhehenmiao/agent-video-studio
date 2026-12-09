@@ -45,6 +45,7 @@ export interface ProjectSummary {
   height: number;
   fps: number;
   durationInFrames: number;
+  workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
   updatedAt: string;
 }
 
@@ -84,6 +85,8 @@ export const studioApi = {
   createProject: (body: {
     name: string;
     template?: "blank" | "demo";
+    workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
+    brief?: string;
     width?: number;
     height?: number;
     fps?: number;

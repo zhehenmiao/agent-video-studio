@@ -16,6 +16,8 @@ import {
   MediaAsset,
   TimelineCommandError,
   TimelineOperationSchema,
+  WORKFLOW_CATALOG,
+  WorkflowIdSchema,
 } from "@studio/schema";
 import { config } from "./config.js";
 import { StudioStore } from "./db.js";
@@ -23,6 +25,7 @@ import { RealtimeHub } from "./hub.js";
 import { RenderQueue } from "./render-queue.js";
 import { createStudioMcpServer } from "./mcp.js";
 import { generateSkillMarkdown } from "./skill-template.js";
+import { generateWorkflowSkillMarkdown, isValidWorkflowId } from "./workflow-skills.js";
 import { SettingsManager, type SettingsTestProviderId } from "./settings.js";
 import {
   RECOMMENDED_EDGE_VOICES,
@@ -220,6 +223,25 @@ async function main() {
       .send(generateSkillMarkdown(inferredBase));
   });
 
+  app.get("/skills/:workflowFile", async (request, reply) => {
+    const { workflowFile } = request.params as { workflowFile: string };
+    const workflowId = workflowFile.replace(/\.md$/i, "");
+    if (!isValidWorkflowId(workflowId)) {
+      return reply.code(404).send({ error: `未知工作流 Skill: "${workflowId}"` });
+    }
+    const proto =
+      (request.headers["x-forwarded-proto"] as string) || request.protocol || "http";
+    const host =
+      (request.headers["x-forwarded-host"] as string) || request.headers.host;
+    const inferredBase =
+      process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+    reply
+      .type("text/markdown; charset=utf-8")
+      .send(generateWorkflowSkillMarkdown(workflowId, inferredBase));
+  });
+
+  app.get("/api/v1/workflows", async () => ({ workflows: WORKFLOW_CATALOG }));
+
   app.get("/api/v1/server-info", async (request) => {
     const proto =
       (request.headers["x-forwarded-proto"] as string) || request.protocol || "http";
@@ -293,16 +315,21 @@ async function main() {
     const body = (request.body ?? {}) as {
       name?: string;
       template?: "blank" | "demo";
+      workflowId?: string;
+      brief?: string;
       width?: number;
       height?: number;
       fps?: number;
       durationInFrames?: number;
     };
     const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    const parsedWf = body.workflowId ? WorkflowIdSchema.catch("freeform").parse(body.workflowId) : undefined;
     const project = store.createProject(
       {
-        name: body.name?.trim() || "Untitled Video",
+        name: body.name?.trim() || "未命名视频工程",
         template: body.template,
+        workflowId: parsedWf,
+        brief: body.brief,
         width: body.width,
         height: body.height,
         fps: body.fps,

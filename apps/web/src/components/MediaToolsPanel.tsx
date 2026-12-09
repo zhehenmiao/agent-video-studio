@@ -21,6 +21,9 @@ interface MediaToolsPanelProps {
   currentFrame: number;
   onProjectUpdated: (project: TimelineProject) => void;
   onOpenSettings: () => void;
+  requestedTool?: "tts" | "capture" | "stock" | "ai";
+  requestedAiKind?: "image" | "video";
+  navNonce?: number;
 }
 
 export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
@@ -28,8 +31,11 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
   currentFrame,
   onProjectUpdated,
   onOpenSettings,
+  requestedTool,
+  requestedAiKind,
+  navNonce,
 }) => {
-  const [tool, setTool] = useState<"tts" | "capture" | "stock" | "ai">("tts");
+  const [tool, setTool] = useState<"tts" | "capture" | "stock" | "ai">(requestedTool ?? "tts");
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
@@ -80,6 +86,11 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
   const [aiTasks, setAiTasks] = useState<AiMediaTask[]>([]);
 
   const audioAssets = Object.values(project.assets).filter((a) => a.kind === "audio");
+
+  useEffect(() => {
+    if (requestedTool) setTool(requestedTool);
+    if (requestedAiKind) setAiKind(requestedAiKind);
+  }, [requestedTool, requestedAiKind, navNonce]);
 
   useEffect(() => {
     if (tool === "ai") {

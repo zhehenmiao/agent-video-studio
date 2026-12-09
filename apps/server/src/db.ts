@@ -5,12 +5,14 @@ import {
   applyTimelineOperation,
   createBlankProject,
   createShowcaseDemoProject,
+  createWorkflowStarterProject,
   HistoryEntry,
   RenderJob,
   RenderJobStatus,
   TimelineOperation,
   TimelineProject,
   TimelineProjectSchema,
+  type WorkflowId,
 } from "@studio/schema";
 import { config } from "./config.js";
 
@@ -180,6 +182,7 @@ export class StudioStore {
     height: number;
     fps: number;
     durationInFrames: number;
+    workflowId: WorkflowId;
     updatedAt: string;
   }> {
     const rows = this.db
@@ -206,6 +209,7 @@ export class StudioStore {
         height: parsed.meta.height,
         fps: parsed.meta.fps,
         durationInFrames: parsed.meta.durationInFrames,
+        workflowId: parsed.workflow?.workflowId ?? "freeform",
         updatedAt: r.updated_at,
       };
     });
@@ -223,6 +227,8 @@ export class StudioStore {
     params: {
       name: string;
       template?: "blank" | "demo";
+      workflowId?: WorkflowId;
+      brief?: string;
       width?: number;
       height?: number;
       fps?: number;
@@ -236,15 +242,32 @@ export class StudioStore {
       .replace(/^-|-$/g, "")
       .slice(0, 24);
     const id = `${slug || "proj"}-${crypto.randomBytes(3).toString("hex")}`;
-    const project =
-      params.template === "demo"
-        ? { ...createShowcaseDemoProject(id), name: params.name }
-        : createBlankProject(id, params.name, {
-            width: params.width,
-            height: params.height,
-            fps: params.fps,
-            durationInFrames: params.durationInFrames,
-          });
+    let project: TimelineProject;
+    if (params.workflowId && params.workflowId !== "freeform" && params.template !== "blank") {
+      project = createWorkflowStarterProject(params.workflowId, id, params.name, {
+        width: params.width,
+        height: params.height,
+        fps: params.fps,
+        durationInFrames: params.durationInFrames,
+        brief: params.brief,
+      });
+    } else if (params.template === "demo") {
+      project = { ...createShowcaseDemoProject(id), name: params.name };
+    } else {
+      project = createBlankProject(id, params.name, {
+        width: params.width,
+        height: params.height,
+        fps: params.fps,
+        durationInFrames: params.durationInFrames,
+      });
+      if (params.workflowId) {
+        project.workflow = {
+          workflowId: params.workflowId,
+          brief: params.brief ?? "",
+          steps: {},
+        };
+      }
+    }
 
     this.insertProject(
       project,

@@ -4,6 +4,7 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Film,
   Grid,
   Moon,
@@ -26,6 +27,9 @@ import type {
   RenderJob,
   TimelineOperation,
   TimelineProject,
+  WorkflowId,
+  WorkflowQuickAction,
+  WorkflowStepStatus,
 } from "@studio/schema";
 import {
   createStudioWebSocket,
@@ -38,6 +42,8 @@ import { InspectorPanel } from "./components/InspectorPanel";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { ConnectAgentModal, ExportAndQaModal, NewProjectModal } from "./components/Modals";
 import { SettingsModal } from "./components/SettingsModal";
+import { WorkflowLobbyModal } from "./components/WorkflowLobbyModal";
+import { WorkflowGuideBar } from "./components/WorkflowGuideBar";
 
 function formatTimecode(frame: number, fps: number): string {
   const totalSec = Math.floor(frame / fps);
@@ -68,7 +74,14 @@ export const App: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showWorkflowLobby, setShowWorkflowLobby] = useState(false);
   const [pickingCoords, setPickingCoords] = useState(false);
+  const [leftNav, setLeftNav] = useState<{
+    tab?: "cards" | "assets" | "tools" | "log";
+    tool?: "tts" | "capture" | "stock" | "ai";
+    aiKind?: "image" | "video";
+    nonce: number;
+  }>({ nonce: 0 });
 
   const playerRef = useRef<PlayerRef>(null);
 
@@ -321,7 +334,9 @@ export const App: React.FC = () => {
 
   const handleCreateProject = async (opts: {
     name: string;
-    template: "blank" | "demo";
+    template?: "blank" | "demo";
+    workflowId?: WorkflowId;
+    brief?: string;
     width: number;
     height: number;
   }) => {
@@ -330,6 +345,40 @@ export const App: React.FC = () => {
     setProjects(list.projects);
     setSelectedClipId(null);
     await loadProject(res.project.id);
+  };
+
+  const handleWorkflowQuickAction = (action: WorkflowQuickAction) => {
+    if (action === "open-export") {
+      setShowExportModal(true);
+      return;
+    }
+    if (action === "open-settings") {
+      setShowSettingsModal(true);
+      return;
+    }
+    if (action === "open-cards") {
+      setLeftNav((n) => ({ tab: "cards", nonce: n.nonce + 1 }));
+      return;
+    }
+    if (action === "open-capture") {
+      setLeftNav((n) => ({ tab: "tools", tool: "capture", nonce: n.nonce + 1 }));
+      return;
+    }
+    if (action === "open-tts") {
+      setLeftNav((n) => ({ tab: "tools", tool: "tts", nonce: n.nonce + 1 }));
+      return;
+    }
+    if (action === "open-stock") {
+      setLeftNav((n) => ({ tab: "tools", tool: "stock", nonce: n.nonce + 1 }));
+      return;
+    }
+    if (action === "open-ai-image") {
+      setLeftNav((n) => ({ tab: "tools", tool: "ai", aiKind: "image", nonce: n.nonce + 1 }));
+      return;
+    }
+    if (action === "open-ai-video") {
+      setLeftNav((n) => ({ tab: "tools", tool: "ai", aiKind: "video", nonce: n.nonce + 1 }));
+    }
   };
 
   const handleStartRender = async (
@@ -471,6 +520,15 @@ export const App: React.FC = () => {
           </div>
 
           <button
+            onClick={() => setShowWorkflowLobby(true)}
+            title="打开 4 大视频工作流大厅与高星 Skill 矩阵"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
+          >
+            <Clapperboard className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">工作流大厅</span>
+          </button>
+
+          <button
             onClick={() => setShowSettingsModal(true)}
             title="设置中心（API 密钥与模型配置）"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
@@ -526,6 +584,19 @@ export const App: React.FC = () => {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Top Collapsible Workflow Stage Guide Bar */}
+          <WorkflowGuideBar
+            project={project}
+            onOpenLobby={() => setShowWorkflowLobby(true)}
+            onToggleStepStatus={(stepId: string, nextStatus: WorkflowStepStatus) =>
+              void handleApplyOp(
+                { type: "workflow.update", stepStatus: { [stepId]: nextStatus } },
+                "workflow_update_step",
+              )
+            }
+            onQuickAction={handleWorkflowQuickAction}
+          />
+
           <div className="flex-1 flex overflow-hidden">
             {/* Left Library */}
             <LeftLibraryPanel
@@ -535,6 +606,10 @@ export const App: React.FC = () => {
               onApplyOp={handleApplyOp}
               onAssetUploaded={(next) => setProject(next)}
               onOpenSettings={() => setShowSettingsModal(true)}
+              requestedTab={leftNav.tab}
+              requestedTool={leftNav.tool}
+              requestedAiKind={leftNav.aiKind}
+              navNonce={leftNav.nonce}
             />
 
             {/* Center Video Preview Stage */}
@@ -755,6 +830,21 @@ export const App: React.FC = () => {
         <SettingsModal
           onClose={() => setShowSettingsModal(false)}
           onSaved={() => flashToast("设置中心配置已更新", "info")}
+        />
+      )}
+
+      {showWorkflowLobby && (
+        <WorkflowLobbyModal
+          currentWorkflowId={project?.workflow?.workflowId ?? "freeform"}
+          serverInfo={serverInfo}
+          onCreateFromWorkflow={(opts) => handleCreateProject(opts)}
+          onSwitchCurrentWorkflow={(workflowId, brief) =>
+            void handleApplyOp(
+              { type: "workflow.update", workflowId, ...(brief ? { brief } : {}) },
+              "workflow_switch",
+            )
+          }
+          onClose={() => setShowWorkflowLobby(false)}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bot,
   Film,
@@ -10,11 +10,13 @@ import {
   Plus,
   Search,
   Sparkles,
+  Star,
   Upload,
   User,
 } from "lucide-react";
 import {
   CARD_CATALOG,
+  getWorkflowDefinition,
   type CardCategory,
   type HistoryEntry,
   type MediaAsset,
@@ -32,6 +34,10 @@ interface LeftLibraryPanelProps {
   onApplyOp: (op: TimelineOperation, toolName?: string) => void;
   onAssetUploaded: (project: TimelineProject) => void;
   onOpenSettings: () => void;
+  requestedTab?: "cards" | "assets" | "tools" | "log";
+  requestedTool?: "tts" | "capture" | "stock" | "ai";
+  requestedAiKind?: "image" | "video";
+  navNonce?: number;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -64,6 +70,8 @@ const TOOL_LABELS: Record<string, string> = {
   capture_webpage: "网页 2× 截图",
   ai_generate_image: "AI 生图",
   ai_generate_video: "AI 生视频",
+  workflow_update_step: "推进工作流进度",
+  workflow_switch: "切换创作工作流",
 };
 
 const CATEGORIES: Array<{ id: "all" | CardCategory; label: string }> = [
@@ -135,17 +143,31 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
   onApplyOp,
   onAssetUploaded,
   onOpenSettings,
+  requestedTab,
+  requestedTool,
+  requestedAiKind,
+  navNonce,
 }) => {
   const [tab, setTab] = useState<"cards" | "assets" | "tools" | "log">("cards");
-  const [cat, setCat] = useState<"all" | CardCategory>("all");
+  const [cat, setCat] = useState<"all" | "recommended" | CardCategory>("all");
   const [query, setQuery] = useState("");
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [importUrl, setImportUrl] = useState("");
   const [assetErr, setAssetErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab);
+  }, [requestedTab, navNonce]);
+
+  const wf = getWorkflowDefinition(project.workflow?.workflowId);
+  const recommendedSet = new Set(wf.recommendedCards);
+
   const filteredCards = CARD_CATALOG.filter((c) => {
-    if (cat !== "all" && c.category !== cat) return false;
+    if (cat === "recommended" && recommendedSet.size > 0 && !recommendedSet.has(c.id)) {
+      return false;
+    }
+    if (cat !== "all" && cat !== "recommended" && c.category !== cat) return false;
     if (!query.trim()) return true;
     const q = query.toLowerCase();
     return (
@@ -153,6 +175,14 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
       c.id.toLowerCase().includes(q) ||
       c.tags.some((t) => t.toLowerCase().includes(q))
     );
+  }).sort((a, b) => {
+    const aRec = recommendedSet.has(a.id) ? 0 : 1;
+    const bRec = recommendedSet.has(b.id) ? 0 : 1;
+    if (aRec !== bRec) return aRec - bRec;
+    if (aRec === 0) {
+      return wf.recommendedCards.indexOf(a.id) - wf.recommendedCards.indexOf(b.id);
+    }
+    return 0;
   });
 
   const addCardToTimeline = (card: MotionCardDefinition) => {
@@ -294,6 +324,19 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
               />
             </div>
             <div className="flex flex-wrap gap-1">
+              {recommendedSet.size > 0 && (
+                <button
+                  onClick={() => setCat(cat === "recommended" ? "all" : "recommended")}
+                  className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer transition inline-flex items-center gap-1 ${
+                    cat === "recommended"
+                      ? "bg-amber-500 text-slate-950 font-bold"
+                      : "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                  }`}
+                >
+                  <Star className="w-2.5 h-2.5 fill-current" />
+                  {wf.shortName}推荐({recommendedSet.size})
+                </button>
+              )}
               {CATEGORIES.map((c) => (
                 <button
                   key={c.id}
@@ -311,19 +354,28 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {filteredCards.map((card) => (
+            {filteredCards.map((card) => {
+              const isRec = recommendedSet.has(card.id);
+              return (
               <div
                 key={card.id}
                 className="p-2.5 rounded-lg border hover:border-indigo-500/50 transition group"
                 style={{
                   backgroundColor: "var(--studio-panel-2)",
-                  borderColor: "var(--studio-border)",
+                  borderColor: isRec ? "rgba(245, 158, 11, 0.35)" : "var(--studio-border)",
                 }}
               >
                 <CardMiniThumb card={card} />
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0" title={`卡片 ID: ${card.id}`}>
-                    <div className="text-xs font-semibold truncate">{card.name}</div>
+                    <div className="text-xs font-semibold truncate flex items-center gap-1">
+                      <span className="truncate">{card.name}</span>
+                      {isRec && (
+                        <span className="shrink-0 px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                          推荐
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[10px] opacity-45 truncate">
                       建议时长 {card.recommendedDurationSec} 秒
                     </div>
@@ -339,7 +391,8 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                   {card.description}
                 </p>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -449,6 +502,9 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
           currentFrame={currentFrame}
           onProjectUpdated={onAssetUploaded}
           onOpenSettings={onOpenSettings}
+          requestedTool={requestedTool}
+          requestedAiKind={requestedAiKind}
+          navNonce={navNonce}
         />
       )}
 

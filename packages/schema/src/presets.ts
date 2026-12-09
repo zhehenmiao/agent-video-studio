@@ -1,5 +1,6 @@
-import { TimelineProject, TimelineProjectSchema } from "./types.js";
+import { TimelineProject, TimelineProjectSchema, type WorkflowId } from "./types.js";
 import { CARD_MAP } from "./cards.js";
+import { createInitialWorkflowState } from "./workflows.js";
 
 export function createBlankProject(
   id: string,
@@ -21,6 +22,7 @@ export function createBlankProject(
       durationInFrames: opts?.durationInFrames ?? 300,
       theme: {},
     },
+    workflow: createInitialWorkflowState("freeform"),
     assets: {},
     tracks: [
       {
@@ -110,6 +112,10 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
         borderRadius: 20,
       },
     },
+    workflow: createInitialWorkflowState(
+      "product-promo",
+      "15 秒混合场景产品演示样片",
+    ),
     assets: {},
     tracks: [
       {
@@ -285,6 +291,547 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       { id: "m2", frame: 105, label: "产品演示", kind: "chapter", color: "#22d3ee" },
       { id: "m3", frame: 225, label: "数据对比", kind: "chapter", color: "#a855f7" },
       { id: "m4", frame: 345, label: "KPI 收尾", kind: "chapter", color: "#10b981" },
+    ],
+  });
+}
+
+/**
+ * Generates a ready-to-edit 15s Chinese starter project tailored for each of the 4 vertical workflows
+ * (or freeform blank canvas), with workflow-specific tracks, curated motion cards, and chapter markers.
+ */
+export function createWorkflowStarterProject(
+  workflowId: WorkflowId,
+  id: string,
+  name: string,
+  opts?: { width?: number; height?: number; fps?: number; durationInFrames?: number; brief?: string },
+): TimelineProject {
+  if (workflowId === "freeform") {
+    return createBlankProject(id, name, opts);
+  }
+  const now = new Date().toISOString();
+  const width = opts?.width ?? 1920;
+  const height = opts?.height ?? 1080;
+  const fps = opts?.fps ?? 30;
+  const durationInFrames = opts?.durationInFrames ?? 450;
+  const workflow = createInitialWorkflowState(workflowId, opts?.brief ?? "");
+
+  if (workflowId === "product-promo") {
+    return TimelineProjectSchema.parse({
+      id,
+      name,
+      description: "软件 / 产品宣传片工作流模板：开场钩子 → 浏览器功能演示 → 3D 卡片墙 → 终端演示 → 片尾 CTA。",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      meta: {
+        width,
+        height,
+        fps,
+        durationInFrames,
+        theme: {
+          mode: "dark",
+          bgColor: "#060913",
+          surfaceColor: "#111827",
+          textColor: "#f8fafc",
+          mutedTextColor: "#94a3b8",
+          accentColor: "#3b82f6",
+          secondaryAccent: "#06b6d4",
+          borderRadius: 20,
+        },
+      },
+      workflow,
+      assets: {},
+      tracks: [
+        {
+          id: "track-backdrop",
+          type: "backdrop",
+          name: "幕底背景",
+          clips: [
+            {
+              id: "pp-bg-1",
+              name: "深空科技光晕",
+              fromFrame: 0,
+              durationInFrames,
+              kind: "motion-card",
+              cardId: "ambient-backdrop",
+              props: { variant: "mesh-dark", primaryColor: "#2563eb", secondaryColor: "#06b6d4", gridOpacity: 0.14 },
+            },
+          ],
+        },
+        {
+          id: "track-motion",
+          type: "motion",
+          name: "产品主镜头轨",
+          clips: [
+            {
+              id: "pp-c1",
+              name: "2 秒开场强钩子",
+              fromFrame: 0,
+              durationInFrames: 90,
+              kind: "motion-card",
+              cardId: "chapter-title-card",
+              props: {
+                eyebrow: "PRODUCT LAUNCH · 2026",
+                title: "用一句话，交付 4K 产品宣传片",
+                subtitle: "2× 真实网页抓取 · DOM 精准聚光灯 · 节拍音效全自动对齐",
+                accentColor: "#3b82f6",
+              },
+              transitionIn: { type: "zoom", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "pp-c2",
+              name: "浏览器核心功能演示",
+              fromFrame: 90,
+              durationInFrames: 110,
+              kind: "motion-card",
+              cardId: "browser-frame-showcase",
+              props: {
+                ...CARD_MAP["browser-frame-showcase"].defaultProps,
+                url: "https://your-product.app/workspace",
+                caption: "替换成你的 2× 网页截图，零失真展示产品界面",
+                accentColor: "#06b6d4",
+              },
+              transitionIn: { type: "slide-up", durationInFrames: 14 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "pp-c3",
+              name: "3D 功能亮点卡片墙",
+              fromFrame: 200,
+              durationInFrames: 110,
+              kind: "motion-card",
+              cardId: "card-wall-3d",
+              props: { ...CARD_MAP["card-wall-3d"].defaultProps },
+              transitionIn: { type: "slide-left", durationInFrames: 14 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "pp-c4",
+              name: "片尾品牌行动引导",
+              fromFrame: 310,
+              durationInFrames: 140,
+              kind: "motion-card",
+              cardId: "outro-cta-card",
+              props: { ...CARD_MAP["outro-cta-card"].defaultProps },
+              transitionIn: { type: "zoom", durationInFrames: 14 },
+              transitionOut: { type: "fade", durationInFrames: 12 },
+            },
+          ],
+        },
+        {
+          id: "track-overlay",
+          type: "motion",
+          name: "聚光灯与标注轨",
+          clips: [
+            {
+              id: "pp-ov-1",
+              name: "核心按钮聚光灯标注",
+              fromFrame: 125,
+              durationInFrames: 70,
+              kind: "motion-card",
+              cardId: "spotlight-focus-callout",
+              props: { ...CARD_MAP["spotlight-focus-callout"].defaultProps },
+              transitionIn: { type: "fade", durationInFrames: 8 },
+              transitionOut: { type: "fade", durationInFrames: 8 },
+            },
+          ],
+        },
+        { id: "track-subtitle", type: "subtitle", name: "字幕轨", clips: [] },
+        { id: "track-audio", type: "audio", name: "配音 / 音效 / BGM", clips: [] },
+      ],
+      captions: [],
+      markers: [
+        { id: "pm1", frame: 0, label: "开场钩子", kind: "chapter", color: "#3b82f6" },
+        { id: "pm2", frame: 90, label: "界面演示", kind: "chapter", color: "#06b6d4" },
+        { id: "pm3", frame: 200, label: "3D 能力墙", kind: "chapter", color: "#8b5cf6" },
+        { id: "pm4", frame: 310, label: "片尾 CTA", kind: "chapter", color: "#10b981" },
+      ],
+    });
+  }
+
+  if (workflowId === "talking-head") {
+    return TimelineProjectSchema.parse({
+      id,
+      name,
+      description: "口播 / 知识科普工作流模板：七层反 PPT 分幕 + 圆形画中画 + 荧光笔摘录 + 同步卡拉OK字幕。",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      meta: {
+        width,
+        height,
+        fps,
+        durationInFrames,
+        theme: {
+          mode: "dark",
+          bgColor: "#0c0a14",
+          surfaceColor: "#181426",
+          textColor: "#f8fafc",
+          mutedTextColor: "#a1a1aa",
+          accentColor: "#ec4899",
+          secondaryAccent: "#8b5cf6",
+          borderRadius: 22,
+        },
+      },
+      workflow,
+      assets: {},
+      tracks: [
+        {
+          id: "track-backdrop",
+          type: "backdrop",
+          name: "柔和幕底",
+          clips: [
+            {
+              id: "th-bg-1",
+              name: "极光粉紫呼吸幕底",
+              fromFrame: 0,
+              durationInFrames,
+              kind: "motion-card",
+              cardId: "ambient-backdrop",
+              props: { variant: "mesh-dark", primaryColor: "#9333ea", secondaryColor: "#ec4899", gridOpacity: 0.08 },
+            },
+          ],
+        },
+        {
+          id: "track-motion",
+          type: "motion",
+          name: "主视觉知识卡",
+          clips: [
+            {
+              id: "th-c1",
+              name: "反常识开场金句",
+              fromFrame: 0,
+              durationInFrames: 110,
+              kind: "motion-card",
+              cardId: "callout-quote-card",
+              props: {
+                quote: "90% 的 AI 口播视频像 PPT，原因只有一个：每一句话都在往屏幕上硬塞新元素。",
+                author: "七层反 PPT 导演法则",
+                role: "一个节拍一个主角 · 说完即让位",
+                accentColor: "#ec4899",
+              },
+              transitionIn: { type: "fade", durationInFrames: 10 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "th-c2",
+              name: "荧光笔重点摘录",
+              fromFrame: 110,
+              durationInFrames: 120,
+              kind: "motion-card",
+              cardId: "highlighter-annotation",
+              props: { ...CARD_MAP["highlighter-annotation"].defaultProps },
+              transitionIn: { type: "slide-up", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "th-c3",
+              name: "新旧做法对比卡",
+              fromFrame: 230,
+              durationInFrames: 120,
+              kind: "motion-card",
+              cardId: "comparison-split-card",
+              props: { ...CARD_MAP["comparison-split-card"].defaultProps },
+              transitionIn: { type: "slide-left", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "th-c4",
+              name: "结尾关注引导",
+              fromFrame: 350,
+              durationInFrames: 100,
+              kind: "motion-card",
+              cardId: "outro-cta-card",
+              props: {
+                ...CARD_MAP["outro-cta-card"].defaultProps,
+                headline: "点赞收藏，下期拆解更多硬核工作流",
+                accentColor: "#ec4899",
+              },
+              transitionIn: { type: "zoom", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+          ],
+        },
+        {
+          id: "track-pip",
+          type: "motion",
+          name: "主讲人画中画",
+          clips: [
+            {
+              id: "th-pip-1",
+              name: "主讲人圆形画中画",
+              fromFrame: 95,
+              durationInFrames: 260,
+              kind: "motion-card",
+              cardId: "host-pip-overlay",
+              props: { ...CARD_MAP["host-pip-overlay"].defaultProps },
+              transitionIn: { type: "zoom", durationInFrames: 10 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+          ],
+        },
+        {
+          id: "track-subtitle",
+          type: "subtitle",
+          name: "同步卡拉OK字幕",
+          clips: [
+            {
+              id: "th-sub-1",
+              name: "字级同步字幕",
+              fromFrame: 0,
+              durationInFrames,
+              kind: "motion-card",
+              cardId: "word-sync-subtitles",
+              props: {
+                useProjectCaptions: true,
+                lines: [
+                  { text: "点击左侧 AI 工具合成配音，即可自动替换这里的同步字幕", startSec: 0.4, endSec: 5.0 },
+                  { text: "或者上传你的真人录音，用 Whisper 一键对齐字级时间戳", startSec: 5.4, endSec: 10.5 },
+                  { text: "每个语义段落只保留一个视觉主角，节奏立刻高级起来", startSec: 10.9, endSec: 14.8 },
+                ],
+                fontSize: 44,
+                bottomOffset: 56,
+                accentColor: "#ec4899",
+                showPillBackdrop: true,
+              },
+            },
+          ],
+        },
+        { id: "track-audio", type: "audio", name: "人声口播与 BGM", clips: [] },
+      ],
+      captions: [],
+      markers: [
+        { id: "tm1", frame: 0, label: "钩子破题", kind: "chapter", color: "#ec4899" },
+        { id: "tm2", frame: 110, label: "荧光笔拆解", kind: "chapter", color: "#f59e0b" },
+        { id: "tm3", frame: 230, label: "对比论证", kind: "chapter", color: "#8b5cf6" },
+        { id: "tm4", frame: 350, label: "引导收尾", kind: "chapter", color: "#10b981" },
+      ],
+    });
+  }
+
+  if (workflowId === "data-story") {
+    return TimelineProjectSchema.parse({
+      id,
+      name,
+      description: "数据故事 / 硬核科普工作流模板：黑板公式推导 + 动态折线增长曲线 + 柱状对比 + 环形占比。",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      meta: {
+        width,
+        height,
+        fps,
+        durationInFrames,
+        theme: {
+          mode: "dark",
+          bgColor: "#050a0e",
+          surfaceColor: "#0e1722",
+          textColor: "#f0fdf4",
+          mutedTextColor: "#94a3b8",
+          accentColor: "#10b981",
+          secondaryAccent: "#22d3ee",
+          borderRadius: 18,
+        },
+      },
+      workflow,
+      assets: {},
+      tracks: [
+        {
+          id: "track-backdrop",
+          type: "backdrop",
+          name: "数据网格幕底",
+          clips: [
+            {
+              id: "ds-bg-1",
+              name: "黑板网格幕底",
+              fromFrame: 0,
+              durationInFrames,
+              kind: "motion-card",
+              cardId: "ambient-backdrop",
+              props: { variant: "mesh-dark", primaryColor: "#059669", secondaryColor: "#0891b2", gridOpacity: 0.16 },
+            },
+          ],
+        },
+        {
+          id: "track-motion",
+          type: "motion",
+          name: "数据与推导主轨",
+          clips: [
+            {
+              id: "ds-c1",
+              name: "核心原理公式推导板",
+              fromFrame: 0,
+              durationInFrames: 140,
+              kind: "motion-card",
+              cardId: "formula-step-board",
+              props: { ...CARD_MAP["formula-step-board"].defaultProps },
+              transitionIn: { type: "fade", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "ds-c2",
+              name: "增长曲线动态折线图",
+              fromFrame: 140,
+              durationInFrames: 130,
+              kind: "motion-card",
+              cardId: "line-trend-chart",
+              props: { ...CARD_MAP["line-trend-chart"].defaultProps },
+              transitionIn: { type: "slide-up", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "ds-c3",
+              name: "环形结构占比图",
+              fromFrame: 270,
+              durationInFrames: 100,
+              kind: "motion-card",
+              cardId: "donut-metric-ring",
+              props: { ...CARD_MAP["donut-metric-ring"].defaultProps },
+              transitionIn: { type: "zoom", durationInFrames: 12 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+            {
+              id: "ds-c4",
+              name: "核心数据大号定格",
+              fromFrame: 370,
+              durationInFrames: 80,
+              kind: "motion-card",
+              cardId: "kpi-counter-card",
+              props: { ...CARD_MAP["kpi-counter-card"].defaultProps, accentColor: "#10b981" },
+              transitionIn: { type: "zoom", durationInFrames: 10 },
+              transitionOut: { type: "fade", durationInFrames: 10 },
+            },
+          ],
+        },
+        { id: "track-subtitle", type: "subtitle", name: "解说字幕轨", clips: [] },
+        { id: "track-audio", type: "audio", name: "解说配音与音效", clips: [] },
+      ],
+      captions: [],
+      markers: [
+        { id: "dm1", frame: 0, label: "原理推导", kind: "chapter", color: "#38bdf8" },
+        { id: "dm2", frame: 140, label: "趋势曲线", kind: "chapter", color: "#22d3ee" },
+        { id: "dm3", frame: 270, label: "占比构成", kind: "chapter", color: "#10b981" },
+        { id: "dm4", frame: 370, label: "核心结论", kind: "chapter", color: "#f59e0b" },
+      ],
+    });
+  }
+
+  // ai-drama starter
+  return TimelineProjectSchema.parse({
+    id,
+    name,
+    description: "AI 剧情短片 / 漫剧工作流模板：片头定调 → 2.39:1 电影宽银幕镜头 → 漫剧角色分镜对白 → 悬念收尾。",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    meta: {
+      width,
+      height,
+      fps,
+      durationInFrames,
+      theme: {
+        mode: "dark",
+        bgColor: "#070609",
+        surfaceColor: "#161218",
+        textColor: "#fef3c7",
+        mutedTextColor: "#a8a29e",
+        accentColor: "#f59e0b",
+        secondaryAccent: "#ef4444",
+        borderRadius: 16,
+      },
+    },
+    workflow,
+    assets: {},
+    tracks: [
+      {
+        id: "track-backdrop",
+        type: "backdrop",
+        name: "电影暗调幕底",
+        clips: [
+          {
+            id: "ad-bg-1",
+            name: "暗金映画幕底",
+            fromFrame: 0,
+            durationInFrames,
+            kind: "motion-card",
+            cardId: "ambient-backdrop",
+            props: { variant: "mesh-dark", primaryColor: "#b45309", secondaryColor: "#991b1b", gridOpacity: 0.04 },
+          },
+        ],
+      },
+      {
+        id: "track-motion",
+        type: "motion",
+        name: "电影分镜主轨",
+        clips: [
+          {
+            id: "ad-c1",
+            name: "剧集片头序幕",
+            fromFrame: 0,
+            durationInFrames: 90,
+            kind: "motion-card",
+            cardId: "chapter-title-card",
+            props: {
+              eyebrow: "EPISODE 01 · AI CINEMA",
+              title: "《最后一盏算力灯》",
+              subtitle: "在左侧「AI工具」生成关键帧与 Seedance/Kling 镜头，一键绑定下方分镜",
+              accentColor: "#f59e0b",
+            },
+            transitionIn: { type: "fade", durationInFrames: 16 },
+            transitionOut: { type: "fade", durationInFrames: 14 },
+          },
+          {
+            id: "ad-c2",
+            name: "镜 01 · 2.39:1 电影开场",
+            fromFrame: 90,
+            durationInFrames: 130,
+            kind: "motion-card",
+            cardId: "cinematic-letterbox-scene",
+            props: { ...CARD_MAP["cinematic-letterbox-scene"].defaultProps },
+            transitionIn: { type: "fade", durationInFrames: 14 },
+            transitionOut: { type: "fade", durationInFrames: 12 },
+          },
+          {
+            id: "ad-c3",
+            name: "镜 02 · 角色特写分镜对白",
+            fromFrame: 220,
+            durationInFrames: 120,
+            kind: "motion-card",
+            cardId: "storyboard-shot-frame",
+            props: { ...CARD_MAP["storyboard-shot-frame"].defaultProps },
+            transitionIn: { type: "fade", durationInFrames: 10 },
+            transitionOut: { type: "fade", durationInFrames: 10 },
+          },
+          {
+            id: "ad-c4",
+            name: "镜 03 · 悬念拉远收尾",
+            fromFrame: 340,
+            durationInFrames: 110,
+            kind: "motion-card",
+            cardId: "cinematic-letterbox-scene",
+            props: {
+              ...CARD_MAP["cinematic-letterbox-scene"].defaultProps,
+              sceneTag: "SCENE 03 · INT. SERVER ROOM · DAWN",
+              captionCn: "屏幕微微闪烁：第一集，未完待续。",
+              captionEn: "The monitor flickered once. To be continued.",
+              cameraMotion: "pull-out",
+              accentColor: "#ef4444",
+            },
+            transitionIn: { type: "fade", durationInFrames: 14 },
+            transitionOut: { type: "fade", durationInFrames: 18 },
+          },
+        ],
+      },
+      { id: "track-subtitle", type: "subtitle", name: "附加字幕轨", clips: [] },
+      { id: "track-audio", type: "audio", name: "角色配音 / 环境音 / 配乐", clips: [] },
+    ],
+    captions: [],
+    markers: [
+      { id: "am1", frame: 0, label: "片头序幕", kind: "chapter", color: "#f59e0b" },
+      { id: "am2", frame: 90, label: "镜头 01 建置", kind: "chapter", color: "#fb923c" },
+      { id: "am3", frame: 220, label: "镜头 02 对白", kind: "chapter", color: "#ef4444" },
+      { id: "am4", frame: 340, label: "镜头 03 悬念", kind: "chapter", color: "#dc2626" },
     ],
   });
 }

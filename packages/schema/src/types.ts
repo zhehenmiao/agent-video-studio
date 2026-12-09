@@ -127,6 +127,30 @@ export const ProjectMetaSchema = z.object({
 
 export type ProjectMeta = z.infer<typeof ProjectMetaSchema>;
 
+export const WorkflowIdSchema = z.enum([
+  "product-promo",
+  "talking-head",
+  "data-story",
+  "ai-drama",
+  "freeform",
+]);
+export type WorkflowId = z.infer<typeof WorkflowIdSchema>;
+
+export const WorkflowStepStatusSchema = z.enum([
+  "pending",
+  "in_progress",
+  "done",
+  "skipped",
+]);
+export type WorkflowStepStatus = z.infer<typeof WorkflowStepStatusSchema>;
+
+export const WorkflowStateSchema = z.object({
+  workflowId: WorkflowIdSchema.default("freeform"),
+  brief: z.string().default(""),
+  steps: z.record(WorkflowStepStatusSchema).default({}),
+});
+export type WorkflowState = z.infer<typeof WorkflowStateSchema>;
+
 export const TimelineProjectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -135,6 +159,7 @@ export const TimelineProjectSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   meta: ProjectMetaSchema,
+  workflow: WorkflowStateSchema.optional(),
   assets: z.record(MediaAssetSchema).default({}),
   tracks: z.array(TrackSchema).default([]),
   captions: z.array(WordCaptionSchema).default([]),

@@ -8,8 +8,13 @@ import {
   TimelineProject,
   TrackSchema,
   WordCaptionSchema,
+  WorkflowId,
+  WorkflowIdSchema,
+  WorkflowStepStatus,
+  WorkflowStepStatusSchema,
 } from "./types.js";
 import { getCardDefinition } from "./cards.js";
+import { createInitialWorkflowState, getWorkflowDefinition } from "./workflows.js";
 
 export class TimelineCommandError extends Error {
   readonly code:
@@ -109,6 +114,12 @@ export const TimelineOperationSchema: z.ZodType<
       markers: z.array(TimelineMarkerSchema),
     }),
     z.object({
+      type: z.literal("workflow.update"),
+      workflowId: WorkflowIdSchema.optional(),
+      brief: z.string().optional(),
+      stepStatus: z.record(WorkflowStepStatusSchema).optional(),
+    }),
+    z.object({
       type: z.literal("batch"),
       operations: z.array(TimelineOperationSchema).min(1).max(100),
     }),
@@ -202,6 +213,12 @@ export type TimelineOperation =
   | {
       type: "markers.set";
       markers: TimelineProject["markers"];
+    }
+  | {
+      type: "workflow.update";
+      workflowId?: WorkflowId;
+      brief?: string;
+      stepStatus?: Record<string, WorkflowStepStatus>;
     }
   | {
       type: "batch";
@@ -494,6 +511,31 @@ function applySingle(
     case "markers.set": {
       draft.markers = op.markers.map((m) => TimelineMarkerSchema.parse(m));
       return `更新 ${draft.markers.length} 个时间轴标记`;
+    }
+
+    case "workflow.update": {
+      const nextWfId = op.workflowId ?? draft.workflow?.workflowId ?? "freeform";
+      const base =
+        !draft.workflow || (op.workflowId && op.workflowId !== draft.workflow.workflowId)
+          ? createInitialWorkflowState(nextWfId, op.brief ?? draft.workflow?.brief ?? "")
+          : {
+              workflowId: draft.workflow.workflowId,
+              brief: draft.workflow.brief ?? "",
+              steps: { ...(draft.workflow.steps ?? {}) },
+            };
+      if (op.brief !== undefined) base.brief = op.brief;
+      if (op.stepStatus) {
+        for (const [k, v] of Object.entries(op.stepStatus)) {
+          base.steps[k] = v;
+        }
+      }
+      draft.workflow = base;
+      const wfDef = getWorkflowDefinition(base.workflowId);
+      if (op.stepStatus && Object.keys(op.stepStatus).length > 0) {
+        const updatedKeys = Object.keys(op.stepStatus).join(", ");
+        return `更新工作流「${wfDef.shortName}」步骤状态 (${updatedKeys})`;
+      }
+      return `切换工作流为「${wfDef.shortName}」`;
     }
 
     case "batch": {

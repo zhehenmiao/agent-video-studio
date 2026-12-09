@@ -37,6 +37,12 @@ import {
   WebpageScrollTourCard,
 } from "./cards/AdvancedCards.js";
 import { CustomHtmlCard } from "./cards/CustomSandboxCard.js";
+import {
+  CinematicLetterboxSceneCard,
+  FormulaStepBoardCard,
+  LineTrendChartCard,
+  StoryboardShotFrameCard,
+} from "./cards/VerticalWorkflowCards.js";
 
 const CARD_RENDERERS: Record<string, React.FC<CardRenderContext>> = {
   "ambient-backdrop": AmbientBackdropCard,
@@ -64,6 +70,10 @@ const CARD_RENDERERS: Record<string, React.FC<CardRenderContext>> = {
   "audio-spectrum-bars": AudioSpectrumBarsCard,
   "outro-cta-card": OutroCtaCard,
   "custom-html-card": CustomHtmlCard,
+  "line-trend-chart": LineTrendChartCard,
+  "formula-step-board": FormulaStepBoardCard,
+  "cinematic-letterbox-scene": CinematicLetterboxSceneCard,
+  "storyboard-shot-frame": StoryboardShotFrameCard,
 };
 
 function computeVolumeAtFrame(clip: Clip, f: number, trackMuted: boolean): number {

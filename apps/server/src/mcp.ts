@@ -3,10 +3,15 @@ import { z } from "zod";
 import {
   CARD_CATALOG,
   getCardDefinition,
+  getWorkflowDefinition,
   TimelineCommandError,
   TimelineOperation,
   TimelineOperationSchema,
+  WORKFLOW_CATALOG,
+  WorkflowIdSchema,
+  WorkflowStepStatusSchema,
 } from "@studio/schema";
+import { generateWorkflowSkillMarkdown } from "./workflow-skills.js";
 import type { StudioStore } from "./db.js";
 import type { RealtimeHub } from "./hub.js";
 import type { RenderQueue } from "./render-queue.js";
@@ -64,6 +69,98 @@ export function createStudioMcpServer(deps: {
     hub.broadcastProject(result.project, result.entry);
     return result;
   };
+
+  // ── Workflows & Specialized Skill Guides ────────────────────────────────
+  server.tool(
+    "workflow_list",
+    "List all 5 specialized video production workflows (product-promo, talking-head, data-story, ai-drama, freeform) with their curated GitHub high-star Skills, pipeline steps, and recommended cards.",
+    {},
+    async () =>
+      ok({
+        workflows: WORKFLOW_CATALOG.map((w) => ({
+          id: w.id,
+          name: w.name,
+          tagline: w.tagline,
+          skillUrl: `${config.publicBaseUrl}${w.skillPath}`,
+          steps: w.steps.map((s) => ({ id: s.id, title: s.title })),
+          recommendedCards: w.recommendedCards,
+          curatedSkills: w.curatedSkills.map((s) => ({ name: s.name, repo: s.repo, role: s.role })),
+        })),
+      }),
+  );
+
+  server.tool(
+    "workflow_get_guide",
+    "Fetch the full specialized Director Skill guide (Markdown + step checklist + recommended cards) for a specific video workflow before starting production.",
+    { workflowId: WorkflowIdSchema },
+    async ({ workflowId }) => {
+      const def = getWorkflowDefinition(workflowId);
+      return ok({
+        workflow: def,
+        guideMarkdown: generateWorkflowSkillMarkdown(workflowId, config.publicBaseUrl),
+      });
+    },
+  );
+
+  server.tool(
+    "workflow_create_project",
+    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, or freeform) and live step progress tracking.",
+    {
+      workflowId: WorkflowIdSchema,
+      name: z.string().min(1),
+      brief: z.string().optional(),
+      width: z.number().int().min(320).max(4096).optional(),
+      height: z.number().int().min(320).max(4096).optional(),
+      fps: z.number().int().min(15).max(60).optional(),
+      durationInFrames: z.number().int().min(30).max(108000).optional(),
+    },
+    async (args) => {
+      try {
+        const project = store.createProject(args, "agent");
+        hub.broadcastProject(project);
+        return ok({
+          project,
+          workflow: getWorkflowDefinition(args.workflowId),
+          webUrl: `${config.publicBaseUrl}/?project=${project.id}`,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "workflow_update_step",
+    "Update the project's workflow stage status (pending / in_progress / done / skipped) or brief so the human sees real-time progress on the top workflow bar in the browser.",
+    {
+      projectId: z.string().min(1),
+      workflowId: WorkflowIdSchema.optional(),
+      stepId: z.string().min(1).optional(),
+      status: WorkflowStepStatusSchema.optional(),
+      brief: z.string().optional(),
+    },
+    async ({ projectId, workflowId, stepId, status, brief }) => {
+      try {
+        const result = applyAgentOp(
+          projectId,
+          {
+            type: "workflow.update",
+            ...(workflowId ? { workflowId } : {}),
+            ...(brief !== undefined ? { brief } : {}),
+            ...(stepId && status ? { stepStatus: { [stepId]: status } } : {}),
+          },
+          "workflow_update_step",
+        );
+        return ok({
+          version: result.project.version,
+          workflow: result.project.workflow,
+          summary: result.entry.summary,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
 
   // ── Projects ────────────────────────────────────────────────────────────
   server.tool("project_list", "List all video projects on this Studio server.", {}, async () =>
