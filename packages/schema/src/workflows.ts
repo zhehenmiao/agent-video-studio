@@ -26,12 +26,22 @@ export interface CuratedSkillReference {
   highlights: string;
 }
 
+export type WorkflowProductionMode =
+  | "code-first"
+  | "hybrid"
+  | "ai-video-first"
+  | "footage-code";
+
 export interface WorkflowDefinition {
   id: WorkflowId;
   name: string;
   shortName: string;
   tagline: string;
   description: string;
+  productionMode: WorkflowProductionMode;
+  productionBadge: string;
+  productionRatio: string;
+  productionGuidance: string;
   accentFrom: string;
   accentTo: string;
   recommendedResolution: { width: number; height: number; label: string };
@@ -50,6 +60,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "真实网页 2× 抓图 + HyperFrames 3D 展示舞台 + FFmpeg 鼓点混音",
     description:
       "专为 SaaS、桌面软件、开源项目与发布会短片打造：先用无头浏览器抓取 2× 高清页面与 DOM 坐标，再由 AI 用 HyperFrames 编排 3D 浏览器舞台、光标聚光灯与 KPI 动效，自动跑护栏质检并经 FFmpeg -14 LUFS 混音输出 4K 成片。",
+    productionMode: "code-first",
+    productionBadge: "代码为主 · 少量混合",
+    productionRatio: "HyperFrames 代码 80% + AI 空镜 20%",
+    productionGuidance:
+      "2× 真实界面、聚光灯点击、能力墙与片尾必须用 HyperFrames 代码保清晰；仅开头 0–3 秒宏大科技空镜可搭配 Google Flow / Kling 提档次。",
     accentFrom: "#3b82f6",
     accentTo: "#06b6d4",
     recommendedResolution: { width: 1920, height: 1080, label: "16:9 横屏（支持 2K / 4K）" },
@@ -140,6 +155,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "声画字级同步 + 七层反 PPT 分幕 + 圆形画中画",
     description:
       "专为知识博主、科技解说与播客口播打造：以声音和字级时间戳为绝对时间锚点，贯彻「一个节拍一个主角、说完即让位」的反 PPT 原则，配以圆形画中画、荧光笔摘录、金句卡与同步字幕。",
+    productionMode: "code-first",
+    productionBadge: "代码包装 + 实拍/空镜",
+    productionRatio: "HyperFrames 代码 80% + 实拍/AI 空镜 20%",
+    productionGuidance:
+      "反 PPT 信息卡、荧光笔划重点、字幕与去气口全交由代码与 FFmpeg；抽象概念段落可用 Flow/Veo 垫 3–5 秒意境 B-Roll。",
     accentFrom: "#ec4899",
     accentTo: "#8b5cf6",
     recommendedResolution: { width: 1920, height: 1080, label: "16:9 横屏 / 9:16 竖屏" },
@@ -236,6 +256,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "动态 SVG 图表 + 公式/架构推导板 + 纯时间函数 Canvas 沙盒",
     description:
       "专为财报解读、论文拆解、算法/数学原理与行业榜单视频打造：融合 3Blue1Brown 黑板推导美学、HyperFrames 动态 SVG 折线/柱状/环形图表以及零编译 Canvas/3D 确定性动画。",
+    productionMode: "code-first",
+    productionBadge: "纯代码生成（推荐）",
+    productionRatio: "HyperFrames / SVG / Canvas 代码 95%",
+    productionGuidance:
+      "公式推导、动态图表与坐标数字必须 100% 确定性代码直出，杜绝 AI 幻觉错数，原生 4K 矢量锐利且零抽卡成本。",
     accentFrom: "#10b981",
     accentTo: "#22d3ee",
     recommendedResolution: { width: 1920, height: 1080, label: "16:9 4K 矢量锐利图表" },
@@ -318,6 +343,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "剧本角色定妆 + 关键帧生图 + Seedance/Kling/Veo 运镜拼剪",
     description:
       "专为 AI 微电影、漫剧、故事短片与视觉概念片打造：先锁定剧本与角色画风，再通过 Gemini/OpenAI 生成一致性关键帧、异步调用 Seedance/Kling/Veo 生成镜头视频，最后用 2.39:1 电影宽银幕与分镜卡拼剪成片。",
+    productionMode: "ai-video-first",
+    productionBadge: "AI 生视频为主 + 代码总装",
+    productionRatio: "Google Flow / Seedance / Kling 80% + 代码总装 20%",
+    productionGuidance:
+      "角色演戏、微表情与电影运镜交由 Google Flow（Ingredients 锁脸 + 首尾帧）或 Seedance/Kling；本工作台负责前期省钱故事板预演、2.39:1 遮幅、双语字幕与 FFmpeg 混音。",
     accentFrom: "#f59e0b",
     accentTo: "#ef4444",
     recommendedResolution: { width: 1920, height: 1080, label: "16:9 电影宽银幕 / 9:16 竖屏漫剧" },
@@ -399,6 +429,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "9:16 国内平台安全区 + 前 3 秒强钩子 + 折扣动效与批量变量变体",
     description:
       "专为抖音、视频号、小红书、TikTok 与电商 SKU 带货打造：默认 1080×1920 竖屏并严格避开右侧点赞栏与底部文案安全区，融合 2–3 秒视觉打断留存语法、价格划线折扣爆弹、卡拉 OK 重点字幕与 Hypit {{变量槽}} 一键批量出新商品变体。",
+    productionMode: "hybrid",
+    productionBadge: "50/50 黄金混合流",
+    productionRatio: "Google Flow / Kling 商品大片 50% + HyperFrames 营销包装 50%",
+    productionGuidance:
+      "底层物理质感画面（拉丝、喷雾、试穿）交由 Flow Ingredients / Kling；严禁让 AI 画字和价格——所有卖点、原价划线、¥99 弹跳价与安全区字幕全靠代码叠层 + 变量槽批量换 SKU。",
     accentFrom: "#f97316",
     accentTo: "#ec4899",
     recommendedResolution: { width: 1080, height: 1920, label: "9:16 竖屏（抖音 / 小红书 / 视频号）" },
@@ -481,6 +516,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "FFmpeg 自动拉片拆镜 + 倒叙悬念叙事 + 原片字幕避让 + 剪映草稿交付",
     description:
       "专为电影解说、短剧二创、热点长视频混剪与深度拉片打造：先用 FFmpeg 自动拆解原片镜头与鼓点，再用倒叙悬念重构解说与原声穿插节拍表，自动做底部原片字幕避让与 -14 LUFS/-1.0 dBTP 混音，支持直出成片或一键导出剪映草稿继续精修。",
+    productionMode: "footage-code",
+    productionBadge: "原片素材 + 代码/FFmpeg 包装",
+    productionRatio: "已有原片 + FFmpeg 拆镜去气口 + 代码遮字幕 100%",
+    productionGuidance:
+      "直接使用原片或短剧素材，无需额外烧额度生视频；通过本台自动拆镜、去气口、2.39:1 遮幅消原片硬字幕并支持一键进剪映精修。",
     accentFrom: "#eab308",
     accentTo: "#f43f5e",
     recommendedResolution: { width: 1920, height: 1080, label: "16:9 宽银幕解说 / 9:16 竖屏短剧解说" },
@@ -563,6 +603,11 @@ export const WORKFLOW_CATALOG: WorkflowDefinition[] = [
     tagline: "纯 HyperFrames 无限创意画布 + 3 大防翻车护栏",
     description:
       "不受特定模板约束的开放式 AI 导演创作模式，支持跨界混剪、复刻爆款参考视频（Reverse Any Video）或完全自定义的 HTML/GSAP/Canvas 动效实验。",
+    productionMode: "hybrid",
+    productionBadge: "纯代码 / 混合流自由组合",
+    productionRatio: "按创意自由搭配 HyperFrames + AI 视频 + FFmpeg",
+    productionGuidance:
+      "可纯代码秒出动效，也可把 Google Flow / Kling / Seedance 抽好的 MP4 拖进素材箱做最终总装、字幕与 4K 混音。",
     accentFrom: "#6366f1",
     accentTo: "#a855f7",
     recommendedResolution: { width: 1920, height: 1080, label: "1080p / 2K / 4K 任意分辨率" },

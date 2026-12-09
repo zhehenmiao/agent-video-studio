@@ -366,6 +366,44 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 - **多镜语法**：在提示词中按时间段切分并显式写 \`Cut to\`，用 \`@img1\` / \`@Image 1\` 锁定角色与主体一致性；提示词前 35% 放主体与动作，风格修饰放最后。`,
   },
   {
+    slug: "deep-google-flow-hybrid",
+    title: "Google Flow (Veo 3.1) 混合生产与 Ingredients 提示词模板",
+    category: "model-syntax",
+    tier: "deep",
+    workflows: ["ai-drama", "short-viral", "product-promo"],
+    sourceAttribution: "Google Flow (Veo 3.1) + Hybrid Code-to-Video Pipeline",
+    summary: "Google Flow Ingredients 三图分工、首尾帧衔接、电商/剧情专属英文提示词模板与拖回 HyperFrames 总装规范。",
+    priority: 62,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### Google Flow (Veo 3.1) × HyperFrames 黄金混合工作流
+核心原则：**Flow 只负责“写实光影、真人演戏、商品物理动效与原生环境音”，严禁让 Flow 画中文营销字、价格或软件 UI**；抽完 MP4 拖入本台素材箱，用 HyperFrames 叠安全区字幕、原价划线、品牌 Logo 与 FFmpeg 混音！
+
+### 1. Ingredients to Video（最多 3 张参考图黄金分工）
+- **图 1（Subject 主体锁）**：纯白/干净底的**商品实拍图**或**主角定妆半身照**（保证跨镜不串脸、商品纹理不走样）。
+- **图 2（Environment 场景光影锁）**：目标拍摄环境与光影参考（如冷调赛博雨夜街头 / 暖阳法式木桌桌面）。
+- **图 3（Prop / Style 道具或质感锁）**：关键交互道具、服装细节或电影胶片色调锚点。
+
+### 2. First & Last Frame（首尾帧丝滑衔接）与 Extend（延展）
+- **丝滑转场**：把上一镜最后一帧截出来作为下一镜的 \`First Frame\`，再把预先生成的目标构图作为 \`Last Frame\`，提示词只写 **1 个连贯物理运镜**（如 \`Slow smooth dolly-in through mist...\`）。
+- **镜头不够长**：不要重写提示词硬拼，优先在 Flow 中用 \`Extend\` 基于末帧续演 4–8 秒，保持物理惯性与光照连续。
+
+### 3. 可直接复制去 Google Flow 的英文提示词骨架
+- **电商带货物理大片（5–8s，无文字画面）**：
+  \`\`\`text
+  Macro commercial studio shot of [Product from Ingredient 1] resting on [Surface from Ingredient 2]. Subtle physical motion: [e.g., rich espresso crema pouring in slow motion / fine mist droplets catching warm rim light]. Camera: 100mm macro lens, slow steady orbital push-in, shallow depth of field. Clean negative space on upper third and bottom third for overlaid typography. No text, no watermarks, no logos added. Audio: crisp realistic foley of pouring liquid and gentle ambient shimmer.
+  \`\`\`
+- **剧情短片 / 漫剧镜头（Ingredients 锁角色）**：
+  \`\`\`text
+  Medium close-up of [Character from Ingredient 1] inside [Scene from Ingredient 2], [1 concrete physical micro-action, e.g., jaw tightens as hand pauses over the red switch]. Lighting: moody tungsten practical lamp with cool cyan rim light through rain-streaked glass. Camera: 40mm anamorphic lens, slow controlled dolly-in. Character says softly: "Short line within 6 seconds." SFX: rain tapping on window, low electrical hum.
+  \`\`\`
+
+### 4. 回流本工作台 HyperFrames 总装铁律
+1. 用户把 Flow 导出的 MP4 拖入左侧「素材箱」拿到 \`asset://<id>\` 后，在 HTML 中用 \`<video src="asset://<id>" muted playsinline style="width:100%;height:100%;object-fit:cover;">\` 铺底（或在 9:16 竖屏里按安全区留白构图）；
+2. 若需保留 Flow 生成的原生环境音/对白，用 \`audio_upsert\` 将同一素材加入 FFmpeg 音轨（\`kind: "sfx"\` 或 \`"voice"\`），避免网页直播导致导出不同步；
+3. 顶部叠层用代码精准渲染中文卖点、原价划线、\`{{varKey}}\` 模板变量与平台安全区字幕，最后跑一次 \`qa_visual_inspect\` 审片即可 4K 输出！`,
+  },
+  {
     slug: "deep-model-kling",
     title: "Kling 可灵 2.6 / 3.0 提示词与多角色锁定语法",
     category: "model-syntax",

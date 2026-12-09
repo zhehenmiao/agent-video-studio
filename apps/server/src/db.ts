@@ -167,7 +167,7 @@ export class StudioStore {
   }
 
   private autoUpgradeSkillsForV2() {
-    const targetVersion = "2.2.0-six-github-skills";
+    const targetVersion = "2.2.1-google-flow-hybrid";
     const row = this.db
       .prepare("SELECT value_json FROM studio_settings WHERE key = 'skills_schema_version'")
       .get() as { value_json: string } | undefined;

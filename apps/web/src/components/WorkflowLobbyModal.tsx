@@ -157,7 +157,22 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
                     )}
                   </div>
                   <p className="text-[11px] opacity-65 leading-snug line-clamp-2">{wf.tagline}</p>
-                  <div className="mt-2 flex items-center justify-between text-[10px] opacity-55">
+                  <div className="mt-1.5">
+                    <span
+                      className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                        wf.productionMode === "code-first"
+                          ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/30"
+                          : wf.productionMode === "hybrid"
+                            ? "bg-fuchsia-500/12 text-fuchsia-300 border-fuchsia-500/30"
+                            : wf.productionMode === "ai-video-first"
+                              ? "bg-amber-500/12 text-amber-300 border-amber-500/30"
+                              : "bg-cyan-500/12 text-cyan-300 border-cyan-500/30"
+                      }`}
+                    >
+                      {wf.productionBadge}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] opacity-55">
                     <span>{wf.steps.length} 步流水线</span>
                     <span>{wf.curatedSkills.length} 个高星 Skill</span>
                   </div>
@@ -177,12 +192,31 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-extrabold">{selected.name}</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-extrabold">{selected.name}</h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      selected.productionMode === "code-first"
+                        ? "bg-emerald-500/15 text-emerald-200 border-emerald-500/35"
+                        : selected.productionMode === "hybrid"
+                          ? "bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/35"
+                          : selected.productionMode === "ai-video-first"
+                            ? "bg-amber-500/15 text-amber-200 border-amber-500/35"
+                            : "bg-cyan-500/15 text-cyan-200 border-cyan-500/35"
+                    }`}
+                  >
+                    {selected.productionBadge}
+                  </span>
+                </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-black/30 border border-white/15 text-[10px] font-mono">
                   {selected.recommendedResolution.label}
                 </span>
               </div>
               <p className="text-xs opacity-80 mt-1.5 leading-relaxed">{selected.description}</p>
+              <div className="mt-2.5 px-3 py-2 rounded-lg bg-black/25 border border-white/10 text-[11px] leading-relaxed">
+                <span className="font-bold text-indigo-300">推荐分工（{selected.productionRatio}）：</span>
+                <span className="opacity-80">{selected.productionGuidance}</span>
+              </div>
             </div>
 
             {/* Pipeline Steps */}
