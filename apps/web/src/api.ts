@@ -26,6 +26,13 @@ export interface ServerInfo {
   skillUrl: string;
   authEnabled: boolean;
   renderConcurrency: number;
+  renderMode?: "local" | "remote-only" | "hybrid";
+  worker?: {
+    online: boolean;
+    workerName: string | null;
+    lastSeenAt: string | null;
+    renderMode: string;
+  };
   cardCount: number;
 }
 

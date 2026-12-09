@@ -173,9 +173,14 @@ export const ConnectAgentModal: React.FC<{
 export const ExportAndQaModal: React.FC<{
   jobs: RenderJob[];
   currentFrame: number;
+  serverInfo: ServerInfo | null;
+  resolutionLabel: string;
   onStartRender: (kind: "mp4" | "still" | "contact-sheet") => void;
   onClose: () => void;
-}> = ({ jobs, currentFrame, onStartRender, onClose }) => {
+}> = ({ jobs, currentFrame, serverInfo, resolutionLabel, onStartRender, onClose }) => {
+  const isRemoteOnly = serverInfo?.renderMode === "remote-only";
+  const workerOnline = Boolean(serverInfo?.worker?.online);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
       <div
@@ -191,7 +196,7 @@ export const ExportAndQaModal: React.FC<{
         >
           <div className="flex items-center gap-2 font-semibold text-sm">
             <Film className="w-4 h-4 text-indigo-400" />
-            Render Queue & Visual QA (Async Serial Queue)
+            Render Queue & Visual QA ({resolutionLabel})
           </div>
           <button onClick={onClose} className="p-1 opacity-60 hover:opacity-100 cursor-pointer">
             <X className="w-4 h-4" />
@@ -199,14 +204,37 @@ export const ExportAndQaModal: React.FC<{
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto text-xs">
+          {isRemoteOnly && (
+            <div
+              className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+                workerOnline
+                  ? "bg-emerald-500/12 border-emerald-500/35 text-emerald-200"
+                  : "bg-amber-500/12 border-amber-500/35 text-amber-200"
+              }`}
+            >
+              <div>
+                <div className="font-semibold">
+                  {workerOnline
+                    ? `Local PC Render Worker Online (${serverInfo?.worker?.workerName})`
+                    : "Waiting for Local PC Render Worker (RENDER_MODE=remote-only)"}
+                </div>
+                <div className="text-[11px] opacity-80 mt-0.5">
+                  {workerOnline
+                    ? "4K / 1080p renders execute at full speed on your local PC and save directly to ./local-renders/."
+                    : "Run `npm run worker` on your local PC to claim & render queued 4K jobs."}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-3">
             <button
               onClick={() => onStartRender("mp4")}
               className="p-3.5 rounded-xl border border-indigo-500/45 bg-indigo-500/15 hover:bg-indigo-500/25 text-left space-y-1.5 transition cursor-pointer"
             >
               <Film className="w-5 h-5 text-indigo-400" />
-              <div className="font-semibold text-slate-100">Export 1080p MP4</div>
-              <div className="text-[11px] opacity-65">Full H.264 render in serial queue</div>
+              <div className="font-semibold text-slate-100">Export MP4 ({resolutionLabel})</div>
+              <div className="text-[11px] opacity-65">H.264 CRF 18 high-bitrate render</div>
             </button>
 
             <button
@@ -324,14 +352,18 @@ export const NewProjectModal: React.FC<{
 }> = ({ onCreate, onClose }) => {
   const [name, setName] = useState("New Agent Video");
   const [template, setTemplate] = useState<"blank" | "demo">("demo");
-  const [aspect, setAspect] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [aspect, setAspect] = useState<"1080p-16:9" | "4k-16:9" | "1080p-9:16" | "4k-9:16">(
+    "1080p-16:9",
+  );
 
   const dims =
-    aspect === "9:16"
-      ? { width: 1080, height: 1920 }
-      : aspect === "1:1"
-        ? { width: 1080, height: 1080 }
-        : { width: 1920, height: 1080 };
+    aspect === "4k-16:9"
+      ? { width: 3840, height: 2160 }
+      : aspect === "4k-9:16"
+        ? { width: 2160, height: 3840 }
+        : aspect === "1080p-9:16"
+          ? { width: 1080, height: 1920 }
+          : { width: 1920, height: 1080 };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -392,20 +424,27 @@ export const NewProjectModal: React.FC<{
           </div>
 
           <div className="space-y-1.5">
-            <span className="opacity-70 block">Aspect Ratio</span>
-            <div className="grid grid-cols-3 gap-2">
-              {(["16:9", "9:16", "1:1"] as const).map((a) => (
+            <span className="opacity-70 block">Resolution & Aspect Ratio</span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["1080p-16:9", "1080p 16:9"],
+                  ["4k-16:9", "4K 16:9 (3840×2160)"],
+                  ["1080p-9:16", "1080p 9:16"],
+                  ["4k-9:16", "4K 9:16 (2160×3840)"],
+                ] as const
+              ).map(([id, label]) => (
                 <button
-                  key={a}
-                  onClick={() => setAspect(a)}
-                  className={`py-2 rounded-lg border font-mono cursor-pointer ${
-                    aspect === a
+                  key={id}
+                  onClick={() => setAspect(id)}
+                  className={`py-2 rounded-lg border font-mono text-[11px] cursor-pointer ${
+                    aspect === id
                       ? "border-cyan-500 bg-cyan-500/20 text-cyan-300"
                       : "opacity-70 hover:opacity-100"
                   }`}
-                  style={{ borderColor: aspect === a ? undefined : "var(--studio-border)" }}
+                  style={{ borderColor: aspect === id ? undefined : "var(--studio-border)" }}
                 >
-                  {a}
+                  {label}
                 </button>
               ))}
             </div>

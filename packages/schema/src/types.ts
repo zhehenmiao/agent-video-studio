@@ -116,8 +116,8 @@ export const TrackSchema = z.object({
 export type Track = z.infer<typeof TrackSchema>;
 
 export const ProjectMetaSchema = z.object({
-  width: z.number().int().min(320).max(3840).default(1920),
-  height: z.number().int().min(320).max(3840).default(1080),
+  width: z.number().int().min(320).max(4096).default(1920),
+  height: z.number().int().min(320).max(4096).default(1080),
   fps: z.number().int().min(15).max(60).default(30),
   durationInFrames: z.number().int().min(30).max(108000).default(450),
   theme: ThemeTokensSchema.default({}),

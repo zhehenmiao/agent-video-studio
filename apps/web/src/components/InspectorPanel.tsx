@@ -129,12 +129,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </label>
 
           <div className="space-y-1.5">
-            <span className="opacity-65 block">Aspect Ratio</span>
-            <div className="grid grid-cols-3 gap-1.5">
+            <span className="opacity-65 block">Resolution & Aspect Ratio</span>
+            <div className="grid grid-cols-2 gap-1.5">
               {[
-                { label: "16:9", w: 1920, h: 1080 },
-                { label: "9:16", w: 1080, h: 1920 },
-                { label: "1:1", w: 1080, h: 1080 },
+                { label: "1080p 16:9", w: 1920, h: 1080 },
+                { label: "4K 16:9", w: 3840, h: 2160 },
+                { label: "1080p 9:16", w: 1080, h: 1920 },
+                { label: "4K 9:16", w: 2160, h: 3840 },
               ].map((preset) => {
                 const active =
                   project.meta.width === preset.w && project.meta.height === preset.h;

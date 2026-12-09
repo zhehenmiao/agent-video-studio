@@ -451,6 +451,15 @@ export class StudioStore {
     return rows.map((r) => this.mapJobRow(r));
   }
 
+  claimNextQueuedJob(): RenderJob | null {
+    const row = this.db
+      .prepare("SELECT * FROM render_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1")
+      .get() as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const job = this.mapJobRow(row);
+    return this.updateRenderJob(job.id, { status: "running", progress: 2 });
+  }
+
   private mapJobRow(r: Record<string, unknown>): RenderJob {
     return {
       id: String(r.id),

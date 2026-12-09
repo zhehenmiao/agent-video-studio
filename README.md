@@ -73,6 +73,28 @@ docker compose up -d --build
 
 ---
 
+## Local PC 4K Render Worker (Recommended for 2C16G Server + 4K Output)
+
+Because `docker-compose.yml` defaults to `RENDER_MODE=remote-only`, your 2C16G server stays fast and responsive (Web UI + MCP + SQLite + asset storage), while your local PC handles heavy **4K (`3840×2160`)** MP4 and visual QA rendering at full local CPU speed — and saves every output directly to `./local-renders/<projectId>/` so your local Agent can inspect frames/MP4s right on disk!
+
+On your local PC:
+
+```bash
+# PowerShell
+$env:STUDIO_URL="https://video.your-domain.com"
+$env:STUDIO_API_TOKEN="your-server-api-token"
+npm run worker
+```
+
+```bash
+# macOS / Linux
+STUDIO_URL=https://video.your-domain.com STUDIO_API_TOKEN=your-server-api-token npm run worker
+```
+
+The worker connects outbound (no local port forwarding needed), claims queued jobs automatically, renders locally at `CRF 18`, saves locally, and uploads finished 4K MP4s back to your server in 10MB chunks (Cloudflare Tunnel 100MB safe).
+
+---
+
 ## Architecture & Roadmap
 
 See [docs/architecture.md](./docs/architecture.md) for the full design and Phase 2–3 roadmap (Playwright 2× capture, TTS + word-level timestamps, stock/SFX/beat sync, custom component escape hatch, and JianYing draft export).

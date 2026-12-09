@@ -16,6 +16,8 @@ build/
 
 # Runtime data, SQLite DB, user uploads & rendered videos (live on server volume)
 workspace-data/
+server-data/
+local-renders/
 data/
 uploads/
 renders/

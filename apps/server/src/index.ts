@@ -127,6 +127,8 @@ async function main() {
     service: "agent-video-studio",
     version: "0.1.0",
     renderConcurrency: config.renderConcurrency,
+    renderMode: config.renderMode,
+    worker: renderQueue.getWorkerStatus(),
     authEnabled: Boolean(config.apiToken),
   }));
 
@@ -155,6 +157,8 @@ async function main() {
       skillUrl: `${publicBaseUrl.replace(/\/$/, "")}/skill.md`,
       authEnabled: Boolean(config.apiToken),
       renderConcurrency: config.renderConcurrency,
+      renderMode: config.renderMode,
+      worker: renderQueue.getWorkerStatus(),
       cardCount: CARD_CATALOG.length,
     };
   });
@@ -446,6 +450,111 @@ async function main() {
   app.get("/api/v1/projects/:id/renders", async (request) => {
     const { id } = request.params as { id: string };
     return { jobs: store.listRenderJobs(id, 20) };
+  });
+
+  // ── Local PC Render Worker Endpoints (4K Offloading) ────────────────────
+  app.post("/api/v1/worker/heartbeat", async (request) => {
+    const body = (request.body ?? {}) as { workerName?: string };
+    renderQueue.recordWorkerHeartbeat(body.workerName || "local-worker");
+    return { ok: true, worker: renderQueue.getWorkerStatus() };
+  });
+
+  app.post("/api/v1/worker/claim", async (request) => {
+    const body = (request.body ?? {}) as { workerName?: string };
+    renderQueue.recordWorkerHeartbeat(body.workerName || "local-worker");
+    const job = store.claimNextQueuedJob();
+    if (!job) return { job: null };
+    hub.broadcastRenderJob(job);
+    const project = store.getProject(job.projectId);
+    if (!project) {
+      const failed = store.updateRenderJob(job.id, {
+        status: "failed",
+        error: `Project "${job.projectId}" not found`,
+      });
+      if (failed) hub.broadcastRenderJob(failed);
+      return { job: null };
+    }
+    return { job, project };
+  });
+
+  app.post("/api/v1/worker/jobs/:jobId/progress", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const body = (request.body ?? {}) as { progress?: number; workerName?: string };
+    if (body.workerName) renderQueue.recordWorkerHeartbeat(body.workerName);
+    const updated = store.updateRenderJob(jobId, {
+      status: "running",
+      progress: Math.max(0, Math.min(99, Number(body.progress ?? 0))),
+    });
+    if (!updated) return reply.code(404).send({ error: "Render job not found" });
+    hub.broadcastRenderJob(updated);
+    return { job: updated };
+  });
+
+  app.post("/api/v1/worker/jobs/:jobId/fail", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const body = (request.body ?? {}) as { error?: string };
+    const updated = store.updateRenderJob(jobId, {
+      status: "failed",
+      error: body.error || "Worker render failed",
+    });
+    if (!updated) return reply.code(404).send({ error: "Render job not found" });
+    hub.broadcastRenderJob(updated);
+    return { job: updated };
+  });
+
+  app.post("/api/v1/worker/jobs/:jobId/chunk", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const q = request.query as { index?: string };
+    const index = Number(q.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return reply.code(400).send({ error: "Non-negative integer index required" });
+    }
+    const dir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const chunkBuf = Buffer.isBuffer(request.body)
+      ? request.body
+      : Buffer.from(typeof request.body === "string" ? request.body : "");
+    fs.writeFileSync(path.join(dir, `${String(index).padStart(6, "0")}.part`), chunkBuf);
+    return { ok: true, jobId, index, bytes: chunkBuf.length };
+  });
+
+  app.post("/api/v1/worker/jobs/:jobId/complete", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const existing = store.getRenderJob(jobId);
+    if (!existing) return reply.code(404).send({ error: "Render job not found" });
+    const body = (request.body ?? {}) as { filename?: string };
+    const dir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
+    if (!fs.existsSync(dir)) {
+      return reply.code(400).send({ error: "No uploaded chunks found for this render job" });
+    }
+    const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
+    const isMp4 = existing.kind === "mp4";
+    const targetDir = isMp4 ? config.rendersDir : config.qaDir;
+    const urlPrefix = isMp4 ? "/media/renders/" : "/media/qa/";
+    const safeName = sanitizeFilename(
+      body.filename || `${existing.projectId}-${jobId}.${isMp4 ? "mp4" : "png"}`,
+    );
+    const destPath = path.join(targetDir, safeName);
+
+    const out = fs.createWriteStream(destPath);
+    for (const part of parts) {
+      out.write(fs.readFileSync(path.join(dir, part)));
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.end(() => resolve());
+      out.on("error", reject);
+    });
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    const updated = store.updateRenderJob(jobId, {
+      status: "completed",
+      progress: 100,
+      outputPath: destPath,
+      outputUrl: `${urlPrefix}${safeName}`,
+      error: null,
+    });
+    if (updated) hub.broadcastRenderJob(updated);
+    return { job: updated };
   });
 
   // ── Serve Built Web Workbench in Single-Container Production Mode ───────

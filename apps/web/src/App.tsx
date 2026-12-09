@@ -578,6 +578,14 @@ export const App: React.FC = () => {
         <ExportAndQaModal
           jobs={renderJobs}
           currentFrame={currentFrame}
+          serverInfo={serverInfo}
+          resolutionLabel={
+            project
+              ? project.meta.width >= 3840 || project.meta.height >= 3840
+                ? `4K ${project.meta.width}×${project.meta.height}`
+                : `${project.meta.width}×${project.meta.height}`
+              : "1080p"
+          }
           onStartRender={(kind) => void handleStartRender(kind)}
           onClose={() => setShowExportModal(false)}
         />

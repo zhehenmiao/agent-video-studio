@@ -40,6 +40,7 @@ COPY package.json tsconfig.base.json ./
 COPY packages/schema/package.json packages/schema/
 COPY packages/remotion/package.json packages/remotion/
 COPY packages/mcp-stdio/package.json packages/mcp-stdio/
+COPY packages/render-worker/package.json packages/render-worker/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 

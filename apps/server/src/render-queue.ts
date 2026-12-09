@@ -14,11 +14,28 @@ const execFileAsync = promisify(execFile);
 export class RenderQueue {
   private bundlePromise: Promise<string> | null = null;
   private activeCount = 0;
+  private lastWorkerSeenAt = 0;
+  private lastWorkerName: string | null = null;
 
   constructor(
     private readonly store: StudioStore,
     private readonly hub: RealtimeHub,
   ) {}
+
+  recordWorkerHeartbeat(workerName: string) {
+    this.lastWorkerSeenAt = Date.now();
+    this.lastWorkerName = workerName;
+  }
+
+  getWorkerStatus() {
+    const online = Date.now() - this.lastWorkerSeenAt < 45_000;
+    return {
+      online,
+      workerName: online ? this.lastWorkerName : null,
+      lastSeenAt: this.lastWorkerSeenAt ? new Date(this.lastWorkerSeenAt).toISOString() : null,
+      renderMode: config.renderMode,
+    };
+  }
 
   enqueue(
     projectId: string,
@@ -27,7 +44,11 @@ export class RenderQueue {
   ): RenderJob {
     const job = this.store.createRenderJob(projectId, kind, params);
     this.hub.broadcastRenderJob(job);
-    void this.pump();
+    if (config.renderMode === "local") {
+      void this.pump();
+    } else if (config.renderMode === "hybrid" && !this.getWorkerStatus().online) {
+      void this.pump();
+    }
     return job;
   }
 

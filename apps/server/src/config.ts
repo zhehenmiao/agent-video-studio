@@ -51,6 +51,12 @@ export const config = {
   chunksDir: path.join(dataDir, "chunks"),
   renderConcurrency: Math.max(1, Number(process.env.RENDER_CONCURRENCY || 1)),
   remotionConcurrency: Math.max(1, Number(process.env.REMOTION_CONCURRENCY || 2)),
+  /**
+   * local       = render directly on this server (default for all-in-one local dev)
+   * remote-only = never render on server; wait for local PC render-worker to claim jobs (recommended for 2C16G + 4K)
+   * hybrid      = prefer online local worker, fallback to server if no worker is connected
+   */
+  renderMode: (process.env.RENDER_MODE || "local") as "local" | "remote-only" | "hybrid",
   webDistDir: path.join(REPO_ROOT, "apps/web/dist"),
   remotionEntryPath: path.join(REPO_ROOT, "packages/remotion/src/entry.ts"),
 };

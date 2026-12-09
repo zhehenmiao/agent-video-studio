@@ -12,6 +12,8 @@ services:
       DATA_DIR: "/data"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:3000}"
       API_TOKEN: "${API_TOKEN:-}"
+      # Default to remote-only on 2C16G VPS so your local PC renders 4K MP4/stills at full speed
+      RENDER_MODE: "${RENDER_MODE:-remote-only}"
       RENDER_CONCURRENCY: "${RENDER_CONCURRENCY:-1}"
       REMOTION_CONCURRENCY: "${REMOTION_CONCURRENCY:-2}"
     volumes:

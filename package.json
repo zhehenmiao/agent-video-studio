@@ -9,9 +9,10 @@
   "scripts": {
     "dev": "npm run dev --workspace=@studio/server",
     "dev:web": "npm run dev --workspace=@studio/web",
-    "build": "npm run build --workspace=@studio/schema && npm run build --workspace=@studio/remotion && npm run build --workspace=@studio/web && npm run build --workspace=@studio/server && npm run build --workspace=@studio/mcp-stdio",
+    "worker": "npm run start --workspace=@studio/render-worker",
+    "build": "npm run build --workspace=@studio/schema && npm run build --workspace=@studio/remotion && npm run build --workspace=@studio/web && npm run build --workspace=@studio/server && npm run build --workspace=@studio/mcp-stdio && npm run build --workspace=@studio/render-worker",
     "start": "npm run start --workspace=@studio/server",
-    "typecheck": "npm run typecheck --workspace=@studio/schema && npm run typecheck --workspace=@studio/remotion && npm run typecheck --workspace=@studio/server && npm run typecheck --workspace=@studio/web"
+    "typecheck": "npm run typecheck --workspace=@studio/schema && npm run typecheck --workspace=@studio/remotion && npm run typecheck --workspace=@studio/server && npm run typecheck --workspace=@studio/web && npm run typecheck --workspace=@studio/render-worker"
   },
   "engines": {
     "node": ">=22.12.0"
