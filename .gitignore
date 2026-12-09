@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit secrets to public repo)
+.env
+.env.*
+!.env.example
+
+# Runtime data, SQLite DB, user uploads & rendered videos (live on server volume)
+workspace-data/
+data/
+uploads/
+renders/
+out/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
