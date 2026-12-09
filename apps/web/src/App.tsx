@@ -148,7 +148,7 @@ export const App: React.FC = () => {
           return exists ? prev.map((j) => (j.id === job.id ? job : j)) : [job, ...prev];
         });
         if (job.status === "completed") {
-          flashToast(`${job.kind.toUpperCase()} ready!`, "info");
+          flashToast(`渲染任务已完成（${job.kind.toUpperCase()}）`, "info");
         }
       },
       onStatusChange: setWsConnected,
@@ -264,7 +264,7 @@ export const App: React.FC = () => {
         ...(kind === "contact-sheet" ? { count: 8 } : {}),
       });
       setRenderJobs((prev) => [res.job, ...prev]);
-      flashToast(`Queued ${kind} job (${res.job.id})`, "info");
+      flashToast(`已加入渲染队列（${res.job.id}）`, "info");
     } catch (err) {
       flashToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -296,7 +296,7 @@ export const App: React.FC = () => {
             AV
           </div>
           <span className="font-bold text-xs tracking-tight hidden sm:inline">
-            Agent Video Studio
+            Agent 视频制作台
           </span>
 
           <span className="opacity-25">/</span>
@@ -322,7 +322,7 @@ export const App: React.FC = () => {
 
           <button
             onClick={() => setShowNewModal(true)}
-            title="New Project"
+            title="新建工程"
             className="p-1.5 rounded-md border hover:border-indigo-500/60 transition cursor-pointer"
             style={{ borderColor: "var(--studio-border)" }}
           >
@@ -345,7 +345,7 @@ export const App: React.FC = () => {
             }`}
           >
             {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {wsConnected ? "Live Sync" : "Reconnecting"}
+            {wsConnected ? "实时同步" : "重连中"}
           </div>
 
           <div
@@ -354,14 +354,14 @@ export const App: React.FC = () => {
           >
             <button
               onClick={() => void handleUndo()}
-              title="Undo (Ctrl+Z)"
+              title="撤销 (Ctrl+Z)"
               className="p-1.5 hover:bg-white/8 transition cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => void handleRedo()}
-              title="Redo (Ctrl+Shift+Z)"
+              title="重做 (Ctrl+Shift+Z)"
               className="p-1.5 border-l hover:bg-white/8 transition cursor-pointer"
               style={{ borderColor: "var(--studio-border)" }}
             >
@@ -374,7 +374,7 @@ export const App: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Connect Agent</span>
+            <span className="hidden sm:inline">连接 Agent</span>
           </button>
 
           <button
@@ -382,12 +382,12 @@ export const App: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
           >
             <Film className="w-3.5 h-3.5" />
-            Export / QA
+            导出 / 自检
           </button>
 
           <button
             onClick={() => setLightUi((v) => !v)}
-            title="Toggle Light/Dark Workbench"
+            title="切换深色 / 浅色界面"
             className="p-1.5 rounded-md border opacity-70 hover:opacity-100 cursor-pointer"
             style={{ borderColor: "var(--studio-border)" }}
           >
@@ -401,16 +401,16 @@ export const App: React.FC = () => {
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm opacity-70">
           {authNeeded ? (
             <>
-              <div>This Studio server requires an API Token.</div>
+              <div>当前服务器已开启访问鉴权，请先输入 API 令牌。</div>
               <button
                 onClick={() => setShowConnectModal(true)}
                 className="px-4 py-2 rounded-lg bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
               >
-                Enter API Token
+                输入 API 令牌
               </button>
             </>
           ) : (
-            <div>Loading Studio workspace...</div>
+            <div>正在加载视频工作台...</div>
           )}
         </div>
       ) : (
@@ -495,14 +495,14 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => seekTo(0)}
-                    title="Jump to start"
+                    title="回到开头"
                     className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
                   >
                     <SkipBack className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => seekTo(Math.max(0, currentFrame - 1))}
-                    title="Previous frame"
+                    title="上一帧 (←)"
                     className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -512,7 +512,7 @@ export const App: React.FC = () => {
                       if (isPlaying) playerRef.current?.pause();
                       else playerRef.current?.play();
                     }}
-                    title="Play / Pause (Space)"
+                    title="播放 / 暂停 (空格)"
                     className="w-8 h-8 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white flex items-center justify-center cursor-pointer transition"
                   >
                     {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
@@ -521,7 +521,7 @@ export const App: React.FC = () => {
                     onClick={() =>
                       seekTo(Math.min(project.meta.durationInFrames - 1, currentFrame + 1))
                     }
-                    title="Next frame"
+                    title="下一帧 (→)"
                     className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -530,11 +530,11 @@ export const App: React.FC = () => {
 
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] opacity-60 tabular-nums">
-                    F {currentFrame}
+                    第 {currentFrame} 帧
                   </span>
                   <button
                     onClick={() => setShowSafeGrid((v) => !v)}
-                    title="Toggle Safe Area Overlay"
+                    title="显示 / 隐藏安全区辅助线"
                     className={`p-1.5 rounded cursor-pointer ${
                       showSafeGrid ? "bg-cyan-500/20 text-cyan-300" : "opacity-55 hover:opacity-100"
                     }`}

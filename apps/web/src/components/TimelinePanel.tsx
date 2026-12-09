@@ -143,7 +143,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         track: {
           id,
           type: "motion",
-          name: `Layer ${project.tracks.length + 1}`,
+          name: `图层 ${project.tracks.length + 1}`,
         },
       },
       "track_add",
@@ -182,17 +182,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         style={{ borderColor: "var(--studio-border)" }}
       >
         <div className="flex items-center gap-2">
-          <span className="font-semibold tracking-wide uppercase text-[11px] opacity-75">
-            Timeline
+          <span className="font-semibold tracking-wide text-[11px] opacity-80">
+            多轨时间轴
           </span>
           <span className="font-mono text-[11px] opacity-55 tabular-nums">
-            {project.tracks.length} tracks · {totalFrames}f ({(totalFrames / fps).toFixed(1)}s)
+            {project.tracks.length} 条轨道 · {totalFrames} 帧（{(totalFrames / fps).toFixed(1)} 秒）
           </span>
           <button
             onClick={addTrack}
             className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 transition cursor-pointer"
           >
-            <Plus className="w-3 h-3" /> Track
+            <Plus className="w-3 h-3" /> 新增轨道
           </button>
         </div>
 
@@ -219,10 +219,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           style={{ borderColor: "var(--studio-border)" }}
         >
           <div
-            className="h-7 px-3 flex items-center text-[10px] font-mono uppercase tracking-wider opacity-50 border-b"
+            className="h-7 px-3 flex items-center text-[10px] font-medium tracking-wider opacity-55 border-b"
             style={{ borderColor: "var(--studio-border)" }}
           >
-            Tracks & Locks
+            轨道与防覆盖锁
           </div>
           {project.tracks.map((track) => (
             <div
@@ -244,8 +244,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   onClick={() => toggleTrackProp(track, "locked")}
                   title={
                     track.locked
-                      ? "Locked (protected from Agent edits)"
-                      : "Lock track against Agent edits"
+                      ? "已锁定（禁止外部 Agent 修改）"
+                      : "锁定轨道，防止 Agent 误覆盖"
                   }
                   className={`p-1 rounded transition cursor-pointer ${
                     track.locked
@@ -257,7 +257,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </button>
                 <button
                   onClick={() => toggleTrackProp(track, "hidden")}
-                  title={track.hidden ? "Show track" : "Hide track"}
+                  title={track.hidden ? "显示此轨道" : "隐藏此轨道"}
                   className={`p-1 rounded transition cursor-pointer ${
                     track.hidden ? "text-rose-400" : "opacity-45 hover:opacity-100"
                   }`}
@@ -267,7 +267,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 {track.type === "audio" || track.type === "video" ? (
                   <button
                     onClick={() => toggleTrackProp(track, "muted")}
-                    title={track.muted ? "Unmute" : "Mute"}
+                    title={track.muted ? "取消静音" : "静音此轨道"}
                     className={`p-1 rounded transition cursor-pointer ${
                       track.muted ? "text-rose-400" : "opacity-45 hover:opacity-100"
                     }`}

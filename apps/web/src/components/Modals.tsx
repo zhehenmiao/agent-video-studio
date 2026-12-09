@@ -63,7 +63,7 @@ export const ConnectAgentModal: React.FC<{
         >
           <div className="flex items-center gap-2 font-semibold text-sm">
             <Terminal className="w-4 h-4 text-cyan-400" />
-            Connect External AI Agents (MCP + SKILL.md)
+            连接外部 AI Agent（MCP + SKILL.md）
           </div>
           <button onClick={onClose} className="p-1 opacity-60 hover:opacity-100 cursor-pointer">
             <X className="w-4 h-4" />
@@ -75,14 +75,14 @@ export const ConnectAgentModal: React.FC<{
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-200">
-                1. Streamable HTTP MCP Config (Claude Code / Cursor / Antigravity)
+                1. Streamable HTTP MCP 配置（适用于 Claude Code / Cursor / Antigravity）
               </span>
               <button
                 onClick={() => copyText("mcp", mcpConfigJson)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 cursor-pointer"
               >
                 {copied === "mcp" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {copied === "mcp" ? "Copied" : "Copy JSON"}
+                {copied === "mcp" ? "已复制" : "复制 JSON"}
               </button>
             </div>
             <pre
@@ -100,7 +100,7 @@ export const ConnectAgentModal: React.FC<{
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-200">
-                2. Dynamic Agent Skill File (Always synced with server URL & card catalog)
+                2. 动态 Agent 技能文档（自动同步当前域名与全部动效卡目录）
               </span>
               <div className="flex items-center gap-2">
                 <a
@@ -109,14 +109,14 @@ export const ConnectAgentModal: React.FC<{
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/8 hover:bg-white/15"
                 >
-                  Open <ExternalLink className="w-3 h-3" />
+                  打开 <ExternalLink className="w-3 h-3" />
                 </a>
                 <button
                   onClick={() => copyText("skill", skillUrl)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 cursor-pointer"
                 >
                   {copied === "skill" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  Copy URL
+                  {copied === "skill" ? "已复制" : "复制链接"}
                 </button>
               </div>
             </div>
@@ -138,14 +138,14 @@ export const ConnectAgentModal: React.FC<{
           >
             <div className="flex items-center gap-1.5 font-semibold">
               <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-              Browser API Token {info?.authEnabled ? "(Required on this server)" : "(Optional)"}
+              浏览器访问令牌 {info?.authEnabled ? "（当前服务器已开启鉴权，必填）" : "（当前免密模式，可选）"}
             </div>
             <div className="flex gap-2">
               <input
                 type="password"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                placeholder="Paste server API_TOKEN for public Cloudflare Tunnel deployments"
+                placeholder="输入你在服务器 .env 中自定义的 API_TOKEN"
                 className="flex-1 rounded-lg px-3 py-2 border text-xs font-mono"
                 style={{
                   backgroundColor: "var(--studio-bg)",
@@ -160,7 +160,7 @@ export const ConnectAgentModal: React.FC<{
                 }}
                 className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold cursor-pointer"
               >
-                Save Token
+                保存令牌
               </button>
             </div>
           </div>
@@ -196,7 +196,7 @@ export const ExportAndQaModal: React.FC<{
         >
           <div className="flex items-center gap-2 font-semibold text-sm">
             <Film className="w-4 h-4 text-indigo-400" />
-            Render Queue & Visual QA ({resolutionLabel})
+            渲染队列与视觉自检（{resolutionLabel}）
           </div>
           <button onClick={onClose} className="p-1 opacity-60 hover:opacity-100 cursor-pointer">
             <X className="w-4 h-4" />
@@ -215,13 +215,13 @@ export const ExportAndQaModal: React.FC<{
               <div>
                 <div className="font-semibold">
                   {workerOnline
-                    ? `Local PC Render Worker Online (${serverInfo?.worker?.workerName})`
-                    : "Waiting for Local PC Render Worker (RENDER_MODE=remote-only)"}
+                    ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
+                    : "等待本机 4K 渲染 Worker 上线（当前服务器为 remote-only 模式）"}
                 </div>
                 <div className="text-[11px] opacity-80 mt-0.5">
                   {workerOnline
-                    ? "4K / 1080p renders execute at full speed on your local PC and save directly to ./local-renders/."
-                    : "Run `npm run worker` on your local PC to claim & render queued 4K jobs."}
+                    ? "4K / 1080p 渲染将直接由你的本机满速执行，成片同步落盘在 ./local-renders/。"
+                    : "在本机终端运行 npm run worker 即可自动领取队列中的 4K 渲染任务。"}
                 </div>
               </div>
             </div>
@@ -233,8 +233,8 @@ export const ExportAndQaModal: React.FC<{
               className="p-3.5 rounded-xl border border-indigo-500/45 bg-indigo-500/15 hover:bg-indigo-500/25 text-left space-y-1.5 transition cursor-pointer"
             >
               <Film className="w-5 h-5 text-indigo-400" />
-              <div className="font-semibold text-slate-100">Export MP4 ({resolutionLabel})</div>
-              <div className="text-[11px] opacity-65">H.264 CRF 18 high-bitrate render</div>
+              <div className="font-semibold text-slate-100">导出 MP4（{resolutionLabel}）</div>
+              <div className="text-[11px] opacity-65">H.264 CRF 18 高画质异步渲染</div>
             </button>
 
             <button
@@ -242,8 +242,8 @@ export const ExportAndQaModal: React.FC<{
               className="p-3.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-left space-y-1.5 transition cursor-pointer"
             >
               <Grid2x2 className="w-5 h-5 text-cyan-400" />
-              <div className="font-semibold text-slate-100">4×2 Contact Sheet</div>
-              <div className="text-[11px] opacity-65">Sample 8 frames for fast visual QA</div>
+              <div className="font-semibold text-slate-100">4×2 抽帧拼图自检</div>
+              <div className="text-[11px] opacity-65">等距采样 8 帧供人工或 Agent 审片</div>
             </button>
 
             <button
@@ -251,19 +251,19 @@ export const ExportAndQaModal: React.FC<{
               className="p-3.5 rounded-xl border border-white/12 bg-white/5 hover:bg-white/10 text-left space-y-1.5 transition cursor-pointer"
             >
               <ImageIcon className="w-5 h-5 text-purple-400" />
-              <div className="font-semibold text-slate-100">Current Frame PNG</div>
-              <div className="text-[11px] opacity-65">Snapshot frame #{currentFrame}</div>
+              <div className="font-semibold text-slate-100">导出当前帧 PNG</div>
+              <div className="text-[11px] opacity-65">截取第 #{currentFrame} 帧高清静帧</div>
             </button>
           </div>
 
           <div className="space-y-2.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider opacity-65">
-              Recent Render Jobs ({jobs.length})
+            <div className="text-[11px] font-semibold tracking-wider opacity-65">
+              最近渲染任务（{jobs.length}）
             </div>
 
             {jobs.length === 0 ? (
               <div className="py-8 text-center opacity-50">
-                No render jobs yet. Start an MP4 export or QA contact sheet above.
+                暂无渲染记录，点击上方按钮开始导出 MP4 或生成视觉自检图。
               </div>
             ) : (
               jobs.map((job) => (
@@ -295,7 +295,13 @@ export const ExportAndQaModal: React.FC<{
                               : "text-cyan-300"
                         }`}
                       >
-                        {job.status} {job.status === "running" ? `${job.progress}%` : ""}
+                        {job.status === "completed"
+                          ? "已完成"
+                          : job.status === "failed"
+                            ? "失败"
+                            : job.status === "running"
+                              ? `渲染中 ${job.progress}%`
+                              : "排队中"}
                       </span>
                       {job.status === "completed" && job.outputUrl && (
                         <a
@@ -305,7 +311,7 @@ export const ExportAndQaModal: React.FC<{
                           download
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 font-semibold"
                         >
-                          <Download className="w-3 h-3" /> Open / Save
+                          <Download className="w-3 h-3" /> 打开 / 下载
                         </a>
                       )}
                     </div>
@@ -350,7 +356,7 @@ export const NewProjectModal: React.FC<{
   }) => void;
   onClose: () => void;
 }> = ({ onCreate, onClose }) => {
-  const [name, setName] = useState("New Agent Video");
+  const [name, setName] = useState("新建视频工程");
   const [template, setTemplate] = useState<"blank" | "demo">("demo");
   const [aspect, setAspect] = useState<"1080p-16:9" | "4k-16:9" | "1080p-9:16" | "4k-9:16">(
     "1080p-16:9",
@@ -378,14 +384,14 @@ export const NewProjectModal: React.FC<{
           className="px-5 py-3.5 border-b flex items-center justify-between"
           style={{ borderColor: "var(--studio-border)" }}
         >
-          <span className="font-semibold text-sm">New Video Project</span>
+          <span className="font-semibold text-sm">新建视频工程</span>
           <button onClick={onClose} className="p-1 opacity-60 hover:opacity-100 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
         <div className="p-5 space-y-4 text-xs">
           <label className="block space-y-1">
-            <span className="opacity-70">Project Name</span>
+            <span className="opacity-70">工程名称</span>
             <input
               type="text"
               value={name}
@@ -399,12 +405,12 @@ export const NewProjectModal: React.FC<{
           </label>
 
           <div className="space-y-1.5">
-            <span className="opacity-70 block">Starter Template</span>
+            <span className="opacity-70 block">初始模板</span>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  ["demo", "Launch Demo (15s)"],
-                  ["blank", "Blank Timeline"],
+                  ["demo", "15 秒混合演示样片"],
+                  ["blank", "空白多轨时间轴"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -424,14 +430,14 @@ export const NewProjectModal: React.FC<{
           </div>
 
           <div className="space-y-1.5">
-            <span className="opacity-70 block">Resolution & Aspect Ratio</span>
+            <span className="opacity-70 block">分辨率与画幅</span>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  ["1080p-16:9", "1080p 16:9"],
-                  ["4k-16:9", "4K 16:9 (3840×2160)"],
-                  ["1080p-9:16", "1080p 9:16"],
-                  ["4k-9:16", "4K 9:16 (2160×3840)"],
+                  ["1080p-16:9", "1080p 横屏 (16:9)"],
+                  ["4k-16:9", "4K 横屏 (3840×2160)"],
+                  ["1080p-9:16", "1080p 竖屏 (9:16)"],
+                  ["4k-9:16", "4K 竖屏 (2160×3840)"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -456,16 +462,16 @@ export const NewProjectModal: React.FC<{
               className="px-4 py-2 rounded-lg border opacity-75 hover:opacity-100 cursor-pointer"
               style={{ borderColor: "var(--studio-border)" }}
             >
-              Cancel
+              取消
             </button>
             <button
               onClick={() => {
-                onCreate({ name: name.trim() || "Untitled Video", template, ...dims });
+                onCreate({ name: name.trim() || "未命名视频", template, ...dims });
                 onClose();
               }}
               className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold cursor-pointer"
             >
-              Create Project
+              创建工程
             </button>
           </div>
         </div>

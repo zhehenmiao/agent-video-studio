@@ -10,7 +10,7 @@ export function createBlankProject(
   return TimelineProjectSchema.parse({
     id,
     name,
-    description: "Blank Agent Video Studio project",
+    description: "空白视频工程",
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -26,14 +26,14 @@ export function createBlankProject(
       {
         id: "track-backdrop",
         type: "backdrop",
-        name: "Backdrop",
+        name: "幕底背景",
         locked: false,
         muted: false,
         hidden: false,
         clips: [
           {
             id: "clip-backdrop-1",
-            name: "Ambient Mesh",
+            name: "深色流动光晕",
             locked: false,
             fromFrame: 0,
             durationInFrames: opts?.durationInFrames ?? 300,
@@ -46,7 +46,7 @@ export function createBlankProject(
       {
         id: "track-motion",
         type: "motion",
-        name: "Motion & Scenes",
+        name: "主场景动效",
         locked: false,
         muted: false,
         hidden: false,
@@ -55,7 +55,7 @@ export function createBlankProject(
       {
         id: "track-overlay",
         type: "motion",
-        name: "Overlays & Badges",
+        name: "角标与贴纸",
         locked: false,
         muted: false,
         hidden: false,
@@ -64,7 +64,7 @@ export function createBlankProject(
       {
         id: "track-subtitle",
         type: "subtitle",
-        name: "Subtitles",
+        name: "字幕轨",
         locked: false,
         muted: false,
         hidden: false,
@@ -73,7 +73,7 @@ export function createBlankProject(
       {
         id: "track-audio",
         type: "audio",
-        name: "Voice & Audio",
+        name: "配音与音效",
         locked: false,
         muted: false,
         hidden: false,
@@ -89,9 +89,8 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
   const now = new Date().toISOString();
   return TimelineProjectSchema.parse({
     id,
-    name: "Agent Video Studio — Launch Demo",
-    description:
-      "15-second hybrid showcase combining product promo, talking-head lower-third, data chart, and synced captions.",
+    name: "Agent 视频制作台 — 演示样片",
+    description: "15 秒混合场景演示：开场标题 + 产品演示窗 + 数据排行图 + KPI 大指标 + 同步字幕。",
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -116,14 +115,14 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       {
         id: "track-backdrop",
         type: "backdrop",
-        name: "Backdrop",
+        name: "幕底背景",
         locked: false,
         muted: false,
         hidden: false,
         clips: [
           {
             id: "clip-bg",
-            name: "Dark Mesh Flow",
+            name: "深色流动光晕",
             locked: false,
             fromFrame: 0,
             durationInFrames: 450,
@@ -140,14 +139,14 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       {
         id: "track-scenes",
         type: "motion",
-        name: "Main Scenes",
+        name: "主场景动效",
         locked: false,
         muted: false,
         hidden: false,
         clips: [
           {
             id: "clip-intro",
-            name: "Opening Chapter",
+            name: "开场章节标题",
             locked: false,
             fromFrame: 0,
             durationInFrames: 105,
@@ -155,8 +154,8 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
             cardId: "chapter-title-card",
             props: {
               eyebrow: "AGENT VIDEO STUDIO · MCP + REMOTION",
-              title: "Let AI Agents Direct Cinema",
-              subtitle: "Structured JSON timelines · Real-time browser sync · One-click MP4",
+              title: "让 AI Agent 帮你导演电影感视频",
+              subtitle: "结构化 JSON 时间轴 · 浏览器实时同步 · 本机 4K 极速导出",
               align: "center",
               accentColor: "#6366f1",
               showRule: true,
@@ -166,7 +165,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
           },
           {
             id: "clip-browser",
-            name: "Product Showcase",
+            name: "产品窗口演示",
             locked: false,
             fromFrame: 105,
             durationInFrames: 120,
@@ -174,8 +173,8 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
             cardId: "browser-frame-showcase",
             props: {
               ...CARD_MAP["browser-frame-showcase"].defaultProps,
-              headline: "Live Multi-Track Workbench",
-              badge: "LIVE WEBSOCKET SYNC",
+              headline: "实时同步的多轨视频工作台",
+              badge: "WEBSOCKET 实时同步",
               url: "https://studio.agentvideo.dev/projects/demo-launch",
             },
             transitionIn: { type: "slide-up", durationInFrames: 12 },
@@ -183,7 +182,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
           },
           {
             id: "clip-chart",
-            name: "Accuracy Benchmark",
+            name: "准确率数据图",
             locked: false,
             fromFrame: 225,
             durationInFrames: 120,
@@ -197,7 +196,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
           },
           {
             id: "clip-kpi",
-            name: "Speedup KPI",
+            name: "效率提升 KPI",
             locked: false,
             fromFrame: 345,
             durationInFrames: 105,
@@ -214,22 +213,22 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       {
         id: "track-overlays",
         type: "motion",
-        name: "Overlays & Badges",
+        name: "角标与人名条",
         locked: false,
         muted: false,
         hidden: false,
         clips: [
           {
             id: "clip-lower-third",
-            name: "Studio Badge",
+            name: "MCP 工具链铭牌",
             locked: false,
             fromFrame: 120,
             durationInFrames: 90,
             kind: "motion-card",
             cardId: "lower-third-badge",
             props: {
-              name: "MCP Tool Pipeline",
-              role: "Claude Code · Antigravity · Cursor Ready",
+              name: "MCP 工具管线",
+              role: "支持 Claude Code · Antigravity · Cursor 直连",
               position: "bottom-left",
               accentColor: "#22d3ee",
             },
@@ -241,14 +240,14 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       {
         id: "track-subtitles",
         type: "subtitle",
-        name: "Subtitles",
+        name: "字幕轨",
         locked: false,
         muted: false,
         hidden: false,
         clips: [
           {
             id: "clip-subs",
-            name: "Synced Narration Captions",
+            name: "同步解说字幕",
             locked: false,
             fromFrame: 0,
             durationInFrames: 450,
@@ -257,10 +256,10 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
             props: {
               useProjectCaptions: true,
               lines: [
-                { text: "External AI agents direct every scene over MCP.", startSec: 0.3, endSec: 3.4 },
-                { text: "Watch timelines assemble live in your browser workbench.", startSec: 3.6, endSec: 7.3 },
-                { text: "Declarative Remotion cards keep typography pixel-sharp.", startSec: 7.6, endSec: 11.3 },
-                { text: "Lock your edits, inspect frames, and export 1080p MP4.", startSec: 11.6, endSec: 14.8 },
+                { text: "外部 AI Agent 通过 MCP 直接编排每一个镜头", startSec: 0.3, endSec: 3.4 },
+                { text: "打开网页工作台即可实时看到多轨时间轴自动组装", startSec: 3.6, endSec: 7.3 },
+                { text: "内置 Remotion 动效卡让中文排版与图表像素级精准", startSec: 7.6, endSec: 11.3 },
+                { text: "随时锁定人工微调 视觉抽帧自检 并用本机 4K 导出", startSec: 11.6, endSec: 14.8 },
               ],
               fontSize: 42,
               bottomOffset: 54,
@@ -273,7 +272,7 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
       {
         id: "track-audio",
         type: "audio",
-        name: "Voice & BGM",
+        name: "配音与音效",
         locked: false,
         muted: false,
         hidden: false,
@@ -282,10 +281,10 @@ export function createShowcaseDemoProject(id = "demo-launch"): TimelineProject {
     ],
     captions: [],
     markers: [
-      { id: "m1", frame: 0, label: "Opening", kind: "chapter", color: "#6366f1" },
-      { id: "m2", frame: 105, label: "Product UI", kind: "chapter", color: "#22d3ee" },
-      { id: "m3", frame: 225, label: "Data Proof", kind: "chapter", color: "#a855f7" },
-      { id: "m4", frame: 345, label: "KPI Finale", kind: "chapter", color: "#10b981" },
+      { id: "m1", frame: 0, label: "开场", kind: "chapter", color: "#6366f1" },
+      { id: "m2", frame: 105, label: "产品演示", kind: "chapter", color: "#22d3ee" },
+      { id: "m3", frame: 225, label: "数据对比", kind: "chapter", color: "#a855f7" },
+      { id: "m4", frame: 345, label: "KPI 收尾", kind: "chapter", color: "#10b981" },
     ],
   });
 }

@@ -17,12 +17,12 @@ interface InspectorPanelProps {
 }
 
 const TRANSITION_TYPES: Array<{ label: string; value: TransitionSpec["type"] }> = [
-  { label: "None", value: "none" },
-  { label: "Fade", value: "fade" },
-  { label: "Slide Up", value: "slide-up" },
-  { label: "Slide Left", value: "slide-left" },
-  { label: "Zoom", value: "zoom" },
-  { label: "Wipe", value: "wipe" },
+  { label: "无转场", value: "none" },
+  { label: "淡入淡出", value: "fade" },
+  { label: "上滑入场", value: "slide-up" },
+  { label: "左滑入场", value: "slide-left" },
+  { label: "微距缩放", value: "zoom" },
+  { label: "横向擦除", value: "wipe" },
 ];
 
 const JsonFieldEditor: React.FC<{
@@ -101,16 +101,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         }}
       >
         <div
-          className="px-4 py-2.5 border-b flex items-center gap-2 text-xs font-semibold uppercase tracking-wider opacity-80"
+          className="px-4 py-2.5 border-b flex items-center gap-2 text-xs font-semibold tracking-wider opacity-85"
           style={{ borderColor: "var(--studio-border)" }}
         >
           <Palette className="w-3.5 h-3.5 text-indigo-400" />
-          Project Settings
+          工程全局设置
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
           <label className="block space-y-1">
-            <span className="opacity-65">Project Name</span>
+            <span className="opacity-65">工程名称</span>
             <input
               type="text"
               defaultValue={project.name}
@@ -129,13 +129,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </label>
 
           <div className="space-y-1.5">
-            <span className="opacity-65 block">Resolution & Aspect Ratio</span>
+            <span className="opacity-65 block">分辨率与画幅</span>
             <div className="grid grid-cols-2 gap-1.5">
               {[
-                { label: "1080p 16:9", w: 1920, h: 1080 },
-                { label: "4K 16:9", w: 3840, h: 2160 },
-                { label: "1080p 9:16", w: 1080, h: 1920 },
-                { label: "4K 9:16", w: 2160, h: 3840 },
+                { label: "1080p 横屏", w: 1920, h: 1080 },
+                { label: "4K 横屏", w: 3840, h: 2160 },
+                { label: "1080p 竖屏", w: 1080, h: 1920 },
+                { label: "4K 竖屏", w: 2160, h: 3840 },
               ].map((preset) => {
                 const active =
                   project.meta.width === preset.w && project.meta.height === preset.h;
@@ -159,7 +159,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5">
             <label className="space-y-1">
-              <span className="opacity-65">Duration (sec)</span>
+              <span className="opacity-65">总时长（秒）</span>
               <input
                 type="number"
                 min={2}
@@ -176,7 +176,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <span className="opacity-65">FPS</span>
+              <span className="opacity-65">帧率（FPS）</span>
               <select
                 value={project.meta.fps}
                 onChange={(e) => updateMeta({ fps: Number(e.target.value) })}
@@ -194,15 +194,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
 
           <div className="pt-2 border-t space-y-3" style={{ borderColor: "var(--studio-border)" }}>
-            <div className="text-[11px] font-semibold uppercase tracking-wider opacity-65">
-              Theme Tokens
+            <div className="text-[11px] font-semibold tracking-wider opacity-65">
+              全局视觉主题配色
             </div>
             {(
               [
-                ["bgColor", "Background"],
-                ["accentColor", "Primary Accent"],
-                ["secondaryAccent", "Secondary Accent"],
-                ["textColor", "Text Color"],
+                ["bgColor", "画布底色"],
+                ["accentColor", "主强调色"],
+                ["secondaryAccent", "辅助高亮色"],
+                ["textColor", "主文字颜色"],
               ] as const
             ).map(([key, label]) => (
               <div key={key} className="flex items-center justify-between">
@@ -227,8 +227,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               borderColor: "var(--studio-border)",
             }}
           >
-            Click any clip on the timeline to inspect & edit its motion card parameters, timing,
-            transitions, or human lock protection.
+            点击下方时间轴上的任意片段，即可在此修改动效卡文案、配色、时序、转场，或开启人工防覆盖锁。
           </div>
         </div>
       </aside>
@@ -367,7 +366,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               borderColor: "var(--studio-border)",
             }}
           >
-            <option value="">(Built-in preview / None)</option>
+            <option value="">（使用内置预览 / 无素材）</option>
             {assets.map((a) => (
               <option key={a.id} value={a.id}>
                 [{a.kind}] {a.name}
@@ -395,17 +394,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         className="px-4 py-2.5 border-b flex items-center justify-between"
         style={{ borderColor: "var(--studio-border)" }}
       >
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider opacity-85">
+        <div className="flex items-center gap-2 text-xs font-semibold tracking-wider opacity-85">
           <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-          Clip Inspector
+          片段属性面板
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={() => patchClip({ locked: !selectedClip.locked }, "clip_toggle_lock")}
             title={
               selectedClip.locked
-                ? "Locked against Agent edits (click to unlock)"
-                : "Lock clip against Agent edits"
+                ? "已锁定，防止 Agent 修改（点击解锁）"
+                : "锁定此片段，防止 Agent 误覆盖"
             }
             className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer transition ${
               selectedClip.locked
@@ -414,14 +413,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             }`}
           >
             {selectedClip.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-            {selectedClip.locked ? "Locked" : "Lock"}
+            {selectedClip.locked ? "已锁定" : "锁定"}
           </button>
           <button
             onClick={() => {
               onApplyOp({ type: "clip.delete", clipId: selectedClip.id }, "clip_delete");
               onClearSelection();
             }}
-            title="Delete Clip"
+            title="删除片段"
             className="p-1.5 rounded text-rose-400/80 hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -432,12 +431,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
         {selectedClip.locked && (
           <div className="px-3 py-2 rounded-lg bg-amber-500/12 border border-amber-500/30 text-amber-200 text-[11px]">
-            Human lock active — external Agents will receive <code className="font-mono">CLIP_LOCKED</code> if they try to alter this clip.
+            已开启人工锁定保护 — 外部 Agent 尝试修改此片段时会被拦截并返回 <code className="font-mono">CLIP_LOCKED</code>。
           </div>
         )}
 
         <label className="block space-y-1">
-          <span className="opacity-65">Clip Name</span>
+          <span className="opacity-65">片段名称</span>
           <input
             type="text"
             value={selectedClip.name}
@@ -452,7 +451,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         <div className="grid grid-cols-2 gap-2.5">
           <label className="space-y-1">
-            <span className="opacity-65">Start ({(selectedClip.fromFrame / fps).toFixed(2)}s)</span>
+            <span className="opacity-65">起始帧（{(selectedClip.fromFrame / fps).toFixed(2)}秒）</span>
             <input
               type="number"
               min={0}
@@ -467,7 +466,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </label>
           <label className="space-y-1">
             <span className="opacity-65">
-              Duration ({(selectedClip.durationInFrames / fps).toFixed(2)}s)
+              持续帧（{(selectedClip.durationInFrames / fps).toFixed(2)}秒）
             </span>
             <input
               type="number"
@@ -487,7 +486,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         <div className="grid grid-cols-2 gap-2.5">
           <label className="space-y-1">
-            <span className="opacity-65">Transition In</span>
+            <span className="opacity-65">入场转场</span>
             <select
               value={selectedClip.transitionIn?.type ?? "none"}
               onChange={(e) =>
@@ -512,7 +511,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </select>
           </label>
           <label className="space-y-1">
-            <span className="opacity-65">Transition Out</span>
+            <span className="opacity-65">出场转场</span>
             <select
               value={selectedClip.transitionOut?.type ?? "none"}
               onChange={(e) =>

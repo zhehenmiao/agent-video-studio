@@ -32,11 +32,11 @@ interface LeftLibraryPanelProps {
 }
 
 const CATEGORIES: Array<{ id: "all" | CardCategory; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "general", label: "General" },
-  { id: "talking-head", label: "Talking" },
-  { id: "product", label: "Product" },
-  { id: "data", label: "Data" },
+  { id: "all", label: "全部" },
+  { id: "general", label: "通用" },
+  { id: "talking-head", label: "口播" },
+  { id: "product", label: "产品" },
+  { id: "data", label: "数据" },
 ];
 
 export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
@@ -161,9 +161,9 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
       >
         {(
           [
-            ["cards", "Cards", Layers],
-            ["assets", `Assets (${assets.length})`, Film],
-            ["log", "Activity", History],
+            ["cards", "动效卡", Layers],
+            ["assets", `素材 (${assets.length})`, Film],
+            ["log", "操作日志", History],
           ] as const
         ).map(([id, label, Icon]) => {
           const active = tab === id;
@@ -194,7 +194,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search 14 motion cards..."
+                placeholder="搜索 14 张内置动效卡..."
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-md border text-xs"
                 style={{
                   backgroundColor: "var(--studio-bg)",
@@ -238,7 +238,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                     onClick={() => addCardToTimeline(card)}
                     className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded bg-indigo-500/18 text-indigo-300 hover:bg-indigo-500 hover:text-white text-[10px] font-semibold transition cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> Add
+                    <Plus className="w-3 h-3" /> 添加
                   </button>
                 </div>
                 <p className="mt-1.5 text-[11px] opacity-65 line-clamp-2 leading-snug">
@@ -268,13 +268,13 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
             className="w-full py-3 px-3 rounded-lg border border-dashed border-indigo-500/45 bg-indigo-500/8 hover:bg-indigo-500/14 text-xs font-medium flex flex-col items-center gap-1 cursor-pointer transition"
           >
             <Upload className="w-4 h-4 text-indigo-400" />
-            <span>Upload Video / Image / Audio</span>
-            <span className="text-[10px] opacity-55">Auto-chunked for files &gt;20MB (CF safe)</span>
+            <span>上传视频 / 图片 / 音频</span>
+            <span className="text-[10px] opacity-55">超过 20MB 自动分片（适配 CF 隧道）</span>
           </button>
 
           {uploadPct !== null && (
             <div className="space-y-1">
-              <div className="text-[10px] font-mono opacity-70">Uploading... {uploadPct}%</div>
+              <div className="text-[10px] font-mono opacity-70">上传中... {uploadPct}%</div>
               <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <div
                   className="h-full bg-cyan-400 transition-all"
@@ -289,7 +289,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
               type="url"
               value={importUrl}
               onChange={(e) => setImportUrl(e.target.value)}
-              placeholder="Import media URL..."
+              placeholder="粘贴远程素材 URL 直接拉取..."
               className="flex-1 min-w-0 rounded-md px-2 py-1.5 border text-xs"
               style={{
                 backgroundColor: "var(--studio-bg)",
@@ -298,7 +298,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
             />
             <button
               onClick={handleImportUrl}
-              title="Server downloads URL directly"
+              title="由服务器直接下载远程素材"
               className="px-2.5 rounded-md bg-white/10 hover:bg-white/15 cursor-pointer"
             >
               <Link2 className="w-3.5 h-3.5" />
@@ -309,7 +309,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
 
           <div className="flex-1 overflow-y-auto space-y-2">
             {assets.length === 0 ? (
-              <div className="text-center text-xs opacity-50 py-8">No uploaded assets yet.</div>
+              <div className="text-center text-xs opacity-50 py-8">还没有上传任何素材</div>
             ) : (
               assets.map((asset) => (
                 <div
@@ -339,7 +339,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                     onClick={() => addAssetToTimeline(asset)}
                     className="px-2 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500 hover:text-white text-[10px] font-semibold cursor-pointer"
                   >
-                    + Track
+                    + 加入轨道
                   </button>
                 </div>
               ))
@@ -374,7 +374,7 @@ export const LeftLibraryPanel: React.FC<LeftLibraryPanelProps> = ({
                     }`}
                   >
                     {isAgent ? <Bot className="w-2.5 h-2.5" /> : <User className="w-2.5 h-2.5" />}
-                    {item.actor.toUpperCase()}
+                    {isAgent ? "AGENT" : item.actor === "system" ? "系统" : "人工"}
                   </span>
                   <span className="font-mono text-[10px] opacity-55">v{item.version}</span>
                 </div>
