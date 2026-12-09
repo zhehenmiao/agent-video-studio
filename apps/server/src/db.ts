@@ -15,6 +15,12 @@ import {
   type WorkflowId,
 } from "@studio/schema";
 import { config } from "./config.js";
+import {
+  BUILTIN_SKILL_SEEDS,
+  type SkillModuleCategory,
+  type SkillModuleRecord,
+  type SkillModuleTier,
+} from "./skills-seed.js";
 
 export class StudioStore {
   private readonly db: DatabaseSync;
@@ -97,7 +103,67 @@ export class StudioStore {
 
       CREATE INDEX IF NOT EXISTS idx_ai_media_tasks_project
         ON ai_media_tasks(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS skill_modules (
+        slug TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        tier TEXT NOT NULL DEFAULT 'core',
+        workflows_json TEXT NOT NULL DEFAULT '["all"]',
+        source_attribution TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        content_md TEXT NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 50,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        is_builtin INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
     `);
+    this.seedBuiltinSkillsIfMissing();
+  }
+
+  seedBuiltinSkillsIfMissing(forceReset = false): number {
+    const now = new Date().toISOString();
+    let count = 0;
+    for (const seed of BUILTIN_SKILL_SEEDS) {
+      const exists = this.db
+        .prepare("SELECT slug FROM skill_modules WHERE slug = ?")
+        .get(seed.slug) as { slug: string } | undefined;
+      if (exists && !forceReset) continue;
+      this.db
+        .prepare(
+          `INSERT INTO skill_modules
+           (slug, title, category, tier, workflows_json, source_attribution, summary, content_md, priority, enabled, is_builtin, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(slug) DO UPDATE SET
+             title = excluded.title,
+             category = excluded.category,
+             tier = excluded.tier,
+             workflows_json = excluded.workflows_json,
+             source_attribution = excluded.source_attribution,
+             summary = excluded.summary,
+             content_md = excluded.content_md,
+             priority = excluded.priority,
+             enabled = excluded.enabled,
+             is_builtin = 1,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          seed.slug,
+          seed.title,
+          seed.category,
+          seed.tier,
+          JSON.stringify(seed.workflows),
+          seed.sourceAttribution,
+          seed.summary,
+          seed.contentMd,
+          seed.priority,
+          seed.enabled ? 1 : 0,
+          now,
+        );
+      count++;
+    }
+    return count;
   }
 
   private seedIfEmpty() {
@@ -710,6 +776,136 @@ export class StudioStore {
       meta: JSON.parse(String(r.meta_json ?? "{}")),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
+    };
+  }
+
+  // ── Skill Knowledge Base CRUD (SQLite) ──────────────────────────────────
+
+  listSkillModules(filter?: {
+    category?: string;
+    workflowId?: string;
+    enabledOnly?: boolean;
+    query?: string;
+  }): SkillModuleRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM skill_modules ORDER BY priority ASC, slug ASC")
+      .all() as Array<Record<string, unknown>>;
+    let items = rows.map((r) => this.mapSkillRow(r));
+    if (filter?.enabledOnly) {
+      items = items.filter((m) => m.enabled);
+    }
+    if (filter?.category && filter.category !== "all") {
+      items = items.filter((m) => m.category === filter.category);
+    }
+    if (filter?.workflowId) {
+      const wf = filter.workflowId;
+      items = items.filter(
+        (m) => m.workflows.includes("all") || m.workflows.includes(wf),
+      );
+    }
+    if (filter?.query?.trim()) {
+      const q = filter.query.trim().toLowerCase();
+      items = items.filter(
+        (m) =>
+          m.slug.toLowerCase().includes(q) ||
+          m.title.toLowerCase().includes(q) ||
+          m.summary.toLowerCase().includes(q) ||
+          m.sourceAttribution.toLowerCase().includes(q) ||
+          m.contentMd.toLowerCase().includes(q),
+      );
+    }
+    return items;
+  }
+
+  getSkillModule(slug: string): SkillModuleRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM skill_modules WHERE slug = ?")
+      .get(slug) as Record<string, unknown> | undefined;
+    return row ? this.mapSkillRow(row) : null;
+  }
+
+  upsertSkillModule(input: {
+    slug: string;
+    title: string;
+    category: SkillModuleCategory;
+    tier: SkillModuleTier;
+    workflows: string[];
+    sourceAttribution?: string;
+    summary?: string;
+    contentMd: string;
+    priority?: number;
+    enabled?: boolean;
+    isBuiltin?: boolean;
+  }): SkillModuleRecord {
+    const cleanSlug = input.slug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64);
+    if (!cleanSlug) throw new Error("Skill 模块 slug 不能为空");
+    const existing = this.getSkillModule(cleanSlug);
+    const now = new Date().toISOString();
+    const isBuiltin = existing ? existing.isBuiltin : Boolean(input.isBuiltin);
+
+    this.db
+      .prepare(
+        `INSERT INTO skill_modules
+         (slug, title, category, tier, workflows_json, source_attribution, summary, content_md, priority, enabled, is_builtin, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(slug) DO UPDATE SET
+           title = excluded.title,
+           category = excluded.category,
+           tier = excluded.tier,
+           workflows_json = excluded.workflows_json,
+           source_attribution = excluded.source_attribution,
+           summary = excluded.summary,
+           content_md = excluded.content_md,
+           priority = excluded.priority,
+           enabled = excluded.enabled,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        cleanSlug,
+        input.title.trim() || cleanSlug,
+        input.category,
+        input.tier,
+        JSON.stringify(input.workflows.length > 0 ? input.workflows : ["all"]),
+        (input.sourceAttribution ?? "").trim(),
+        (input.summary ?? "").trim(),
+        input.contentMd,
+        Number.isFinite(input.priority) ? Number(input.priority) : existing?.priority ?? 50,
+        input.enabled === false ? 0 : 1,
+        isBuiltin ? 1 : 0,
+        now,
+      );
+    return this.getSkillModule(cleanSlug)!;
+  }
+
+  deleteSkillModule(slug: string): boolean {
+    const res = this.db.prepare("DELETE FROM skill_modules WHERE slug = ?").run(slug);
+    return Number(res.changes) > 0;
+  }
+
+  private mapSkillRow(r: Record<string, unknown>): SkillModuleRecord {
+    let workflows: string[] = ["all"];
+    try {
+      const parsed = JSON.parse(String(r.workflows_json ?? '["all"]'));
+      if (Array.isArray(parsed)) workflows = parsed.map(String);
+    } catch {}
+    return {
+      slug: String(r.slug),
+      title: String(r.title),
+      category: String(r.category) as SkillModuleCategory,
+      tier: (String(r.tier) === "deep" ? "deep" : "core") as SkillModuleTier,
+      workflows,
+      sourceAttribution: String(r.source_attribution ?? ""),
+      summary: String(r.summary ?? ""),
+      contentMd: String(r.content_md ?? ""),
+      priority: Number(r.priority ?? 50),
+      enabled: Number(r.enabled ?? 1) !== 0,
+      isBuiltin: Number(r.is_builtin ?? 0) !== 0,
+      updatedAt: String(r.updated_at ?? ""),
     };
   }
 }

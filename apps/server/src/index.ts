@@ -25,7 +25,8 @@ import { RealtimeHub } from "./hub.js";
 import { RenderQueue } from "./render-queue.js";
 import { createStudioMcpServer } from "./mcp.js";
 import { generateSkillMarkdown } from "./skill-template.js";
-import { generateWorkflowSkillMarkdown, isValidWorkflowId } from "./workflow-skills.js";
+import { compileMergedWorkflowSkill, isValidWorkflowId } from "./workflow-skills.js";
+import type { SkillModuleCategory, SkillModuleTier } from "./skills-seed.js";
 import { SettingsManager, type SettingsTestProviderId } from "./settings.js";
 import {
   RECOMMENDED_EDGE_VOICES,
@@ -225,6 +226,7 @@ async function main() {
 
   app.get("/skills/:workflowFile", async (request, reply) => {
     const { workflowFile } = request.params as { workflowFile: string };
+    const q = request.query as { full?: string };
     const workflowId = workflowFile.replace(/\.md$/i, "");
     if (!isValidWorkflowId(workflowId)) {
       return reply.code(404).send({ error: `未知工作流 Skill: "${workflowId}"` });
@@ -235,12 +237,139 @@ async function main() {
       (request.headers["x-forwarded-host"] as string) || request.headers.host;
     const inferredBase =
       process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+    const compiled = compileMergedWorkflowSkill(
+      store,
+      workflowId,
+      inferredBase,
+      q.full === "1" || q.full === "true",
+    );
     reply
       .type("text/markdown; charset=utf-8")
-      .send(generateWorkflowSkillMarkdown(workflowId, inferredBase));
+      .send(compiled.markdown);
   });
 
   app.get("/api/v1/workflows", async () => ({ workflows: WORKFLOW_CATALOG }));
+
+  // ── Skill Knowledge Base REST API (SQLite CRUD + Real-Time Fusion Preview) ──
+  app.get("/api/v1/skills", async (request) => {
+    const q = request.query as { category?: string; workflowId?: string; q?: string };
+    return {
+      skills: store.listSkillModules({
+        category: q.category,
+        workflowId: q.workflowId,
+        query: q.q,
+      }),
+    };
+  });
+
+  app.get("/api/v1/skills/merged/:workflowId", async (request, reply) => {
+    const { workflowId } = request.params as { workflowId: string };
+    const q = request.query as { full?: string };
+    if (!isValidWorkflowId(workflowId)) {
+      return reply.code(404).send({ error: `未知工作流: "${workflowId}"` });
+    }
+    const proto =
+      (request.headers["x-forwarded-proto"] as string) || request.protocol || "http";
+    const host =
+      (request.headers["x-forwarded-host"] as string) || request.headers.host;
+    const inferredBase =
+      process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+    return compileMergedWorkflowSkill(
+      store,
+      workflowId,
+      inferredBase,
+      q.full === "1" || q.full === "true",
+    );
+  });
+
+  app.get("/api/v1/skills/:slug", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    const mod = store.getSkillModule(slug);
+    if (!mod) return reply.code(404).send({ error: `Skill 模块 "${slug}" 不存在` });
+    return { skill: mod };
+  });
+
+  app.post("/api/v1/skills", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      slug?: string;
+      title?: string;
+      category?: SkillModuleCategory;
+      tier?: SkillModuleTier;
+      workflows?: string[];
+      sourceAttribution?: string;
+      summary?: string;
+      contentMd?: string;
+      priority?: number;
+      enabled?: boolean;
+    };
+    if (!body.title?.trim() || !body.contentMd?.trim()) {
+      return reply.code(400).send({ error: "标题 title 与内容 contentMd 不能为空" });
+    }
+    const slug =
+      body.slug?.trim() ||
+      `custom-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`;
+    try {
+      const skill = store.upsertSkillModule({
+        slug,
+        title: body.title,
+        category: body.category ?? "custom",
+        tier: body.tier ?? "core",
+        workflows: Array.isArray(body.workflows) && body.workflows.length ? body.workflows : ["all"],
+        sourceAttribution: body.sourceAttribution ?? "自定义导入",
+        summary: body.summary ?? "",
+        contentMd: body.contentMd,
+        priority: body.priority ?? 55,
+        enabled: body.enabled !== false,
+        isBuiltin: false,
+      });
+      return reply.code(201).send({ skill });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.put("/api/v1/skills/:slug", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    const existing = store.getSkillModule(slug);
+    if (!existing) return reply.code(404).send({ error: `Skill 模块 "${slug}" 不存在` });
+    const body = (request.body ?? {}) as Partial<{
+      title: string;
+      category: SkillModuleCategory;
+      tier: SkillModuleTier;
+      workflows: string[];
+      sourceAttribution: string;
+      summary: string;
+      contentMd: string;
+      priority: number;
+      enabled: boolean;
+    }>;
+    const skill = store.upsertSkillModule({
+      slug,
+      title: body.title ?? existing.title,
+      category: body.category ?? existing.category,
+      tier: body.tier ?? existing.tier,
+      workflows: body.workflows ?? existing.workflows,
+      sourceAttribution: body.sourceAttribution ?? existing.sourceAttribution,
+      summary: body.summary ?? existing.summary,
+      contentMd: body.contentMd ?? existing.contentMd,
+      priority: body.priority ?? existing.priority,
+      enabled: body.enabled ?? existing.enabled,
+      isBuiltin: existing.isBuiltin,
+    });
+    return { skill };
+  });
+
+  app.delete("/api/v1/skills/:slug", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    const okDeleted = store.deleteSkillModule(slug);
+    if (!okDeleted) return reply.code(404).send({ error: `Skill 模块 "${slug}" 不存在` });
+    return { ok: true };
+  });
+
+  app.post("/api/v1/skills/reset-builtin", async () => {
+    const resetCount = store.seedBuiltinSkillsIfMissing(true);
+    return { ok: true, resetCount, skills: store.listSkillModules() };
+  });
 
   app.get("/api/v1/server-info", async (request) => {
     const proto =

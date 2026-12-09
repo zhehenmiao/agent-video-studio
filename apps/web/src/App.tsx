@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player, type PlayerRef } from "@remotion/player";
 import {
+  BookOpen,
   Bot,
   ChevronLeft,
   ChevronRight,
@@ -44,6 +45,7 @@ import { ConnectAgentModal, ExportAndQaModal, NewProjectModal } from "./componen
 import { SettingsModal } from "./components/SettingsModal";
 import { WorkflowLobbyModal } from "./components/WorkflowLobbyModal";
 import { WorkflowGuideBar } from "./components/WorkflowGuideBar";
+import { SkillLibraryModal } from "./components/SkillLibraryModal";
 
 function formatTimecode(frame: number, fps: number): string {
   const totalSec = Math.floor(frame / fps);
@@ -75,6 +77,7 @@ export const App: React.FC = () => {
   const [showNewModal, setShowNewModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showWorkflowLobby, setShowWorkflowLobby] = useState(false);
+  const [showSkillLibrary, setShowSkillLibrary] = useState(false);
   const [pickingCoords, setPickingCoords] = useState(false);
   const [leftNav, setLeftNav] = useState<{
     tab?: "cards" | "assets" | "tools" | "log";
@@ -529,6 +532,15 @@ export const App: React.FC = () => {
           </button>
 
           <button
+            onClick={() => setShowSkillLibrary(true)}
+            title="打开 SQLite Skill 数据库知识库（编辑模块与预览融合手册）"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22 text-xs font-semibold transition cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Skill 知识库</span>
+          </button>
+
+          <button
             onClick={() => setShowSettingsModal(true)}
             title="设置中心（API 密钥与模型配置）"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
@@ -844,7 +856,19 @@ export const App: React.FC = () => {
               "workflow_switch",
             )
           }
+          onOpenSkillLibrary={() => {
+            setShowWorkflowLobby(false);
+            setShowSkillLibrary(true);
+          }}
           onClose={() => setShowWorkflowLobby(false)}
+        />
+      )}
+
+      {showSkillLibrary && (
+        <SkillLibraryModal
+          initialWorkflowId={project?.workflow?.workflowId ?? "product-promo"}
+          serverInfo={serverInfo}
+          onClose={() => setShowSkillLibrary(false)}
         />
       )}
     </div>

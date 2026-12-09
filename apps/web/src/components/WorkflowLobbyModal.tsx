@@ -29,6 +29,7 @@ interface WorkflowLobbyModalProps {
     height: number;
   }) => Promise<void>;
   onSwitchCurrentWorkflow: (workflowId: WorkflowId, brief?: string) => void;
+  onOpenSkillLibrary?: () => void;
   onClose: () => void;
 }
 
@@ -44,6 +45,7 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
   serverInfo,
   onCreateFromWorkflow,
   onSwitchCurrentWorkflow,
+  onOpenSkillLibrary,
   onClose,
 }) => {
   const [selectedId, setSelectedId] = useState<WorkflowId>(
@@ -214,13 +216,23 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                   本类融合的 GitHub 高星视频 Skill
                 </span>
-                <button
-                  onClick={() => void copyText("skillUrl", fullSkillUrl)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[10px] font-mono cursor-pointer"
-                >
-                  {copiedKey === "skillUrl" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  复制专项 Skill URL
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {onOpenSkillLibrary && (
+                    <button
+                      onClick={onOpenSkillLibrary}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-300 text-[10px] font-semibold cursor-pointer"
+                    >
+                      编辑 / 预览数据库融合手册
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void copyText("skillUrl", fullSkillUrl)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[10px] font-mono cursor-pointer"
+                  >
+                    {copiedKey === "skillUrl" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    复制专项 Skill URL
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {selected.curatedSkills.map((sk) => (

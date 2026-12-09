@@ -428,7 +428,101 @@ export const studioApi = {
     apiFetch<{ task: AiMediaTask }>(
       `/api/v1/ai-media-tasks/${encodeURIComponent(taskId)}?poll=1`,
     ),
+
+  // ── SQLite Skill Knowledge Base ─────────────────────────────────────────
+  listSkills: (params?: { category?: string; workflowId?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.workflowId) qs.set("workflowId", params.workflowId);
+    if (params?.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<{ skills: SkillModuleItem[] }>(`/api/v1/skills${suffix}`);
+  },
+
+  createSkill: (body: {
+    slug?: string;
+    title: string;
+    category: SkillModuleItem["category"];
+    tier: SkillModuleItem["tier"];
+    workflows: string[];
+    sourceAttribution?: string;
+    summary?: string;
+    contentMd: string;
+    priority?: number;
+    enabled?: boolean;
+  }) =>
+    apiFetch<{ skill: SkillModuleItem }>("/api/v1/skills", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updateSkill: (
+    slug: string,
+    patch: Partial<Omit<SkillModuleItem, "slug" | "isBuiltin" | "updatedAt">>,
+  ) =>
+    apiFetch<{ skill: SkillModuleItem }>(`/api/v1/skills/${encodeURIComponent(slug)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+
+  deleteSkill: (slug: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/skills/${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    }),
+
+  resetBuiltinSkills: () =>
+    apiFetch<{ ok: boolean; resetCount: number; skills: SkillModuleItem[] }>(
+      "/api/v1/skills/reset-builtin",
+      { method: "POST" },
+    ),
+
+  getMergedSkill: (workflowId: string, full = false) =>
+    apiFetch<MergedSkillPreview>(
+      `/api/v1/skills/merged/${encodeURIComponent(workflowId)}${full ? "?full=1" : ""}`,
+    ),
 };
+
+export interface SkillModuleItem {
+  slug: string;
+  title: string;
+  category:
+    | "shared-core"
+    | "product-promo"
+    | "talking-head"
+    | "data-story"
+    | "ai-drama"
+    | "model-syntax"
+    | "custom";
+  tier: "core" | "deep";
+  workflows: string[];
+  sourceAttribution: string;
+  summary: string;
+  contentMd: string;
+  priority: number;
+  enabled: boolean;
+  isBuiltin: boolean;
+  updatedAt: string;
+}
+
+export interface MergedSkillPreview {
+  workflowId: string;
+  workflowName: string;
+  markdown: string;
+  coreModules: Array<{
+    slug: string;
+    title: string;
+    category: string;
+    sourceAttribution: string;
+  }>;
+  deepModules: Array<{
+    slug: string;
+    title: string;
+    category: string;
+    summary: string;
+    sourceAttribution: string;
+  }>;
+  charCount: number;
+}
 
 export interface AiMediaTask {
   id: string;

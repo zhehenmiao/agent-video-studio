@@ -11,7 +11,7 @@ import {
   WorkflowIdSchema,
   WorkflowStepStatusSchema,
 } from "@studio/schema";
-import { generateWorkflowSkillMarkdown } from "./workflow-skills.js";
+import { compileMergedWorkflowSkill } from "./workflow-skills.js";
 import type { StudioStore } from "./db.js";
 import type { RealtimeHub } from "./hub.js";
 import type { RenderQueue } from "./render-queue.js";
@@ -91,14 +91,97 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "workflow_get_guide",
-    "Fetch the full specialized Director Skill guide (Markdown + step checklist + recommended cards) for a specific video workflow before starting production.",
-    { workflowId: WorkflowIdSchema },
-    async ({ workflowId }) => {
+    "Fetch the live database-compiled, deduplicated fused Director Skill guide for a specific video workflow (plus an index of deep on-demand modules retrievable via skill_get).",
+    {
+      workflowId: WorkflowIdSchema,
+      includeDeepModules: z.boolean().optional(),
+    },
+    async ({ workflowId, includeDeepModules }) => {
       const def = getWorkflowDefinition(workflowId);
+      const compiled = compileMergedWorkflowSkill(
+        store,
+        workflowId,
+        config.publicBaseUrl,
+        Boolean(includeDeepModules),
+      );
       return ok({
         workflow: def,
-        guideMarkdown: generateWorkflowSkillMarkdown(workflowId, config.publicBaseUrl),
+        coreModules: compiled.coreModules,
+        deepModules: compiled.deepModules,
+        charCount: compiled.charCount,
+        guideMarkdown: compiled.markdown,
       });
+    },
+  );
+
+  // ── SQLite Skill Knowledge Base (Progressive Disclosure for AI) ─────────
+  server.tool(
+    "skill_list",
+    "List all enabled distilled video Skill modules stored in the Studio SQLite database (shared-core rules, vertical playbooks, Seedance/Kling/Veo syntax, aesthetic cases, and user custom skills).",
+    {
+      category: z.string().optional(),
+      workflowId: WorkflowIdSchema.optional(),
+    },
+    async ({ category, workflowId }) => {
+      const skills = store.listSkillModules({
+        category,
+        workflowId,
+        enabledOnly: true,
+      });
+      return ok({
+        count: skills.length,
+        skills: skills.map((s) => ({
+          slug: s.slug,
+          title: s.title,
+          category: s.category,
+          tier: s.tier,
+          workflows: s.workflows,
+          sourceAttribution: s.sourceAttribution,
+          summary: s.summary,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "skill_search",
+    "Full-text search inside the Studio SQLite Skill Knowledge Base (e.g., query 'Seedance', 'Kling 3.0', '反PPT', '30ms', 'LUFS', '安全边距') to pull exact distilled production rules on demand.",
+    {
+      query: z.string().min(1),
+      workflowId: WorkflowIdSchema.optional(),
+    },
+    async ({ query, workflowId }) => {
+      const hits = store.listSkillModules({
+        query,
+        workflowId,
+        enabledOnly: true,
+      });
+      return ok({
+        query,
+        count: hits.length,
+        matches: hits.map((s) => ({
+          slug: s.slug,
+          title: s.title,
+          category: s.category,
+          tier: s.tier,
+          sourceAttribution: s.sourceAttribution,
+          summary: s.summary,
+          contentMd: s.contentMd,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "skill_get",
+    "Retrieve the full distilled Markdown content of a specific Skill module by slug (e.g., 'deep-model-seedance', 'deep-model-kling', 'deep-model-veo', 'deep-shotcraft-cases', 'core-qa-hard-rules').",
+    { slug: z.string().min(1) },
+    async ({ slug }) => {
+      const mod = store.getSkillModule(slug);
+      if (!mod || !mod.enabled) {
+        return fail(new Error(`Skill module "${slug}" not found or disabled.`));
+      }
+      return ok({ skill: mod });
     },
   );
 

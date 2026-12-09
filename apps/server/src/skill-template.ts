@@ -62,6 +62,7 @@ ${cardsTable}
 ## Key MCP Tools
 
 - **Workflows**: \`workflow_list\`, \`workflow_get_guide\`, \`workflow_create_project\`, \`workflow_update_step\`
+- **SQLite Skill Knowledge Base**: \`skill_list\`, \`skill_search\`, \`skill_get\` (progressively pull deduplicated high-star rules, Seedance/Kling/Veo syntax & aesthetic cases)
 - **Projects**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`
 - **Catalog**: \`catalog_list_cards\`, \`catalog_get_card_schema\`
 - **Timeline**: \`track_upsert\`, \`track_update\`, \`track_delete\`, \`clip_add\`, \`clip_update\`, \`clip_delete\`, \`clip_split\`, \`clip_duplicate\`, \`timeline_batch_apply\`, \`captions_set\`, \`markers_set\`
