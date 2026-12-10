@@ -4,8 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Agent 视频导演台 — HyperFrames 智能审片与创作台</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("studio_ui_theme");
+          if (t === "dark") document.documentElement.dataset.theme = "dark";
+          var f = localStorage.getItem("studio_ui_font");
+          if (f === "large") document.documentElement.dataset.font = "large";
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#EAF6FF] text-[#2B3B5E] antialiased selection:bg-[#9FD8FF]/45 selection:text-[#2B3B5E]">
+  <body class="bg-[var(--ba-bg)] text-[var(--ba-text)] antialiased selection:bg-[var(--ba-primary)]/25 selection:text-[var(--ba-text)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

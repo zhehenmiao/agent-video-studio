@@ -8,6 +8,7 @@ import {
   Film,
   LayoutGrid,
   MonitorCheck,
+  Moon,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,8 +17,10 @@ import {
   Redo2,
   Settings,
   Share2,
+  Sun,
   Terminal,
   Trash2,
+  Type,
   Undo2,
   Upload,
   Wifi,
@@ -77,6 +80,38 @@ const DirectorConsoleApp: React.FC = () => {
   const [currentFrame, setCurrentFrame] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
   const [showAssetBox, setShowAssetBox] = useState(true);
+  const [uiTheme, setUiTheme] = useState<"light" | "dark">(() =>
+    typeof window !== "undefined" && localStorage.getItem("studio_ui_theme") === "dark"
+      ? "dark"
+      : "light",
+  );
+  const [uiFont, setUiFont] = useState<"normal" | "large">(() =>
+    typeof window !== "undefined" && localStorage.getItem("studio_ui_font") === "large"
+      ? "large"
+      : "normal",
+  );
+
+  useEffect(() => {
+    if (uiTheme === "dark") {
+      document.documentElement.dataset.theme = "dark";
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    try {
+      localStorage.setItem("studio_ui_theme", uiTheme);
+    } catch {}
+  }, [uiTheme]);
+
+  useEffect(() => {
+    if (uiFont === "large") {
+      document.documentElement.dataset.font = "large";
+    } else {
+      delete document.documentElement.dataset.font;
+    }
+    try {
+      localStorage.setItem("studio_ui_font", uiFont);
+    } catch {}
+  }, [uiFont]);
   const [toast, setToast] = useState<{ text: string; tone: "info" | "agent" | "error" } | null>(
     null,
   );
@@ -455,7 +490,7 @@ const DirectorConsoleApp: React.FC = () => {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col overflow-hidden bg-[#EAF6FF] text-[#2B3B5E]"
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--ba-bg)] text-[var(--ba-text)]"
     >
       <input
         ref={importJsonRef}
@@ -469,34 +504,34 @@ const DirectorConsoleApp: React.FC = () => {
         }}
       />
 
-      {/* ── Top Clean Blue Archive Director Console Bar ─────────────────── */}
-      <header className="h-13 shrink-0 px-3.5 border-b border-[#9FD8FF]/70 bg-white flex items-center justify-between gap-2 ba-shadow-sm z-20">
+      {/* ── Top Clean Eye-Care Blue Archive Director Console Bar ────────── */}
+      <header className="h-14 shrink-0 px-3.5 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] flex items-center justify-between gap-2 ba-shadow-sm z-20">
         <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => setShowAssetBox((v) => !v)}
             title={showAssetBox ? "收起左侧素材箱（大屏审片）" : "展开左侧素材箱"}
-            className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#4FB3FF] hover:text-[#128AFA] transition cursor-pointer shrink-0"
+            className="p-2 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer shrink-0"
           >
             {showAssetBox ? (
-              <PanelLeftClose className="w-3.5 h-3.5" />
+              <PanelLeftClose className="w-4 h-4" />
             ) : (
-              <PanelLeftOpen className="w-3.5 h-3.5" />
+              <PanelLeftOpen className="w-4 h-4" />
             )}
           </button>
 
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#128AFA] to-[#4FB3FF] flex items-center justify-center text-white font-black text-xs shadow-sm shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[var(--ba-primary)] to-[var(--ba-accent)] flex items-center justify-center text-white font-black text-sm shadow-sm shrink-0">
             HF
           </div>
-          <span className="font-bold text-xs tracking-tight text-[#2B3B5E] hidden sm:inline shrink-0">
+          <span className="font-bold text-sm tracking-tight text-[var(--ba-text)] hidden sm:inline shrink-0">
             Agent 视频导演台
           </span>
 
-          <span className="text-[#9FD8FF] font-light">/</span>
+          <span className="text-[var(--ba-border-strong)] font-light">/</span>
 
           <select
             value={project?.id ?? ""}
             onChange={(e) => void loadProject(e.target.value)}
-            className="max-w-44 rounded-lg px-2.5 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-[#2B3B5E] text-xs font-semibold truncate cursor-pointer"
+            className="max-w-48 rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-[var(--ba-text)] text-sm font-semibold truncate cursor-pointer"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -508,7 +543,7 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowNewModal(true)}
             title="新建视频工程"
-            className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#4FB3FF] hover:text-[#128AFA] transition cursor-pointer"
+            className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -519,31 +554,31 @@ const DirectorConsoleApp: React.FC = () => {
               <button
                 onClick={() => setShowProjectMenu((v) => !v)}
                 title="工程管理（重命名 / 克隆 / 导入导出 / 删除）"
-                className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
+                className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
               {showProjectMenu && (
-                <div className="absolute left-0 top-9 z-50 w-44 rounded-xl border border-[#9FD8FF] bg-white ba-shadow-md p-1.5 space-y-0.5 text-xs text-[#2B3B5E]">
+                <div className="absolute left-0 top-9 z-50 w-44 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-1.5 space-y-0.5 text-sm text-[var(--ba-text)]">
                   <button
                     onClick={() => void handleRenameProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
                   >
-                    <Pencil className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                    <Pencil className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     重命名工程
                   </button>
                   <button
                     onClick={() => void handleCloneProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                    <Copy className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     克隆一份副本
                   </button>
                   <button
                     onClick={handleExportJson}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                    <Download className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     导出工程 JSON
                   </button>
                   <button
@@ -551,15 +586,15 @@ const DirectorConsoleApp: React.FC = () => {
                       setShowProjectMenu(false);
                       importJsonRef.current?.click();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                    <Upload className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     导入工程 JSON
                   </button>
-                  <div className="my-1 border-t border-[#9FD8FF]/50" />
+                  <div className="my-1 border-t border-[var(--ba-border)]" />
                   <button
                     onClick={() => void handleDeleteProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#FFF1F5] text-[#D6557A] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] text-left cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     删除当前工程
@@ -570,7 +605,7 @@ const DirectorConsoleApp: React.FC = () => {
           )}
 
           {project && (
-            <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-md bg-[#EAF6FF] border border-[#9FD8FF]/60 font-mono text-[10px] text-[#62789B] tabular-nums">
+            <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--ba-soft)] border border-[var(--ba-border)] font-mono text-xs text-[var(--ba-muted)] tabular-nums">
               {project.meta.width}×{project.meta.height} · v{project.version}
             </span>
           )}
@@ -580,13 +615,13 @@ const DirectorConsoleApp: React.FC = () => {
           {/* Live WS Sync + Local 4K Worker Status Pill */}
           <div
             title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
-            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border ${
+            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border ${
               wsConnected
-                ? "bg-[#EAF6FF] text-[#128AFA] border-[#9FD8FF]"
-                : "bg-[#FFF9E3] text-[#9C6C00] border-[#FFC93F]"
+                ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)]"
+                : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border-[var(--ba-yellow-border)]"
             }`}
           >
-            {wsConnected ? <Wifi className="w-3 h-3 text-[#4FB3FF]" /> : <WifiOff className="w-3 h-3" />}
+            {wsConnected ? <Wifi className="w-3 h-3 text-[var(--ba-icon)]" /> : <WifiOff className="w-3 h-3" />}
             {wsConnected ? "同步" : "重连"}
           </div>
 
@@ -598,10 +633,10 @@ const DirectorConsoleApp: React.FC = () => {
                   ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
                   : "本机 4K Worker 离线，点击查看导出与启动命令"
               }
-              className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+              className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
                 workerOnline
-                  ? "bg-[#EAF6FF] text-[#128AFA] border-[#9FD8FF] hover:bg-[#DFF1FF]"
-                  : "bg-[#FFF9E3] text-[#9C6C00] border-[#FFC93F] hover:bg-[#FFF2C2]"
+                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)] hover:bg-[var(--ba-soft-hover)]"
+                  : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border-[var(--ba-yellow-border)] hover:bg-[var(--ba-yellow-hover)]"
               }`}
             >
               <MonitorCheck className="w-3 h-3" />
@@ -609,19 +644,46 @@ const DirectorConsoleApp: React.FC = () => {
             </button>
           )}
 
+          {/* Eye-Care Font Scale & Light/Dark Theme Switcher */}
+          <div className="flex items-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden">
+            <button
+              onClick={() => setUiFont((f) => (f === "normal" ? "large" : "normal"))}
+              title={uiFont === "large" ? "当前：大字模式（点击恢复标准字号）" : "切换大字模式（高分屏更清晰）"}
+              className={`px-2 py-1.5 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                uiFont === "large"
+                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                  : "hover:bg-[var(--ba-soft)] text-[var(--ba-text)]"
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>{uiFont === "large" ? "大字" : "A+"}</span>
+            </button>
+            <button
+              onClick={() => setUiTheme((t) => (t === "light" ? "dark" : "light"))}
+              title={uiTheme === "dark" ? "切换回护眼柔光浅蓝" : "切换到深空护眼暗色模式"}
+              className="p-1.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
+            >
+              {uiTheme === "dark" ? (
+                <Sun className="w-4 h-4 text-[var(--ba-yellow-text)]" />
+              ) : (
+                <Moon className="w-4 h-4 text-[var(--ba-icon)]" />
+              )}
+            </button>
+          </div>
+
           {/* Undo / Redo */}
-          <div className="flex items-center rounded-lg border border-[#9FD8FF]/70 bg-white overflow-hidden">
+          <div className="flex items-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] overflow-hidden">
             <button
               onClick={() => void handleUndo()}
               title="撤销 (Ctrl+Z)"
-              className="p-1.5 hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
+              className="p-1.5 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => void handleRedo()}
               title="重做 (Ctrl+Shift+Z)"
-              className="p-1.5 border-l border-[#9FD8FF]/60 hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
+              className="p-1.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -631,9 +693,9 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowWorkflowLobby(true)}
             title="6 大视频工作流大厅"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
           >
-            <Clapperboard className="w-3.5 h-3.5 text-[#4FB3FF]" />
+            <Clapperboard className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
             <span className="hidden sm:inline">工作流</span>
           </button>
 
@@ -641,9 +703,9 @@ const DirectorConsoleApp: React.FC = () => {
             <button
               onClick={() => setShowTemplateLibrary(true)}
               title="视频模板库（中文精选 + 官方 450+ GitHub 开源库 + 我的模板）"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
             >
-              <LayoutGrid className="w-3.5 h-3.5 text-[#4FB3FF]" />
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
               <span className="hidden sm:inline">模板库</span>
             </button>
           )}
@@ -651,27 +713,27 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowSkillLibrary(true)}
             title="SQLite Skill 数据库知识库"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
           >
-            <BookOpen className="w-3.5 h-3.5 text-[#4FB3FF]" />
+            <BookOpen className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
             <span className="hidden lg:inline">Skill 库</span>
           </button>
 
           <button
             onClick={() => setShowSettingsModal(true)}
             title="设置中心（API 密钥与大模型）"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-medium transition cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5 text-[#4FB3FF]" />
+            <Settings className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
             <span className="hidden md:inline">设置</span>
           </button>
 
           <button
             onClick={() => setShowConnectModal(true)}
             title="接入外部 Agent MCP"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-medium transition cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5 text-[#4FB3FF]" />
+            <Terminal className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
             <span className="hidden lg:inline">MCP</span>
           </button>
 
@@ -679,9 +741,9 @@ const DirectorConsoleApp: React.FC = () => {
             <button
               onClick={() => setShowShareModal(true)}
               title="生成免登录客户审片分享链接"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5 text-[#4FB3FF]" />
+              <Share2 className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
               <span className="hidden md:inline">分享审片</span>
             </button>
           )}
@@ -690,16 +752,16 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowAiDirector((v) => !v)}
             title="展开 / 收起右侧 MomoTalk 风格 AI 现场副导与外部 Agent 交接任务板"
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer relative ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-sm font-semibold transition cursor-pointer relative ${
               showAiDirector
-                ? "border-[#FF8FAB] bg-[#FFF1F5] text-[#2B3B5E] shadow-xs"
-                : "border-[#9FD8FF]/80 bg-white hover:bg-[#FFF1F5] hover:border-[#FF8FAB]/70 text-[#2B3B5E]"
+                ? "border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] text-[var(--ba-text)] shadow-xs"
+                : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-pink-bg)] hover:border-[var(--ba-pink-border)] text-[var(--ba-text)]"
             }`}
           >
-            <Bot className="w-3.5 h-3.5 text-[#FF8FAB]" />
+            <Bot className="w-3.5 h-3.5 text-[var(--ba-pink-text)]" />
             <span className="hidden sm:inline">AI 副导</span>
             {pendingHandoffCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#FF8FAB] text-white text-[9px] font-extrabold leading-tight">
+              <span className="px-1.5 py-0.2 rounded-full bg-[var(--ba-pink-solid)] text-white text-xs font-extrabold leading-tight">
                 {pendingHandoffCount}
               </span>
             )}
@@ -708,7 +770,7 @@ const DirectorConsoleApp: React.FC = () => {
           {/* THE Single Saturated Primary Blue CTA (#128AFA) */}
           <button
             onClick={() => setShowExportModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-sm font-bold shadow-sm transition cursor-pointer"
           >
             <Film className="w-3.5 h-3.5" />
             导出 MP4
@@ -718,19 +780,19 @@ const DirectorConsoleApp: React.FC = () => {
 
       {/* ── Main 3-Column Director Review Console Body ─────────────────── */}
       {!project ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-[#62789B] ba-stage-bg">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[0.9375rem] text-[var(--ba-muted)] ba-stage-bg">
           {authNeeded ? (
-            <div className="bg-white border border-[#9FD8FF] rounded-2xl p-6 text-center space-y-3 ba-shadow-md">
-              <div className="text-[#2B3B5E] font-semibold">当前服务器已开启访问鉴权，请先输入 API 令牌。</div>
+            <div className="bg-[var(--ba-panel)] border border-[var(--ba-border)] rounded-2xl p-6 text-center space-y-3 ba-shadow-md">
+              <div className="text-[var(--ba-text)] font-semibold">当前服务器已开启访问鉴权，请先输入 API 令牌。</div>
               <button
                 onClick={() => setShowConnectModal(true)}
-                className="px-4 py-2 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold cursor-pointer shadow-sm"
+                className="px-4 py-2 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-sm font-bold cursor-pointer shadow-sm"
               >
                 输入 API 令牌
               </button>
             </div>
           ) : (
-            <div className="bg-white/85 border border-[#9FD8FF]/70 px-5 py-3 rounded-xl text-[#2B3B5E] font-medium ba-shadow-sm">
+            <div className="bg-[var(--ba-elevated)]/90 border border-[var(--ba-border)] px-5 py-3 rounded-xl text-[var(--ba-text)] font-medium ba-shadow-sm">
               正在加载 HyperFrames 导演审片台...
             </div>
           )}
@@ -810,15 +872,15 @@ const DirectorConsoleApp: React.FC = () => {
 
           {toast && (
             <div
-              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl border text-xs font-semibold ba-shadow-md flex items-center gap-2 ${
+              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl border text-sm font-semibold ba-shadow-md flex items-center gap-2 ${
                 toast.tone === "agent"
-                  ? "bg-white border-[#FF8FAB] text-[#2B3B5E]"
+                  ? "bg-[var(--ba-panel)] border-[var(--ba-pink-border)] text-[var(--ba-text)]"
                   : toast.tone === "error"
-                    ? "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
-                    : "bg-white border-[#9FD8FF] text-[#2B3B5E]"
+                    ? "bg-[var(--ba-pink-bg)] border-[var(--ba-pink-border)] text-[var(--ba-pink-text)]"
+                    : "bg-[var(--ba-panel)] border-[var(--ba-border)] text-[var(--ba-text)]"
               }`}
             >
-              {toast.tone === "agent" && <Bot className="w-3.5 h-3.5 text-[#FF8FAB]" />}
+              {toast.tone === "agent" && <Bot className="w-3.5 h-3.5 text-[var(--ba-pink-text)]" />}
               {toast.text}
             </div>
           )}

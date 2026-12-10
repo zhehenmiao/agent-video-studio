@@ -289,30 +289,30 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
         {events.map((ev) => (
           <div
             key={ev.id}
-            className={`px-2.5 py-1.5 rounded-lg border text-[10px] space-y-0.5 ${
+            className={`px-2.5 py-1.5 rounded-lg border text-xs space-y-0.5 ${
               ev.status === "error"
-                ? "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
+                ? "bg-[var(--ba-pink-bg)] border-[var(--ba-pink-border)] text-[var(--ba-pink-text)]"
                 : ev.status === "done"
-                  ? "bg-[#F4FAFF] border-[#9FD8FF] text-[#2B3B5E]"
-                  : "bg-[#FFF9E3] border-[#FFC93F] text-[#9C6C00]"
+                  ? "bg-[var(--ba-panel-2)] border-[var(--ba-border)] text-[var(--ba-text)]"
+                  : "bg-[var(--ba-yellow-bg)] border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)]"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 font-semibold">
                 {ev.status === "running" ? (
-                  <Loader2 className="w-3 h-3 animate-spin text-[#128AFA]" />
+                  <Loader2 className="w-3 h-3 animate-spin text-[var(--ba-blue-text)]" />
                 ) : ev.status === "done" ? (
-                  <CheckCircle2 className="w-3 h-3 text-[#128AFA]" />
+                  <CheckCircle2 className="w-3 h-3 text-[var(--ba-blue-text)]" />
                 ) : (
-                  <XCircle className="w-3 h-3 text-[#D6557A]" />
+                  <XCircle className="w-3 h-3 text-[var(--ba-pink-text)]" />
                 )}
-                <Wrench className="w-2.5 h-2.5 text-[#4FB3FF]" />
+                <Wrench className="w-2.5 h-2.5 text-[var(--ba-icon)]" />
                 {TOOL_CN[ev.toolName] ?? ev.toolName}
               </span>
-              <span className="font-mono text-[#62789B]">{ev.toolName}</span>
+              <span className="font-mono text-[var(--ba-muted)]">{ev.toolName}</span>
             </div>
             {ev.resultPreview && (
-              <div className="font-mono text-[#62789B] truncate">{ev.resultPreview}</div>
+              <div className="font-mono text-[var(--ba-muted)] truncate">{ev.resultPreview}</div>
             )}
           </div>
         ))}
@@ -321,21 +321,21 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   };
 
   return (
-    <aside className="w-88 shrink-0 border-l border-[#9FD8FF]/70 bg-white flex flex-col overflow-hidden text-[#2B3B5E]">
+    <aside className="w-96 shrink-0 border-l border-[var(--ba-border)] bg-[var(--ba-panel)] flex flex-col overflow-hidden text-[var(--ba-text)]">
       {/* MomoTalk-style Peach-Pink Header Bar */}
-      <div className="px-3.5 py-2.5 border-b border-[#FF8FAB]/45 bg-[#FFF1F5] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3.5 py-2.5 border-b border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-xl bg-[#FF8FAB] flex items-center justify-center text-white shadow-xs shrink-0">
+          <div className="w-7 h-7 rounded-xl bg-[var(--ba-pink-solid)] flex items-center justify-center text-white shadow-xs shrink-0">
             <Bot className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold truncate flex items-center gap-1.5 text-[#2B3B5E]">
+            <div className="text-sm font-bold truncate flex items-center gap-1.5 text-[var(--ba-text)]">
               AI 现场副导
-              <span className="px-1.5 py-0.2 rounded-full bg-white border border-[#FF8FAB]/60 text-[#D6557A] text-[9px] font-bold">
+              <span className="px-1.5 py-0.2 rounded-full bg-[var(--ba-panel)] border border-[var(--ba-pink-border)] text-[var(--ba-pink-text)] text-xs font-bold">
                 MomoTalk 协作
               </span>
             </div>
-            <div className="text-[10px] text-[#62789B] truncate font-mono">
+            <div className="text-xs text-[var(--ba-muted)] truncate font-mono">
               {configured
                 ? `副导大脑: ${modelName || "已配置"} · 微调/备料/派单`
                 : "可配置副导 Key 或直接用交接板派单"}
@@ -346,21 +346,21 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
           <button
             onClick={onOpenSettings}
             title="配置副导大脑模型与思考强度"
-            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer transition"
+            className="p-1 rounded-lg hover:bg-[var(--ba-elevated)]/85 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer transition"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => void handleClear()}
             title="清空副导聊天记录"
-            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#D6557A] cursor-pointer transition"
+            className="p-1 rounded-lg hover:bg-[var(--ba-elevated)]/85 text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] cursor-pointer transition"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onClose}
             title="收起副导协作面板"
-            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer transition"
+            className="p-1 rounded-lg hover:bg-[var(--ba-elevated)]/85 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer transition"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -368,13 +368,13 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
       </div>
 
       {/* 2-Tab Switcher */}
-      <div className="grid grid-cols-2 border-b border-[#9FD8FF]/70 bg-white text-[11px] font-bold shrink-0">
+      <div className="grid grid-cols-2 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] text-[0.8125rem] font-bold shrink-0">
         <button
           onClick={() => setSubTab("copilot")}
           className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
             subTab === "copilot"
-              ? "border-[#FF8FAB] text-[#D6557A] bg-[#FFF1F5]/55"
-              : "border-transparent text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+              ? "border-[var(--ba-pink-border)] text-[var(--ba-pink-text)] bg-[var(--ba-pink-bg)]/80"
+              : "border-transparent text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
           }`}
         >
           <MessageSquare className="w-3.5 h-3.5" />
@@ -384,14 +384,14 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
           onClick={() => setSubTab("handoff")}
           className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
             subTab === "handoff"
-              ? "border-[#128AFA] text-[#128AFA] bg-[#EAF6FF]/65"
-              : "border-transparent text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+              ? "border-[var(--ba-primary)] text-[var(--ba-blue-text)] bg-[var(--ba-soft)]/85"
+              : "border-transparent text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
           }`}
         >
           <ClipboardList className="w-3.5 h-3.5" />
           交接任务板
           {openTasks.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-[#FF8FAB] text-white text-[9px] font-extrabold">
+            <span className="px-1.5 py-0.2 rounded-full bg-[var(--ba-pink-solid)] text-white text-xs font-extrabold">
               {openTasks.length}
             </span>
           )}
@@ -402,21 +402,21 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
       {subTab === "copilot" && (
         <>
           {!configured && (
-            <div className="m-3 p-3 rounded-xl border border-[#FFC93F] bg-[#FFF9E3] text-xs space-y-2 shrink-0">
-              <div className="font-bold text-[#9C6C00]">外部 Agent 主力 + 网页现场副导</div>
-              <p className="text-[11px] text-[#62789B] leading-snug">
+            <div className="m-3 p-3 rounded-xl border border-[var(--ba-yellow-border)] bg-[var(--ba-yellow-bg)] text-sm space-y-2 shrink-0">
+              <div className="font-bold text-[var(--ba-yellow-text)]">外部 Agent 主力 + 网页现场副导</div>
+              <p className="text-[0.8125rem] text-[var(--ba-muted)] leading-snug">
                 你可以直接切到「交接任务板」给外部 MCP Agent 派单，或配一个轻量大脑 Key（如 DeepSeek / GPT）让副导在网页里帮你备料、挑模板、秒改小细节！
               </p>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   onClick={onOpenSettings}
-                  className="py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] cursor-pointer"
+                  className="py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] cursor-pointer"
                 >
                   配置副导 Key
                 </button>
                 <button
                   onClick={onOpenConnectMcp}
-                  className="py-1.5 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] font-semibold text-[11px] cursor-pointer"
+                  className="py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-semibold text-[0.8125rem] cursor-pointer"
                 >
                   接入外部 MCP
                 </button>
@@ -424,30 +424,30 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs bg-[#F4FAFF]">
+          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-sm bg-[var(--ba-panel-2)]">
             {messages.length === 0 && !running && (
               <div className="space-y-3 py-1">
-                <div className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white space-y-2 ba-shadow-sm">
-                  <div className="font-bold flex items-center gap-1.5 text-[#2B3B5E]">
-                    <Code2 className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2 ba-shadow-sm">
+                  <div className="font-bold flex items-center gap-1.5 text-[var(--ba-text)]">
+                    <Code2 className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     外部主力 Agent 的现场协作者（{wf.shortName}）
                   </div>
-                  <p className="text-[11px] text-[#62789B] leading-relaxed">
-                    <strong className="text-[#2B3B5E]">轻活我秒改</strong>：改字换色、填模板变量、去气口、提鼓点、2× 网页抓图；
+                  <p className="text-[0.8125rem] text-[var(--ba-muted)] leading-relaxed">
+                    <strong className="text-[var(--ba-text)]">轻活我秒改</strong>：改字换色、填模板变量、去气口、提鼓点、2× 网页抓图；
                     <br />
-                    <strong className="text-[#2B3B5E]">重活我派单</strong>：审片挑刺、整理客户意见与模板源码写入「交接任务板」，外部 Agent 连 MCP 一键认领！
+                    <strong className="text-[var(--ba-text)]">重活我派单</strong>：审片挑刺、整理客户意见与模板源码写入「交接任务板」，外部 Agent 连 MCP 一键认领！
                   </p>
                   <button
                     onClick={onOpenTemplates}
-                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] text-[10px] font-bold cursor-pointer transition"
+                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] text-xs font-bold cursor-pointer transition"
                   >
-                    <Sparkles className="w-3 h-3 text-[#4FB3FF]" />
+                    <Sparkles className="w-3 h-3 text-[var(--ba-icon)]" />
                     去模板库挑套模板（含官方 450+ 开源库）
                   </button>
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-[#62789B] font-semibold px-0.5">
+                  <div className="text-xs text-[var(--ba-muted)] font-semibold px-0.5">
                     副导高频协作指令：
                   </div>
                   {QUICK_PROMPTS.map((q) => (
@@ -455,9 +455,9 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                       key={q}
                       disabled={!configured || running}
                       onClick={() => void handleSend(q)}
-                      className="w-full text-left p-2.5 rounded-xl border border-[#9FD8FF]/70 bg-white hover:border-[#FF8FAB] hover:bg-[#FFF1F5]/55 text-[#2B3B5E] text-[11px] leading-snug transition cursor-pointer disabled:opacity-45"
+                      className="w-full text-left p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:border-[var(--ba-pink-border)] hover:bg-[var(--ba-pink-bg)]/80 text-[var(--ba-text)] text-[0.8125rem] leading-snug transition cursor-pointer disabled:opacity-45"
                     >
-                      <Sparkles className="w-3 h-3 inline mr-1.5 text-[#FF8FAB]" />
+                      <Sparkles className="w-3 h-3 inline mr-1.5 text-[var(--ba-pink-text)]" />
                       {q}
                     </button>
                   ))}
@@ -471,10 +471,10 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                 className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
               >
                 <div
-                  className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                  className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
                     m.role === "user"
-                      ? "bg-[#128AFA] text-white rounded-br-sm shadow-xs"
-                      : "bg-white border border-[#9FD8FF]/80 text-[#2B3B5E] rounded-bl-sm ba-shadow-sm"
+                      ? "bg-[var(--ba-primary)] text-white rounded-br-sm shadow-xs"
+                      : "bg-[var(--ba-panel)] border border-[var(--ba-border)] text-[var(--ba-text)] rounded-bl-sm ba-shadow-sm"
                   }`}
                 >
                   {m.role === "assistant" && renderToolBadges(m.toolEvents)}
@@ -484,9 +484,9 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             ))}
 
             {running && (
-              <div className="rounded-2xl p-3 border border-[#FF8FAB]/70 bg-white ba-shadow-sm space-y-1.5">
-                <div className="flex items-center gap-2 text-[#D6557A] text-[11px] font-semibold">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#FF8FAB]" />
+              <div className="rounded-2xl p-3 border border-[var(--ba-pink-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-1.5">
+                <div className="flex items-center gap-2 text-[var(--ba-pink-text)] text-[0.8125rem] font-semibold">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[var(--ba-pink-text)]" />
                   <span>{liveStatus || "现场副导正在执行..."}</span>
                 </div>
                 {renderToolBadges(liveTools)}
@@ -494,14 +494,14 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             )}
 
             {errMsg && (
-              <div className="p-2.5 rounded-xl bg-[#FFF1F5] border border-[#FF8FAB] text-[#B8325A] text-[11px]">
+              <div className="p-2.5 rounded-xl bg-[var(--ba-pink-bg)] border border-[var(--ba-pink-border)] text-[var(--ba-pink-text)] text-[0.8125rem]">
                 {errMsg}
               </div>
             )}
             <div ref={bottomRef} />
           </div>
 
-          <div className="p-2.5 border-t border-[#9FD8FF]/70 bg-white space-y-1.5 shrink-0">
+          <div className="p-2.5 border-t border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-1.5 shrink-0">
             <div className="flex gap-1.5 items-end">
               <textarea
                 rows={2}
@@ -514,12 +514,12 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                   }
                 }}
                 placeholder="小修直接改，大改说“整理派单给外部 Agent”（Enter 发送）..."
-                className="flex-1 rounded-xl px-2.5 py-2 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E] placeholder:text-[#62789B]/75 resize-none"
+                className="flex-1 rounded-xl px-2.5 py-2 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm text-[var(--ba-text)] placeholder:text-[var(--ba-muted)]/80 resize-none"
               />
               <button
                 disabled={running || !input.trim()}
                 onClick={() => void handleSend()}
-                className="p-2.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white cursor-pointer disabled:opacity-40 transition shadow-xs"
+                className="p-2.5 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white cursor-pointer disabled:opacity-40 transition shadow-xs"
                 title="发送给 AI 现场副导"
               >
                 {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -531,31 +531,31 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
 
       {/* ── Tab B: Shared External Agent Handoff Board ─────────────────── */}
       {subTab === "handoff" && (
-        <div className="flex-1 flex flex-col overflow-hidden text-xs bg-[#F4FAFF]">
-          <div className="p-3 border-b border-[#9FD8FF]/70 bg-white space-y-2 shrink-0">
+        <div className="flex-1 flex flex-col overflow-hidden text-sm bg-[var(--ba-panel-2)]">
+          <div className="p-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2 shrink-0">
             <button
               onClick={() => void handleCopyExternalAgentPrompt()}
-              className="w-full py-2 px-3 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition"
+              className="w-full py-2 px-3 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition"
             >
               {copiedHandoff ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               一键复制外部 Agent 接单指令（{openTasks.length} 项待办）
             </button>
-            <p className="text-[10px] text-[#62789B] leading-snug">
+            <p className="text-xs text-[var(--ba-muted)] leading-snug">
               粘贴给 Claude Code / Antigravity / Cursor 后，它会自动调{" "}
-              <code className="px-1 rounded bg-[#EAF6FF] text-[#128AFA] font-semibold">
+              <code className="px-1 rounded bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-semibold">
                 handoff_list_tasks
               </code>{" "}
               拉取全部任务、参考模板与坐标并实时勾掉完成项。
             </p>
           </div>
 
-          <div className="p-3 border-b border-[#9FD8FF]/70 bg-white space-y-1.5 shrink-0">
+          <div className="p-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-1.5 shrink-0">
             <input
               type="text"
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
               placeholder="新增给外部 Agent 的任务标题..."
-              className="w-full rounded-lg px-2.5 py-1.5 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E]"
+              className="w-full rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm text-[var(--ba-text)]"
             />
             <div className="flex gap-1.5">
               <input
@@ -566,12 +566,12 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                   if (e.key === "Enter") void handleCreateManualTask();
                 }}
                 placeholder="具体要求（如第 4 秒换成 3D 卡片墙）..."
-                className="flex-1 rounded-lg px-2.5 py-1.5 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E]"
+                className="flex-1 rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm text-[var(--ba-text)]"
               />
               <button
                 disabled={addingTask || (!newTaskTitle.trim() && !newTaskDesc.trim())}
                 onClick={() => void handleCreateManualTask()}
-                className="px-2.5 py-1.5 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] font-bold text-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] font-bold text-sm inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
               >
                 {addingTask ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -585,9 +585,9 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
 
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {handoffTasks.length === 0 ? (
-              <div className="py-10 text-center space-y-2 text-[#62789B] text-[11px]">
-                <ClipboardList className="w-7 h-7 mx-auto text-[#9FD8FF]" />
-                <div className="font-semibold text-[#2B3B5E]">交接任务板目前是空的</div>
+              <div className="py-10 text-center space-y-2 text-[var(--ba-muted)] text-[0.8125rem]">
+                <ClipboardList className="w-7 h-7 mx-auto text-[var(--ba-border-strong)]" />
+                <div className="font-semibold text-[var(--ba-text)]">交接任务板目前是空的</div>
                 <div>可在画布「指哪改哪」、模板库或「现场副导」里一键派单给外部 Agent。</div>
               </div>
             ) : (
@@ -597,12 +597,12 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                 return (
                   <div
                     key={t.id}
-                    className={`p-3 rounded-xl border bg-white space-y-1.5 transition ba-shadow-sm ${
+                    className={`p-3 rounded-xl border bg-[var(--ba-panel)] space-y-1.5 transition ba-shadow-sm ${
                       isDone
-                        ? "opacity-60 border-[#9FD8FF]/50"
+                        ? "opacity-60 border-[var(--ba-border)]"
                         : isWorking
-                          ? "border-[#128AFA]"
-                          : "border-[#9FD8FF]/85"
+                          ? "border-[var(--ba-primary)]"
+                          : "border-[var(--ba-border)]"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -614,15 +614,15 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                         <CheckCircle2
                           className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
                             isDone
-                              ? "text-[#128AFA]"
+                              ? "text-[var(--ba-blue-text)]"
                               : isWorking
-                                ? "text-[#4FB3FF]"
-                                : "text-[#9FD8FF] hover:text-[#128AFA]"
+                                ? "text-[var(--ba-icon)]"
+                                : "text-[var(--ba-border-strong)] hover:text-[var(--ba-blue-text)]"
                           }`}
                         />
                         <span
-                          className={`font-bold text-[11px] leading-snug text-[#2B3B5E] ${
-                            isDone ? "line-through text-[#62789B]" : ""
+                          className={`font-bold text-[0.8125rem] leading-snug text-[var(--ba-text)] ${
+                            isDone ? "line-through text-[var(--ba-muted)]" : ""
                           }`}
                         >
                           {t.title}
@@ -630,23 +630,23 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                       </button>
                       <button
                         onClick={() => void handleDeleteTask(t.id)}
-                        className="p-0.5 text-[#62789B] hover:text-[#D6557A] cursor-pointer shrink-0"
+                        className="p-0.5 text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] cursor-pointer shrink-0"
                         title="删除任务"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
 
-                    <p className="text-[11px] text-[#62789B] whitespace-pre-wrap leading-relaxed pl-5">
+                    <p className="text-[0.8125rem] text-[var(--ba-muted)] whitespace-pre-wrap leading-relaxed pl-5">
                       {t.instruction}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-1 pl-5 text-[9px] font-mono">
+                    <div className="flex flex-wrap items-center gap-1 pl-5 text-xs font-mono">
                       <span
                         className={`px-1.5 py-0.5 rounded-full font-semibold ${
                           t.createdBy === "copilot"
-                            ? "bg-[#FFF1F5] text-[#D6557A] border border-[#FF8FAB]/60"
-                            : "bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF]"
+                            ? "bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] border border-[var(--ba-pink-border)]"
+                            : "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border border-[var(--ba-border)]"
                         }`}
                       >
                         {t.createdBy === "copilot"
@@ -656,19 +656,19 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                             : "手动派单"}
                       </span>
                       {isWorking && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#EAF6FF] text-[#128AFA] border border-[#4FB3FF] font-semibold">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border border-[var(--ba-border-strong)] font-semibold">
                           外部 Agent 处理中
                         </span>
                       )}
                       {t.templateSlug && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#FFF9E3] text-[#9C6C00] border border-[#FFC93F]">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border border-[var(--ba-yellow-border)]">
                           模板: {t.templateSlug}
                         </span>
                       )}
                       {t.timeSec !== null && (
                         <button
                           onClick={() => onJumpToSec?.(t.timeSec!)}
-                          className="px-1.5 py-0.5 rounded-full bg-[#F4FAFF] hover:bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] font-semibold cursor-pointer"
+                          className="px-1.5 py-0.5 rounded-full bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] font-semibold cursor-pointer"
                         >
                           @{t.timeSec}s
                           {t.xPercent !== null && t.yPercent !== null
@@ -679,8 +679,8 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                     </div>
 
                     {t.resolutionNote && (
-                      <div className="ml-5 px-2.5 py-1.5 rounded-lg bg-[#EAF6FF] border border-[#9FD8FF] text-[#2B3B5E] text-[10px]">
-                        <span className="font-bold text-[#128AFA]">外部 Agent 交付说明：</span>
+                      <div className="ml-5 px-2.5 py-1.5 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-text)] text-xs">
+                        <span className="font-bold text-[var(--ba-blue-text)]">外部 Agent 交付说明：</span>
                         {t.resolutionNote}
                       </div>
                     )}

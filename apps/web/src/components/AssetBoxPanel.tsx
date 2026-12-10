@@ -69,9 +69,9 @@ interface AssetBoxPanelProps {
 }
 
 const KIND_LABELS: Record<AudioTrackItem["kind"], { text: string; color: string }> = {
-  voice: { text: "口播配音", color: "text-[#128AFA] bg-[#EAF6FF] border-[#9FD8FF]" },
-  bgm: { text: "背景音乐", color: "text-[#9C6C00] bg-[#FFF9E3] border-[#FFC93F]" },
-  sfx: { text: "转场音效", color: "text-[#D6557A] bg-[#FFF1F5] border-[#FF8FAB]/70" },
+  voice: { text: "口播配音", color: "text-[var(--ba-blue-text)] bg-[var(--ba-soft)] border-[var(--ba-border)]" },
+  bgm: { text: "背景音乐", color: "text-[var(--ba-yellow-text)] bg-[var(--ba-yellow-bg)] border-[var(--ba-yellow-border)]" },
+  sfx: { text: "转场音效", color: "text-[var(--ba-pink-text)] bg-[var(--ba-pink-bg)] border-[var(--ba-pink-border)]" },
 };
 
 export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
@@ -249,9 +249,9 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   };
 
   return (
-    <aside className="w-76 shrink-0 border-r border-[#9FD8FF]/70 bg-white flex flex-col overflow-hidden text-[#2B3B5E]">
+    <aside className="w-80 shrink-0 border-r border-[var(--ba-border)] bg-[var(--ba-panel)] flex flex-col overflow-hidden text-[var(--ba-text)]">
       {/* Tabs */}
-      <div className="grid grid-cols-3 border-b border-[#9FD8FF]/70 bg-white text-[11px] font-bold shrink-0">
+      <div className="grid grid-cols-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] text-[0.8125rem] font-bold shrink-0">
         {[
           { id: "assets" as const, label: "素材箱", icon: FolderUp },
           { id: "tools" as const, label: "AI 工具", icon: Sparkles },
@@ -265,14 +265,14 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
               onClick={() => setTab(item.id)}
               className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer relative ${
                 active
-                  ? "border-[#128AFA] text-[#128AFA] bg-[#EAF6FF]/65"
-                  : "border-transparent text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                  ? "border-[var(--ba-primary)] text-[var(--ba-blue-text)] bg-[var(--ba-soft)]/85"
+                  : "border-transparent text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
               {item.label}
               {item.badge ? (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#FFC93F] text-[#2B3B5E] text-[9px] font-extrabold">
+                <span className="px-1.5 py-0.2 rounded-full bg-[var(--ba-yellow-solid)] text-[#142138] text-xs font-extrabold">
                   {item.badge}
                 </span>
               ) : null}
@@ -283,24 +283,24 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 
       {/* Tab 1: Asset Box, Hypit Template Variables & Independent FFmpeg Audio Tracks */}
       {tab === "assets" && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs bg-[#F4FAFF]">
+        <div className="flex-1 overflow-y-auto p-3 space-y-4 text-sm bg-[var(--ba-panel-2)]">
           {templateVars.length > 0 && (
-            <div className="p-3 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-sm space-y-2.5">
+            <div className="p-3 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2.5">
               <div className="flex items-center justify-between">
-                <div className="font-bold text-[11px] text-[#2B3B5E] flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                <div className="font-bold text-[0.8125rem] text-[var(--ba-text)] flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                   模板变量 · 一键换词出变体
                 </div>
-                <span className="text-[9px] font-mono text-[#62789B]">
+                <span className="text-xs font-mono text-[var(--ba-muted)]">
                   {templateVars.length} 槽位
                 </span>
               </div>
               <div className="space-y-2">
                 {templateVars.map((v) => (
                   <div key={v.key} className="space-y-0.5">
-                    <label className="text-[10px] text-[#62789B] flex items-center justify-between font-medium">
+                    <label className="text-xs text-[var(--ba-muted)] flex items-center justify-between font-medium">
                       <span>{v.label}</span>
-                      <span className="font-mono text-[#4FB3FF]">{`{{${v.key}}}`}</span>
+                      <span className="font-mono text-[var(--ba-icon)]">{`{{${v.key}}}`}</span>
                     </label>
                     {v.type === "color" ? (
                       <div className="flex items-center gap-1.5">
@@ -308,20 +308,20 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           type="color"
                           value={varDrafts[v.key] || "#128AFA"}
                           onChange={(e) => setVarDrafts({ ...varDrafts, [v.key]: e.target.value })}
-                          className="w-7 h-7 rounded cursor-pointer border border-[#9FD8FF] bg-white"
+                          className="w-7 h-7 rounded cursor-pointer border border-[var(--ba-border)] bg-[var(--ba-panel)]"
                         />
                         <input
                           type="text"
                           value={varDrafts[v.key] ?? ""}
                           onChange={(e) => setVarDrafts({ ...varDrafts, [v.key]: e.target.value })}
-                          className="flex-1 rounded-lg px-2 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] font-mono text-[11px] text-[#2B3B5E]"
+                          className="flex-1 rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-[0.8125rem] text-[var(--ba-text)]"
                         />
                       </div>
                     ) : v.type === "asset" ? (
                       <select
                         value={varDrafts[v.key] ?? ""}
                         onChange={(e) => setVarDrafts({ ...varDrafts, [v.key]: e.target.value })}
-                        className="w-full rounded-lg px-2 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-[11px] text-[#2B3B5E]"
+                        className="w-full rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] text-[var(--ba-text)]"
                       >
                         <option value="">选择素材...</option>
                         {assets.map((a) => (
@@ -335,7 +335,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                         type="text"
                         value={varDrafts[v.key] ?? ""}
                         onChange={(e) => setVarDrafts({ ...varDrafts, [v.key]: e.target.value })}
-                        className="w-full rounded-lg px-2 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-[11px] text-[#2B3B5E]"
+                        className="w-full rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] text-[var(--ba-text)]"
                       />
                     )}
                   </div>
@@ -349,7 +349,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                   );
                   onToast("已应用模板变量，大屏预览即时更新", "info");
                 }}
-                className="w-full py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] cursor-pointer shadow-xs transition"
+                className="w-full py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] cursor-pointer shadow-xs transition"
               >
                 应用变量 · 秒刷预览
               </button>
@@ -371,8 +371,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
             onClick={() => fileInputRef.current?.click()}
             className={`p-3.5 rounded-2xl border-2 border-dashed text-center space-y-1.5 cursor-pointer transition ${
               dragOver
-                ? "border-[#128AFA] bg-[#EAF6FF]"
-                : "border-[#9FD8FF] bg-white hover:bg-[#EAF6FF]/60"
+                ? "border-[var(--ba-primary)] bg-[var(--ba-soft)]"
+                : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)]/80"
             }`}
           >
             <input
@@ -387,15 +387,15 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
               }}
             />
             {uploading !== null ? (
-              <div className="flex items-center justify-center gap-2 text-[#128AFA] font-bold">
+              <div className="flex items-center justify-center gap-2 text-[var(--ba-blue-text)] font-bold">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 上传中 {uploading}%...
               </div>
             ) : (
               <>
-                <Upload className="w-4 h-4 mx-auto text-[#4FB3FF]" />
-                <div className="font-bold text-[11px] text-[#2B3B5E]">拖入或点击上传素材</div>
-                <div className="text-[10px] text-[#62789B]">
+                <Upload className="w-4 h-4 mx-auto text-[var(--ba-icon)]" />
+                <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">拖入或点击上传素材</div>
+                <div className="text-xs text-[var(--ba-muted)]">
                   截图、参考爆款 MP4、BGM、配音、3D 模型 (.glb/.gltf)
                 </div>
               </>
@@ -404,10 +404,10 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 
           {/* Reference Video Analysis Result Preview */}
           {refResult && (
-            <div className="p-3 rounded-2xl border border-[#FFC93F] bg-[#FFF9E3] space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold text-[#9C6C00]">
+            <div className="p-3 rounded-2xl border border-[var(--ba-yellow-border)] bg-[var(--ba-yellow-bg)] space-y-2">
+              <div className="flex items-center justify-between text-[0.8125rem] font-bold text-[var(--ba-yellow-text)]">
                 <span>参考视频拆镜完成 · {refResult.data.shotCount} 幕</span>
-                <span className="font-mono text-[10px]">
+                <span className="font-mono text-xs">
                   {refResult.data.durationSec}s
                   {refResult.data.estimatedBpm ? ` · ${refResult.data.estimatedBpm} BPM` : ""}
                 </span>
@@ -416,7 +416,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 <img
                   src={refResult.data.contactSheetUrl}
                   alt="参考分镜拼图"
-                  className="w-full rounded-lg border border-[#9FD8FF]"
+                  className="w-full rounded-lg border border-[var(--ba-border)]"
                 />
               </a>
               <div className="grid grid-cols-2 gap-1.5">
@@ -428,7 +428,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       priority: "high",
                     })
                   }
-                  className="py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[10px] cursor-pointer"
+                  className="py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-xs cursor-pointer"
                 >
                   派给外部 Agent 复刻
                 </button>
@@ -438,7 +438,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       `请先调用 reference_analyze_video({ assetId: "${refResult.assetId}" }) 仔细观察参考视频的每一幕镜头节奏与版式，然后用 Hypit 复刻法（含 variables 可替换变量槽）为我复刻一条结构同款、文案和主色可一键替换的新 HyperFrames 视频，完成后用 qa_visual_inspect 亲眼审片！`,
                     )
                   }
-                  className="py-1.5 rounded-lg bg-white border border-[#FF8FAB] hover:bg-[#FFF1F5] text-[#D6557A] font-bold text-[10px] cursor-pointer"
+                  className="py-1.5 rounded-lg bg-[var(--ba-panel)] border border-[var(--ba-pink-border)] hover:bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] font-bold text-xs cursor-pointer"
                 >
                   现场副导快速复刻
                 </button>
@@ -449,19 +449,19 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
           {/* Independent FFmpeg Audio Tracks */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <div className="font-bold text-[11px] flex items-center gap-1.5 text-[#2B3B5E]">
-                <Music className="w-3.5 h-3.5 text-[#4FB3FF]" />
+              <div className="font-bold text-[0.8125rem] flex items-center gap-1.5 text-[var(--ba-text)]">
+                <Music className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                 FFmpeg 独立混音轨 ({audioTracks.length})
               </div>
               {(project.beats?.length ?? 0) > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#FFF9E3] border border-[#FFC93F] text-[9px] text-[#9C6C00] font-mono font-bold">
+                <span className="px-1.5 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] text-xs text-[var(--ba-yellow-text)] font-mono font-bold">
                   {project.beats?.length} 鼓点
                 </span>
               )}
             </div>
 
             {audioTracks.length === 0 ? (
-              <div className="p-2.5 rounded-xl border border-[#9FD8FF]/70 bg-white text-[10px] text-[#62789B] leading-relaxed">
+              <div className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] text-xs text-[var(--ba-muted)] leading-relaxed">
                 暂未配置音轨。去「AI 工具」生成配音，或上传 BGM 后点「加为 BGM 轨」，导出时由 FFmpeg 自动防爆音 + -14 LUFS 混音。
               </div>
             ) : (
@@ -471,38 +471,38 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                   return (
                     <div
                       key={tr.id}
-                      className="p-2.5 rounded-xl border border-[#9FD8FF]/80 bg-white ba-shadow-sm space-y-2"
+                      className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2"
                     >
                       <div className="flex items-center justify-between gap-1.5">
                         <span
-                          className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold shrink-0 ${badge.color}`}
+                          className={`px-1.5 py-0.5 rounded-md border text-xs font-bold shrink-0 ${badge.color}`}
                         >
                           {badge.text}
                         </span>
-                        <span className="truncate font-semibold text-[11px] flex-1 text-[#2B3B5E]">
+                        <span className="truncate font-semibold text-[0.8125rem] flex-1 text-[var(--ba-text)]">
                           {tr.name}
                         </span>
                         <button
                           onClick={() => void handleUpdateAudioTrack(tr, { muted: !tr.muted })}
-                          className="p-1 text-[#62789B] hover:text-[#128AFA] cursor-pointer"
+                          className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
                           title={tr.muted ? "取消静音" : "静音"}
                         >
                           {tr.muted ? (
-                            <VolumeX className="w-3 h-3 text-[#D6557A]" />
+                            <VolumeX className="w-3 h-3 text-[var(--ba-pink-text)]" />
                           ) : (
                             <Volume2 className="w-3 h-3" />
                           )}
                         </button>
                         <button
                           onClick={() => void handleDeleteAudioTrack(tr.id)}
-                          className="p-1 text-[#62789B] hover:text-[#D6557A] cursor-pointer"
+                          className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] cursor-pointer"
                           title="移除音轨"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
-                      <div className="flex items-center gap-2 text-[10px]">
-                        <span className="text-[#62789B] shrink-0 font-mono">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-[var(--ba-muted)] shrink-0 font-mono">
                           起始 {tr.startSec.toFixed(1)}s
                         </span>
                         <input
@@ -516,7 +516,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           }
                           className="flex-1 accent-[#128AFA] h-1 cursor-pointer"
                         />
-                        <span className="font-mono text-[#2B3B5E] font-semibold w-8 text-right">
+                        <span className="font-mono text-[var(--ba-text)] font-semibold w-8 text-right">
                           {Math.round(tr.volume * 100)}%
                         </span>
                       </div>
@@ -529,9 +529,9 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 
           {/* Uploaded Assets List */}
           <div className="space-y-2">
-            <div className="font-bold text-[11px] text-[#2B3B5E]">已上传素材 ({assets.length})</div>
+            <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">已上传素材 ({assets.length})</div>
             {assets.length === 0 ? (
-              <div className="py-5 text-center text-[#62789B] text-[11px] bg-white rounded-xl border border-[#9FD8FF]/60">
+              <div className="py-5 text-center text-[var(--ba-muted)] text-[0.8125rem] bg-[var(--ba-panel)] rounded-xl border border-[var(--ba-border)]">
                 还没有素材，拖入截图 / 参考爆款 MP4 / BGM，或让 AI 工具帮你抓取与生成
               </div>
             ) : (
@@ -548,25 +548,25 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                   return (
                     <div
                       key={asset.id}
-                      className="p-2.5 rounded-xl border border-[#9FD8FF]/80 bg-white ba-shadow-sm space-y-2"
+                      className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2"
                     >
                       <div className="flex items-center gap-2">
                         {asset.kind === "image" ? (
                           <img
                             src={asset.url}
                             alt={asset.name}
-                            className="w-10 h-10 rounded-lg object-cover border border-[#9FD8FF]/70 shrink-0"
+                            className="w-10 h-10 rounded-lg object-cover border border-[var(--ba-border)] shrink-0"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-lg bg-[#EAF6FF] border border-[#9FD8FF]/60 flex items-center justify-center shrink-0">
-                            <Icon className="w-4 h-4 text-[#4FB3FF]" />
+                          <div className="w-10 h-10 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4 text-[var(--ba-icon)]" />
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-[11px] text-[#2B3B5E] truncate">
+                          <div className="font-semibold text-[0.8125rem] text-[var(--ba-text)] truncate">
                             {asset.name}
                           </div>
-                          <div className="text-[10px] text-[#62789B] font-mono truncate">
+                          <div className="text-xs text-[var(--ba-muted)] font-mono truncate">
                             asset://{asset.id}
                           </div>
                         </div>
@@ -581,7 +581,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                               priority: "normal",
                             })
                           }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] text-[#128AFA] border border-[#9FD8FF] text-[10px] font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] border border-[var(--ba-border)] text-xs font-bold cursor-pointer"
                         >
                           <ClipboardPlus className="w-2.5 h-2.5" />
                           派给外部 Agent
@@ -593,7 +593,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                               `请把素材「${asset.name}」（引用地址 asset://${asset.id}）融入到当前视频的合适镜头中，保留原有节奏和美感。`,
                             );
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFF1F5] hover:bg-[#FFE3EC] text-[#D6557A] border border-[#FF8FAB]/70 text-[10px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] border border-[var(--ba-pink-border)] text-xs font-semibold cursor-pointer"
                         >
                           <Send className="w-2.5 h-2.5" />
                           副导编入
@@ -604,7 +604,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                             void navigator.clipboard.writeText(`asset://${asset.id}`);
                             onToast(`已复制 asset://${asset.id}`, "info");
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#F4FAFF] text-[#62789B] hover:text-[#2B3B5E] text-[10px] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] text-xs cursor-pointer"
                         >
                           <Copy className="w-2.5 h-2.5" />
                           复制引用
@@ -614,13 +614,13 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           <button
                             disabled={trimmingSilenceId === asset.id}
                             onClick={() => void handleTrimSilences(asset)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF] text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border border-[var(--ba-border)] text-xs font-semibold cursor-pointer disabled:opacity-50"
                             title="智能切除 >0.45s 死寂气口并保留 0.18s 自然呼吸边距（生成新素材，不覆盖原文件）"
                           >
                             {trimmingSilenceId === asset.id ? (
                               <Loader2 className="w-2.5 h-2.5 animate-spin" />
                             ) : (
-                              <Scissors className="w-2.5 h-2.5 text-[#4FB3FF]" />
+                              <Scissors className="w-2.5 h-2.5 text-[var(--ba-icon)]" />
                             )}
                             去气口
                           </button>
@@ -630,7 +630,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           <button
                             disabled={analyzingRefId === asset.id}
                             onClick={() => void handleAnalyzeReference(asset)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFF9E3] hover:bg-[#FFF2C2] text-[#9C6C00] border border-[#FFC93F] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-yellow-bg)] hover:bg-[var(--ba-yellow-hover)] text-[var(--ba-yellow-text)] border border-[var(--ba-yellow-border)] text-xs font-bold cursor-pointer disabled:opacity-50"
                             title="Hypit 爆款参考视频自动切镜拆解 + 鼓点提取"
                           >
                             {analyzingRefId === asset.id ? (
@@ -646,15 +646,15 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           <>
                             <button
                               onClick={() => void handleAddAudioToFfmpeg(asset, "bgm")}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#2B3B5E] border border-[#9FD8FF] text-[10px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] border border-[var(--ba-border)] text-xs font-semibold cursor-pointer"
                             >
-                              <Plus className="w-2.5 h-2.5 text-[#4FB3FF]" />
+                              <Plus className="w-2.5 h-2.5 text-[var(--ba-icon)]" />
                               加为 BGM 轨
                             </button>
                             <button
                               disabled={extractingAssetId === asset.id}
                               onClick={() => void handleExtractBeats(asset)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFF9E3] hover:bg-[#FFF2C2] text-[#9C6C00] border border-[#FFC93F] text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-yellow-bg)] hover:bg-[var(--ba-yellow-hover)] text-[var(--ba-yellow-text)] border border-[var(--ba-yellow-border)] text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
                               {extractingAssetId === asset.id ? (
                                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
@@ -690,14 +690,14 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 
       {/* Tab 3: Client Review Comments + Historical Version One-Click Restore */}
       {tab === "log" && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs bg-[#F4FAFF]">
+        <div className="flex-1 overflow-y-auto p-3 space-y-4 text-sm bg-[var(--ba-panel-2)]">
           <div className="space-y-2">
-            <div className="font-bold text-[11px] flex items-center gap-1.5 text-[#2B3B5E]">
-              <MessageSquare className="w-3.5 h-3.5 text-[#4FB3FF]" />
+            <div className="font-bold text-[0.8125rem] flex items-center gap-1.5 text-[var(--ba-text)]">
+              <MessageSquare className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
               客户审片意见 ({comments.length})
             </div>
             {comments.length === 0 ? (
-              <div className="p-2.5 rounded-xl border border-[#9FD8FF]/70 bg-white text-[10px] text-[#62789B]">
+              <div className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] text-xs text-[var(--ba-muted)]">
                 暂无审片意见。点击顶部「分享审片」发链接给客户，对方留下的带时间戳意见会实时出现在这里。
               </div>
             ) : (
@@ -705,15 +705,15 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 {comments.map((c) => (
                   <div
                     key={c.id}
-                    className={`p-2.5 rounded-xl border bg-white ba-shadow-sm space-y-1.5 ${
-                      c.resolved ? "opacity-55 border-[#9FD8FF]/50" : "border-[#FFC93F]"
+                    className={`p-2.5 rounded-xl border bg-[var(--ba-panel)] ba-shadow-sm space-y-1.5 ${
+                      c.resolved ? "opacity-55 border-[var(--ba-border)]" : "border-[var(--ba-yellow-border)]"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-bold text-[#2B3B5E]">{c.authorName}</span>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[var(--ba-text)]">{c.authorName}</span>
                       <button
                         onClick={() => onJumpToFrame(Math.round(c.timeSec * fps))}
-                        className="font-mono text-[#128AFA] font-semibold hover:underline cursor-pointer"
+                        className="font-mono text-[var(--ba-blue-text)] font-semibold hover:underline cursor-pointer"
                       >
                         {c.timeSec.toFixed(2)}s
                         {c.xPercent !== null && c.yPercent !== null
@@ -721,7 +721,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           : ""}
                       </button>
                     </div>
-                    <div className="text-[11px] text-[#2B3B5E] leading-snug">{c.content}</div>
+                    <div className="text-[0.8125rem] text-[var(--ba-text)] leading-snug">{c.content}</div>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <button
                         onClick={() =>
@@ -739,7 +739,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                             createdBy: "client-review",
                           })
                         }
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#128AFA] hover:bg-[#0B78E5] text-white text-[10px] font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold cursor-pointer"
                       >
                         <ClipboardPlus className="w-2.5 h-2.5" />
                         派给外部 Agent
@@ -754,7 +754,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                             }留下的意见修改画面：${c.content}`,
                           )
                         }
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF1F5] border border-[#FF8FAB]/70 hover:bg-[#FFE3EC] text-[#D6557A] text-[10px] font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ba-pink-bg)] border border-[var(--ba-pink-border)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] text-xs font-semibold cursor-pointer"
                       >
                         <Send className="w-2.5 h-2.5" />
                         副导改
@@ -768,9 +768,9 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           );
                           onCommentsUpdated(res.comments);
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#62789B] hover:text-[#128AFA] text-[10px] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] text-xs cursor-pointer"
                       >
-                        <Check className="w-2.5 h-2.5 text-[#128AFA]" />
+                        <Check className="w-2.5 h-2.5 text-[var(--ba-blue-text)]" />
                         {c.resolved ? "重开" : "已解决"}
                       </button>
                     </div>
@@ -782,23 +782,23 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 
           {/* Historical Versions */}
           <div className="space-y-2">
-            <div className="font-bold text-[11px] text-[#2B3B5E]">
+            <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">
               历史版本快照 ({history.length})
             </div>
             {history.length === 0 ? (
-              <div className="py-4 text-center text-[#62789B] bg-white rounded-xl border border-[#9FD8FF]/60">
+              <div className="py-4 text-center text-[var(--ba-muted)] bg-[var(--ba-panel)] rounded-xl border border-[var(--ba-border)]">
                 暂无修改记录
               </div>
             ) : (
               history.map((h) => (
                 <div
                   key={h.id}
-                  className="p-2.5 rounded-xl border border-[#9FD8FF]/70 bg-white space-y-1.5"
+                  className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-1.5"
                 >
-                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <div className="flex items-center justify-between gap-1 text-xs">
                     <span
                       className={`inline-flex items-center gap-1 font-bold ${
-                        h.actor === "agent" ? "text-[#128AFA]" : "text-[#D6557A]"
+                        h.actor === "agent" ? "text-[var(--ba-blue-text)]" : "text-[var(--ba-pink-text)]"
                       }`}
                     >
                       {h.actor === "agent" ? (
@@ -809,12 +809,12 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       {h.actor === "agent" ? "AI 导演" : h.actor === "system" ? "护栏系统" : "手动"}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[#62789B]">v{h.version}</span>
+                      <span className="font-mono text-[var(--ba-muted)]">v{h.version}</span>
                       {h.version !== project.version && (
                         <button
                           disabled={restoringVer === h.version}
                           onClick={() => void handleRestoreVersion(h.version)}
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#EAF6FF] hover:bg-[#DFF1FF] text-[#128AFA] font-semibold text-[10px] cursor-pointer"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] font-semibold text-xs cursor-pointer"
                           title={`一键回退到 v${h.version}`}
                         >
                           {restoringVer === h.version ? (
@@ -827,7 +827,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="text-[11px] leading-snug text-[#2B3B5E]">{h.summary}</div>
+                  <div className="text-[0.8125rem] leading-snug text-[var(--ba-text)]">{h.summary}</div>
                 </div>
               ))
             )}

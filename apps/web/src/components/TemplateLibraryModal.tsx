@@ -195,23 +195,23 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[var(--ba-backdrop)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl max-h-[90vh] rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden flex flex-col text-[#2B3B5E]"
+        className="w-full max-w-5xl max-h-[90vh] rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md overflow-hidden flex flex-col text-[var(--ba-text)]"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#9FD8FF]/70 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-white">
+        <div className="px-5 py-4 border-b border-[var(--ba-border)] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-[var(--ba-panel)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#128AFA] to-[#4FB3FF] flex items-center justify-center text-white shadow-xs">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--ba-primary)] to-[var(--ba-accent)] flex items-center justify-center text-white shadow-xs">
               <LayoutGrid className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-bold text-sm">
+              <h2 className="font-bold text-[0.9375rem]">
                 HyperFrames 视频模板库 · 中文精选 + 官方 450+ 开源库 + 我的收藏
               </h2>
-              <p className="text-[11px] text-[#62789B]">
+              <p className="text-[0.8125rem] text-[var(--ba-muted)]">
                 支持一键套用填变量，或直接缓存源码并派单到右侧「交接任务板」交给外部 Agent 深度定制
               </p>
             </div>
@@ -219,14 +219,14 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowSaveForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] text-sm font-bold cursor-pointer"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
               存当前画面为我的模板
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#EAF6FF] cursor-pointer"
+              className="p-1.5 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-soft)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -235,25 +235,25 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
 
         {/* Save current project inline drawer */}
         {showSaveForm && (
-          <div className="px-5 py-3 border-b border-[#9FD8FF]/70 flex flex-wrap items-center gap-2 bg-[#EAF6FF]/65 text-xs shrink-0">
+          <div className="px-5 py-3 border-b border-[var(--ba-border)] flex flex-wrap items-center gap-2 bg-[var(--ba-soft)]/85 text-sm shrink-0">
             <input
               type="text"
               value={saveTitle}
               onChange={(e) => setSaveTitle(e.target.value)}
               placeholder="给模板起个名字，如：我的品牌片头模板"
-              className="flex-1 min-w-[200px] rounded-xl px-3 py-1.5 border border-[#9FD8FF] bg-white text-xs text-[#2B3B5E]"
+              className="flex-1 min-w-[200px] rounded-xl px-3 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel)] text-sm text-[var(--ba-text)]"
             />
             <input
               type="text"
               value={saveDesc}
               onChange={(e) => setSaveDesc(e.target.value)}
               placeholder="可选：一句话说明适用场景或变量用法"
-              className="flex-1 min-w-[220px] rounded-xl px-3 py-1.5 border border-[#9FD8FF] bg-white text-xs text-[#2B3B5E]"
+              className="flex-1 min-w-[220px] rounded-xl px-3 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel)] text-sm text-[var(--ba-text)]"
             />
             <button
               disabled={saving || !saveTitle.trim()}
               onClick={() => void handleSaveCurrent()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold cursor-pointer disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
               保存到 SQLite 模板库
@@ -262,7 +262,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
         )}
 
         {/* Source Tabs + Search + Sync */}
-        <div className="px-5 py-3 border-b border-[#9FD8FF]/70 bg-white space-y-2.5 shrink-0">
+        <div className="px-5 py-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2.5 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
               {SOURCE_TABS.map((t) => {
@@ -274,10 +274,10 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                       setSourceTab(t.id);
                       setCategory("all");
                     }}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl border text-sm font-bold transition cursor-pointer ${
                       active
-                        ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA]"
-                        : "border-[#9FD8FF]/75 bg-white text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                        ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                        : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
                     }`}
                     title={t.desc}
                   >
@@ -288,7 +288,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#62789B] cursor-pointer select-none">
+              <label className="inline-flex items-center gap-1.5 text-[0.8125rem] text-[var(--ba-muted)] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={resizeCanvas}
@@ -302,13 +302,13 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                 <button
                   disabled={syncing}
                   onClick={() => void handleSyncOfficial()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#9FD8FF] bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#128AFA] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-[0.8125rem] font-bold cursor-pointer disabled:opacity-50"
                   title="从 github.com/heygen-com/hyperframes 拉取全部 450+ 官方最新目录索引到 SQLite"
                 >
                   {syncing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <RefreshCw className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                    <RefreshCw className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                   )}
                   同步 GitHub 全部 450+ 目录
                 </button>
@@ -318,13 +318,13 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-3.5 h-3.5 text-[#4FB3FF] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-[var(--ba-icon)] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜关键词：抖音 / 小红书 / chart / code / 3d / map / transition..."
-                className="w-full rounded-xl pl-8 pr-3 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-xs text-[#2B3B5E]"
+                className="w-full rounded-xl pl-8 pr-3 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm text-[var(--ba-text)]"
               />
             </div>
             <div className="flex flex-wrap gap-1">
@@ -332,10 +332,10 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                 <button
                   key={c.id}
                   onClick={() => setCategory(c.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[0.8125rem] transition cursor-pointer ${
                     category === c.id
-                      ? "bg-[#128AFA] text-white font-bold"
-                      : "bg-[#F4FAFF] text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#EAF6FF]"
+                      ? "bg-[var(--ba-primary)] text-white font-bold"
+                      : "bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-soft)]"
                   }`}
                 >
                   {c.label}
@@ -346,15 +346,15 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
         </div>
 
         {/* Grid Body */}
-        <div className="flex-1 overflow-y-auto p-5 bg-[#F4FAFF]">
+        <div className="flex-1 overflow-y-auto p-5 bg-[var(--ba-panel-2)]">
           {loading ? (
-            <div className="h-56 flex items-center justify-center gap-2 text-xs text-[#62789B]">
-              <Loader2 className="w-4 h-4 animate-spin text-[#128AFA]" />
+            <div className="h-56 flex items-center justify-center gap-2 text-sm text-[var(--ba-muted)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--ba-blue-text)]" />
               正在加载模板库...
             </div>
           ) : templates.length === 0 ? (
-            <div className="h-56 flex flex-col items-center justify-center gap-2 text-xs text-[#62789B] text-center">
-              <Sparkles className="w-7 h-7 text-[#9FD8FF]" />
+            <div className="h-56 flex flex-col items-center justify-center gap-2 text-sm text-[var(--ba-muted)] text-center">
+              <Sparkles className="w-7 h-7 text-[var(--ba-border-strong)]" />
               <div>
                 {sourceTab === "custom"
                   ? "你还没有保存私有模板，点右上角「存当前画面为我的模板」即可收藏复用。"
@@ -370,40 +370,40 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                 return (
                   <div
                     key={tpl.slug}
-                    className="rounded-2xl border border-[#9FD8FF]/80 bg-white p-4 flex flex-col justify-between gap-3 transition hover:border-[#4FB3FF] ba-shadow-sm"
+                    className="rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] p-4 flex flex-col justify-between gap-3 transition hover:border-[var(--ba-primary)] ba-shadow-sm"
                   >
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div
-                            className="font-bold text-xs text-[#2B3B5E] leading-snug truncate"
+                            className="font-bold text-sm text-[var(--ba-text)] leading-snug truncate"
                             title={tpl.title}
                           >
                             {tpl.title}
                           </div>
-                          <div className="text-[10px] font-mono text-[#62789B] truncate">
+                          <div className="text-xs font-mono text-[var(--ba-muted)] truncate">
                             {tpl.slug}
                           </div>
                         </div>
-                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#EAF6FF] border border-[#9FD8FF] font-mono text-[10px] text-[#128AFA] font-bold">
+                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[var(--ba-soft)] border border-[var(--ba-border)] font-mono text-xs text-[var(--ba-blue-text)] font-bold">
                           {tpl.aspectRatio}
                         </span>
                       </div>
 
-                      <p className="text-[11px] text-[#62789B] leading-relaxed line-clamp-2">
+                      <p className="text-[0.8125rem] text-[var(--ba-muted)] leading-relaxed line-clamp-2">
                         {tpl.description || "HyperFrames 确定性视频模板"}
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                        <span className="px-2 py-0.5 rounded-md bg-[#F4FAFF] border border-[#9FD8FF]/60 font-mono text-[#62789B]">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--ba-panel-2)] border border-[var(--ba-border)] font-mono text-[var(--ba-muted)]">
                           {tpl.width}×{tpl.height} · {tpl.durationSec}s
                         </span>
                         {tpl.source === "hyperframes-registry" && (
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ${
                               isCached
-                                ? "bg-[#EAF6FF] text-[#128AFA] border-[#9FD8FF]"
-                                : "bg-[#FFF9E3] text-[#9C6C00] border-[#FFC93F]"
+                                ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)]"
+                                : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border-[var(--ba-yellow-border)]"
                             }`}
                           >
                             {isCached ? (
@@ -420,7 +420,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                           </span>
                         )}
                         {tpl.variables && tpl.variables.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-md bg-[#FFF1F5] text-[#D6557A] border border-[#FF8FAB]/65 font-semibold">
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] border border-[var(--ba-pink-border)] font-semibold">
                             {tpl.variables.length} 个可改变量
                           </span>
                         )}
@@ -431,7 +431,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                       <button
                         disabled={Boolean(busySlug)}
                         onClick={() => void handleApplyToCanvas(tpl)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] cursor-pointer disabled:opacity-50 shadow-2xs"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] cursor-pointer disabled:opacity-50 shadow-2xs"
                       >
                         {applying ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
@@ -444,13 +444,13 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                       <button
                         disabled={Boolean(busySlug)}
                         onClick={() => void handleDispatchToExternalAgent(tpl)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl border border-[#9FD8FF] bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#128AFA] font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold text-[0.8125rem] cursor-pointer disabled:opacity-50"
                         title="拉取完整源码缓存到 SQLite，并创建一条高优任务到右侧「交接任务板」交给外部 MCP Agent 改造"
                       >
                         {handingOff ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
                         ) : (
-                          <Send className="w-3 h-3 text-[#4FB3FF]" />
+                          <Send className="w-3 h-3 text-[var(--ba-icon)]" />
                         )}
                         派给外部 Agent
                       </button>
@@ -459,7 +459,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                         <button
                           onClick={() => void handleDeleteCustom(tpl)}
                           title="删除私有模板"
-                          className="p-1.5 rounded-xl border border-[#FF8FAB]/70 text-[#D6557A] hover:bg-[#FFF1F5] cursor-pointer"
+                          className="p-1.5 rounded-xl border border-[var(--ba-pink-border)] text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-bg)] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

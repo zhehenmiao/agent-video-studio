@@ -51,47 +51,47 @@ export const ConnectAgentModal: React.FC<{
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[var(--ba-backdrop)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden text-[#2B3B5E]"
+        className="w-full max-w-2xl rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md overflow-hidden text-[var(--ba-text)]"
       >
-        <div className="px-5 py-3.5 border-b border-[#9FD8FF]/70 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-sm">
-            <Terminal className="w-4 h-4 text-[#4FB3FF]" />
+        <div className="px-5 py-3.5 border-b border-[var(--ba-border)] flex items-center justify-between">
+          <div className="flex items-center gap-2 font-bold text-[0.9375rem]">
+            <Terminal className="w-4 h-4 text-[var(--ba-icon)]" />
             连接外部 AI Agent（MCP + SKILL.md）
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+            className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 text-xs">
+        <div className="p-5 space-y-5 text-sm">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-[#2B3B5E]">
+              <span className="font-bold text-[var(--ba-text)]">
                 1. Streamable HTTP MCP 配置（适用于 Claude Code / Cursor / Antigravity）
               </span>
               <button
                 onClick={() => copyText("mcp", mcpConfigJson)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] hover:bg-[#DFF1FF] font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft-hover)] font-semibold cursor-pointer"
               >
                 {copied === "mcp" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 {copied === "mcp" ? "已复制" : "复制 JSON"}
               </button>
             </div>
-            <pre className="p-3.5 rounded-xl border border-[#9FD8FF]/80 bg-[#F4FAFF] font-mono text-[11px] text-[#2B3B5E] overflow-x-auto leading-relaxed">
+            <pre className="p-3.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-[0.8125rem] text-[var(--ba-text)] overflow-x-auto leading-relaxed">
               {mcpConfigJson}
             </pre>
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-[#2B3B5E]">
+              <span className="font-bold text-[var(--ba-text)]">
                 2. 动态 Agent 技能文档（自动同步当前域名与全部融合工作流规范）
               </span>
               <div className="flex items-center gap-2">
@@ -99,27 +99,27 @@ export const ConnectAgentModal: React.FC<{
                   href={skillUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#F4FAFF] text-[#2B3B5E] font-medium"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-text)] font-medium"
                 >
-                  打开 <ExternalLink className="w-3 h-3 text-[#4FB3FF]" />
+                  打开 <ExternalLink className="w-3 h-3 text-[var(--ba-icon)]" />
                 </a>
                 <button
                   onClick={() => copyText("skill", skillUrl)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] hover:bg-[#DFF1FF] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft-hover)] font-semibold cursor-pointer"
                 >
                   {copied === "skill" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                   {copied === "skill" ? "已复制" : "复制链接"}
                 </button>
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl border border-[#9FD8FF]/80 bg-[#F4FAFF] font-mono text-[11px] text-[#2B3B5E] truncate">
+            <div className="px-3 py-2 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-[0.8125rem] text-[var(--ba-text)] truncate">
               {skillUrl}
             </div>
           </div>
 
-          <div className="pt-4 border-t border-[#9FD8FF]/60 space-y-2">
-            <div className="flex items-center gap-1.5 font-bold text-[#2B3B5E]">
-              <KeyRound className="w-3.5 h-3.5 text-[#D99100]" />
+          <div className="pt-4 border-t border-[var(--ba-border)] space-y-2">
+            <div className="flex items-center gap-1.5 font-bold text-[var(--ba-text)]">
+              <KeyRound className="w-3.5 h-3.5 text-[var(--ba-yellow-text)]" />
               浏览器访问令牌{" "}
               {info?.authEnabled ? "（当前服务器已开启鉴权，必填）" : "（当前免密模式，可选）"}
             </div>
@@ -129,7 +129,7 @@ export const ConnectAgentModal: React.FC<{
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="输入你在服务器 .env 中自定义的 API_TOKEN"
-                className="flex-1 rounded-xl px-3 py-2 border border-[#9FD8FF] bg-[#F4FAFF] text-xs font-mono text-[#2B3B5E]"
+                className="flex-1 rounded-xl px-3 py-2 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm font-mono text-[var(--ba-text)]"
               />
               <button
                 onClick={() => {
@@ -137,7 +137,7 @@ export const ConnectAgentModal: React.FC<{
                   onTokenSaved();
                   onClose();
                 }}
-                className="px-4 py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold cursor-pointer shadow-xs"
+                className="px-4 py-2 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold cursor-pointer shadow-xs"
               >
                 保存令牌
               </button>
@@ -204,32 +204,32 @@ export const ExportAndQaModal: React.FC<{
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[var(--ba-backdrop)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden flex flex-col max-h-[86vh] text-[#2B3B5E]"
+        className="w-full max-w-2xl rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md overflow-hidden flex flex-col max-h-[86vh] text-[var(--ba-text)]"
       >
-        <div className="px-5 py-3.5 border-b border-[#9FD8FF]/70 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-sm">
-            <Film className="w-4 h-4 text-[#128AFA]" />
+        <div className="px-5 py-3.5 border-b border-[var(--ba-border)] flex items-center justify-between">
+          <div className="flex items-center gap-2 font-bold text-[0.9375rem]">
+            <Film className="w-4 h-4 text-[var(--ba-blue-text)]" />
             渲染队列与视觉自检（{resolutionLabel}）
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+            className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 overflow-y-auto text-xs bg-[#F4FAFF]">
+        <div className="p-5 space-y-5 overflow-y-auto text-sm bg-[var(--ba-panel-2)]">
           {isRemoteOnly && (
             <div
               className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
                 workerOnline
-                  ? "bg-[#EAF6FF] border-[#9FD8FF] text-[#128AFA]"
-                  : "bg-[#FFF9E3] border-[#FFC93F] text-[#9C6C00]"
+                  ? "bg-[var(--ba-soft)] border-[var(--ba-border)] text-[var(--ba-blue-text)]"
+                  : "bg-[var(--ba-yellow-bg)] border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)]"
               }`}
             >
               <div>
@@ -238,7 +238,7 @@ export const ExportAndQaModal: React.FC<{
                     ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
                     : "等待本机 4K 渲染 Worker 上线（当前服务器为仅本机渲染模式）"}
                 </div>
-                <div className="text-[11px] text-[#62789B] mt-0.5">
+                <div className="text-[0.8125rem] text-[var(--ba-muted)] mt-0.5">
                   {workerOnline
                     ? "4K / 1080p 渲染将直接由你的本机满速执行，成片同步落盘在 ./local-renders/。"
                     : "在本机终端运行 npm run worker 即可自动领取队列中的 4K 渲染任务。"}
@@ -248,12 +248,12 @@ export const ExportAndQaModal: React.FC<{
           )}
 
           {/* Resolution Selector */}
-          <div className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white space-y-2.5 ba-shadow-sm">
+          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2.5 ba-shadow-sm">
             <div className="flex items-center justify-between">
-              <div className="font-bold text-[11px]">
+              <div className="font-bold text-[0.8125rem]">
                 一键选择导出清晰度（HyperFrames 原生矢量无损缩放）
               </div>
-              {resBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#128AFA]" />}
+              {resBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-blue-text)]" />}
             </div>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {exportResPresets.map((p) => {
@@ -273,12 +273,12 @@ export const ExportAndQaModal: React.FC<{
                     }}
                     className={`py-2 px-1.5 rounded-xl border text-center transition cursor-pointer ${
                       active
-                        ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA] font-bold"
-                        : "border-[#9FD8FF]/70 bg-[#F4FAFF] hover:border-[#4FB3FF] text-[#2B3B5E]"
+                        ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold"
+                        : "border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:border-[var(--ba-primary)] text-[var(--ba-text)]"
                     }`}
                   >
-                    <div className="text-[11px]">{p.label}</div>
-                    <div className="text-[9px] font-mono text-[#62789B]">{p.sub}</div>
+                    <div className="text-[0.8125rem]">{p.label}</div>
+                    <div className="text-xs font-mono text-[var(--ba-muted)]">{p.sub}</div>
                   </button>
                 );
               })}
@@ -286,10 +286,10 @@ export const ExportAndQaModal: React.FC<{
           </div>
 
           {/* Codec & Quality selector */}
-          <div className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white flex flex-wrap items-center justify-between gap-3 ba-shadow-sm">
+          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] flex flex-wrap items-center justify-between gap-3 ba-shadow-sm">
             <div className="space-y-0.5">
-              <div className="font-bold text-[11px]">视频编码格式与画质（CRF）</div>
-              <div className="text-[10px] text-[#62789B]">
+              <div className="font-bold text-[0.8125rem]">视频编码格式与画质（CRF）</div>
+              <div className="text-xs text-[var(--ba-muted)]">
                 4K 推荐 H.265 省一半体积；需叠加到剪映/PR 选 VP9 透明通道
               </div>
             </div>
@@ -301,7 +301,7 @@ export const ExportAndQaModal: React.FC<{
                   setCodec(next);
                   setCrf(next === "h265" ? 20 : next === "vp9-alpha" ? 24 : 18);
                 }}
-                className="rounded-lg px-2.5 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-[11px] font-semibold text-[#2B3B5E]"
+                className="rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-semibold text-[var(--ba-text)]"
               >
                 <option value="h264">H.264 通用 MP4（兼容性最强）</option>
                 <option value="h265">H.265 / HEVC 4K MP4（体积减半）</option>
@@ -310,7 +310,7 @@ export const ExportAndQaModal: React.FC<{
               <select
                 value={crf}
                 onChange={(e) => setCrf(Number(e.target.value))}
-                className="rounded-lg px-2 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-[11px] font-mono text-[#2B3B5E]"
+                className="rounded-lg px-2 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-mono text-[var(--ba-text)]"
               >
                 <option value={15}>CRF 15 极高</option>
                 <option value={18}>CRF 18 母带</option>
@@ -323,43 +323,43 @@ export const ExportAndQaModal: React.FC<{
           <div className="grid grid-cols-3 gap-3">
             <button
               onClick={() => onStartRender("mp4", { codec, crf })}
-              className="p-3.5 rounded-2xl border border-[#128AFA] bg-[#128AFA] hover:bg-[#0B78E5] text-white text-left space-y-1.5 transition cursor-pointer shadow-sm"
+              className="p-3.5 rounded-2xl border border-[var(--ba-primary)] bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-left space-y-1.5 transition cursor-pointer shadow-sm"
             >
               <Film className="w-5 h-5 text-white" />
               <div className="font-bold">
                 导出 {codec === "vp9-alpha" ? "透明 WebM" : "成片 MP4"}（{resolutionLabel}）
               </div>
-              <div className="text-[11px] text-white/85">
+              <div className="text-[0.8125rem] text-white/85">
                 {codec.toUpperCase()} · CRF {crf} 异步渲染
               </div>
             </button>
 
             <button
               onClick={() => onStartRender("contact-sheet")}
-              className="p-3.5 rounded-2xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-left space-y-1.5 transition cursor-pointer ba-shadow-sm"
+              className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-left space-y-1.5 transition cursor-pointer ba-shadow-sm"
             >
-              <Grid2x2 className="w-5 h-5 text-[#4FB3FF]" />
-              <div className="font-bold text-[#2B3B5E]">4×2 抽帧拼图自检</div>
-              <div className="text-[11px] text-[#62789B]">等距采样 8 帧供人工或 Agent 审片</div>
+              <Grid2x2 className="w-5 h-5 text-[var(--ba-icon)]" />
+              <div className="font-bold text-[var(--ba-text)]">4×2 抽帧拼图自检</div>
+              <div className="text-[0.8125rem] text-[var(--ba-muted)]">等距采样 8 帧供人工或 Agent 审片</div>
             </button>
 
             <button
               onClick={() => onStartRender("still")}
-              className="p-3.5 rounded-2xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-left space-y-1.5 transition cursor-pointer ba-shadow-sm"
+              className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-left space-y-1.5 transition cursor-pointer ba-shadow-sm"
             >
-              <ImageIcon className="w-5 h-5 text-[#4FB3FF]" />
-              <div className="font-bold text-[#2B3B5E]">导出当前帧 PNG</div>
-              <div className="text-[11px] text-[#62789B]">截取第 #{currentFrame} 帧高清静帧</div>
+              <ImageIcon className="w-5 h-5 text-[var(--ba-icon)]" />
+              <div className="font-bold text-[var(--ba-text)]">导出当前帧 PNG</div>
+              <div className="text-[0.8125rem] text-[var(--ba-muted)]">截取第 #{currentFrame} 帧高清静帧</div>
             </button>
           </div>
 
           {/* Dual-Mode JianYing Pro Draft Export */}
-          <div className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white space-y-2.5 ba-shadow-sm">
+          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2.5 ba-shadow-sm">
             <div>
-              <div className="font-bold text-xs text-[#2B3B5E]">
+              <div className="font-bold text-sm text-[var(--ba-text)]">
                 剪映专业版草稿导出（双模式 · 零 Python 依赖）
               </div>
-              <div className="text-[11px] text-[#62789B] mt-0.5">
+              <div className="text-[0.8125rem] text-[var(--ba-muted)] mt-0.5">
                 打包完整时间轴、视频/图片/音频素材、标题节点与同步字幕，可在剪映内继续精剪
               </div>
             </div>
@@ -367,7 +367,7 @@ export const ExportAndQaModal: React.FC<{
               <button
                 disabled={jyBusy !== null}
                 onClick={() => void triggerJianying("zip")}
-                className="px-3 py-2 rounded-xl border border-[#9FD8FF] bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#128AFA] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3 py-2 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {jyBusy === "zip" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -384,12 +384,12 @@ export const ExportAndQaModal: React.FC<{
                     : "需先在本机启动 npm run worker"
                 }
                 onClick={() => void triggerJianying("local-worker")}
-                className="px-3 py-2 rounded-xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-3 py-2 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {jyBusy === "local-worker" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Film className="w-3.5 h-3.5 text-[#4FB3FF]" />
+                  <Film className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                 )}
                 {workerOnline ? "直写本机剪映草稿目录" : "直写本机剪映（需 Worker 在线）"}
               </button>
@@ -397,23 +397,23 @@ export const ExportAndQaModal: React.FC<{
           </div>
 
           <div className="space-y-2.5">
-            <div className="text-[11px] font-bold text-[#62789B]">
+            <div className="text-[0.8125rem] font-bold text-[var(--ba-muted)]">
               最近渲染任务（{jobs.length}）
             </div>
 
             {jobs.length === 0 ? (
-              <div className="py-8 text-center text-[#62789B] bg-white rounded-2xl border border-[#9FD8FF]/70">
+              <div className="py-8 text-center text-[var(--ba-muted)] bg-[var(--ba-panel)] rounded-2xl border border-[var(--ba-border)]">
                 暂无渲染记录，点击上方按钮开始导出 MP4 或生成视觉自检图。
               </div>
             ) : (
               jobs.map((job) => (
                 <div
                   key={job.id}
-                  className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white ba-shadow-sm space-y-2"
+                  className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-[#EAF6FF] text-[#128AFA] font-bold text-[10px]">
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold text-xs">
                         {job.kind === "mp4"
                           ? `视频 (${String(job.params?.codec || "h264").toUpperCase()})`
                           : job.kind === "still"
@@ -422,14 +422,14 @@ export const ExportAndQaModal: React.FC<{
                               ? "剪映直写草稿"
                               : "4×2 拼图"}
                       </span>
-                      <span className="font-mono text-[11px] text-[#62789B]">{job.id}</span>
+                      <span className="font-mono text-[0.8125rem] text-[var(--ba-muted)]">{job.id}</span>
                       {job.params?.webglMode === "software-gl" && (
                         <span
                           title={String(
                             job.params?.softwareGlWarning ||
                               "无 GPU，SwiftShader 软件 WebGL 渲染（速度较慢）",
                           )}
-                          className="px-1.5 py-0.5 rounded-full bg-[#FFF9E3] border border-[#FFC93F] text-[#9C6C00] font-mono text-[9px] font-bold"
+                          className="px-1.5 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)] font-mono text-xs font-bold"
                         >
                           software-gl
                         </span>
@@ -437,15 +437,15 @@ export const ExportAndQaModal: React.FC<{
                     </div>
                     <div className="flex items-center gap-2">
                       {job.status === "running" && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#128AFA]" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-blue-text)]" />
                       )}
                       <span
-                        className={`text-[11px] font-bold ${
+                        className={`text-[0.8125rem] font-bold ${
                           job.status === "completed"
-                            ? "text-[#128AFA]"
+                            ? "text-[var(--ba-blue-text)]"
                             : job.status === "failed"
-                              ? "text-[#D6557A]"
-                              : "text-[#4FB3FF]"
+                              ? "text-[var(--ba-pink-text)]"
+                              : "text-[var(--ba-icon)]"
                         }`}
                       >
                         {job.status === "completed"
@@ -462,7 +462,7 @@ export const ExportAndQaModal: React.FC<{
                           target="_blank"
                           rel="noreferrer"
                           download
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold"
                         >
                           <Download className="w-3 h-3" /> 打开 / 下载
                         </a>
@@ -470,22 +470,22 @@ export const ExportAndQaModal: React.FC<{
                     </div>
                   </div>
                   {job.status === "completed" && !job.outputUrl && job.outputPath && (
-                    <div className="text-[11px] font-mono text-[#128AFA] break-all">
+                    <div className="text-[0.8125rem] font-mono text-[var(--ba-blue-text)] break-all">
                       本机落盘路径：{job.outputPath}
                     </div>
                   )}
 
                   {(job.status === "running" || job.status === "queued") && (
-                    <div className="h-1.5 rounded-full bg-[#EAF6FF] overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-[var(--ba-soft)] overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-[#128AFA] to-[#4FB3FF] transition-all"
+                        className="h-full bg-gradient-to-r from-[var(--ba-primary)] to-[var(--ba-accent)] transition-all"
                         style={{ width: `${Math.max(4, job.progress)}%` }}
                       />
                     </div>
                   )}
 
                   {job.error && (
-                    <div className="text-[#D6557A] font-mono text-[11px]">{job.error}</div>
+                    <div className="text-[var(--ba-pink-text)] font-mono text-[0.8125rem]">{job.error}</div>
                   )}
 
                   {job.status === "completed" &&
@@ -494,7 +494,7 @@ export const ExportAndQaModal: React.FC<{
                       <img
                         src={job.outputUrl}
                         alt={job.id}
-                        className="w-full rounded-xl border border-[#9FD8FF]/70 mt-1"
+                        className="w-full rounded-xl border border-[var(--ba-border)] mt-1"
                       />
                     )}
                 </div>
@@ -546,34 +546,34 @@ export const NewProjectModal: React.FC<{
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[var(--ba-backdrop)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden text-[#2B3B5E]"
+        className="w-full max-w-md rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md overflow-hidden text-[var(--ba-text)]"
       >
-        <div className="px-5 py-3.5 border-b border-[#9FD8FF]/70 flex items-center justify-between">
-          <span className="font-bold text-sm">新建视频工程</span>
+        <div className="px-5 py-3.5 border-b border-[var(--ba-border)] flex items-center justify-between">
+          <span className="font-bold text-[0.9375rem]">新建视频工程</span>
           <button
             onClick={onClose}
-            className="p-1 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+            className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-sm">
           <label className="block space-y-1">
-            <span className="text-[#62789B] font-semibold">工程名称</span>
+            <span className="text-[var(--ba-muted)] font-semibold">工程名称</span>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-xl px-3 py-2 border border-[#9FD8FF] bg-[#F4FAFF] text-xs text-[#2B3B5E]"
+              className="w-full rounded-xl px-3 py-2 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm text-[var(--ba-text)]"
             />
           </label>
 
           <div className="space-y-1.5">
-            <span className="text-[#62789B] font-semibold block">
+            <span className="text-[var(--ba-muted)] font-semibold block">
               选择创作工作流（自动加载专属模板与融合 Skill）
             </span>
             <div className="grid grid-cols-2 gap-2">
@@ -594,10 +594,10 @@ export const NewProjectModal: React.FC<{
                     setWorkflowId(id);
                     if (id === "short-viral") setAspect("1080p-9:16");
                   }}
-                  className={`py-2 px-2.5 rounded-xl border font-semibold text-left text-[11px] cursor-pointer transition ${
+                  className={`py-2 px-2.5 rounded-xl border font-semibold text-left text-[0.8125rem] cursor-pointer transition ${
                     workflowId === id
-                      ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA]"
-                      : "border-[#9FD8FF]/70 bg-white text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                      ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                      : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
                   } ${id === "freeform" ? "col-span-2 text-center" : ""}`}
                 >
                   {label}
@@ -607,7 +607,7 @@ export const NewProjectModal: React.FC<{
           </div>
 
           <div className="space-y-1.5">
-            <span className="text-[#62789B] font-semibold block">分辨率与画幅</span>
+            <span className="text-[var(--ba-muted)] font-semibold block">分辨率与画幅</span>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
@@ -622,10 +622,10 @@ export const NewProjectModal: React.FC<{
                 <button
                   key={id}
                   onClick={() => setAspect(id)}
-                  className={`py-2 rounded-xl border font-mono text-[11px] cursor-pointer transition ${
+                  className={`py-2 rounded-xl border font-mono text-[0.8125rem] cursor-pointer transition ${
                     aspect === id
-                      ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA] font-bold"
-                      : "border-[#9FD8FF]/70 bg-white text-[#62789B] hover:bg-[#F4FAFF] hover:text-[#2B3B5E]"
+                      ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold"
+                      : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-muted)] hover:bg-[var(--ba-panel-2)] hover:text-[var(--ba-text)]"
                   }`}
                 >
                   {label}
@@ -642,9 +642,9 @@ export const NewProjectModal: React.FC<{
                   value={customW}
                   onChange={(e) => setCustomW(Number(e.target.value))}
                   placeholder="宽 (px)"
-                  className="rounded-lg px-3 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-xs font-mono text-[#2B3B5E]"
+                  className="rounded-lg px-3 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm font-mono text-[var(--ba-text)]"
                 />
-                <span className="text-[#62789B]">×</span>
+                <span className="text-[var(--ba-muted)]">×</span>
                 <input
                   type="number"
                   min={320}
@@ -653,7 +653,7 @@ export const NewProjectModal: React.FC<{
                   value={customH}
                   onChange={(e) => setCustomH(Number(e.target.value))}
                   placeholder="高 (px)"
-                  className="rounded-lg px-3 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-xs font-mono text-[#2B3B5E]"
+                  className="rounded-lg px-3 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-sm font-mono text-[var(--ba-text)]"
                 />
               </div>
             )}
@@ -662,7 +662,7 @@ export const NewProjectModal: React.FC<{
           <div className="flex justify-end gap-2 pt-2">
             <button
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-[#9FD8FF] bg-white hover:bg-[#F4FAFF] text-[#2B3B5E] font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-text)] font-semibold cursor-pointer"
             >
               取消
             </button>
@@ -676,7 +676,7 @@ export const NewProjectModal: React.FC<{
                 });
                 onClose();
               }}
-              className="px-4 py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold cursor-pointer shadow-xs"
+              className="px-4 py-2 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold cursor-pointer shadow-xs"
             >
               创建工程
             </button>

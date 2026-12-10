@@ -2,31 +2,99 @@
 
 :root {
   color-scheme: light;
-  /* 碧蓝档案 · 配色系统 (Blue Archive Palette) */
+  font-size: 16px;
+
+  /* 护眼柔光 · 碧蓝档案配色系统 (Eye-Care Soft Blue Archive Light)
+   * 目标：去刺眼纯白眩光、拉高文字对比度（主文字 ~14.5:1，辅助文字 ~7.1:1）、保持清透碧蓝质感 */
+  --ba-bg: #d7e3f0;
+  --ba-stage-top: #dfe9f4;
+  --ba-stage-bottom: #cfdeed;
+  --ba-panel: #f2f6fb;
+  --ba-panel-2: #e6eef7;
+  --ba-elevated: #f9fbfe;
+  --ba-soft: #dceaf8;
+  --ba-soft-hover: #cde1f5;
+  --ba-border: #b6cbe1;
+  --ba-border-soft: rgba(164, 190, 218, 0.72);
+  --ba-border-strong: #89b0d8;
+
+  --ba-text: #142138;
+  --ba-text-2: #2b3f5e;
+  --ba-muted: #3f5575;
+
   --ba-primary: #128afa;
-  --ba-primary-hover: #0b78e5;
-  --ba-accent: #4fb3ff;
-  --ba-border: #9fd8ff;
-  --ba-border-soft: rgba(159, 216, 255, 0.58);
-  --ba-bg: #eaf6ff;
-  --ba-panel: #ffffff;
-  --ba-panel-2: #f4faff;
-  --ba-text: #2b3b5e;
-  --ba-muted: #62789b;
-  --ba-pink: #ff8fab;
-  --ba-pink-deep: #d6557a;
-  --ba-pink-soft: #fff1f5;
-  --ba-yellow: #ffc93f;
-  --ba-yellow-deep: #9c6c00;
-  --ba-yellow-soft: #fff9e3;
+  --ba-primary-hover: #0a73dc;
+  --ba-blue-text: #0b60c2;
+  --ba-icon: #1875d1;
+  --ba-accent: #3d9df5;
+
+  --ba-pink-bg: #f5e6ec;
+  --ba-pink-hover: #edd7e0;
+  --ba-pink-border: #d99ab0;
+  --ba-pink-text: #9e1f4a;
+  --ba-pink-solid: #df658d;
+
+  --ba-yellow-bg: #f4ead0;
+  --ba-yellow-hover: #ecddba;
+  --ba-yellow-border: #d4ad52;
+  --ba-yellow-text: #734600;
+  --ba-yellow-solid: #e4a812;
+
+  --ba-backdrop: rgba(18, 30, 52, 0.48);
 
   /* 统一映射到 Studio 全局变量 */
   --studio-bg: var(--ba-bg);
   --studio-panel: var(--ba-panel);
   --studio-panel-2: var(--ba-panel-2);
-  --studio-border: var(--ba-border-soft);
+  --studio-border: var(--ba-border);
   --studio-text: var(--ba-text);
   --studio-muted: var(--ba-muted);
+}
+
+/* 可选：深空护眼蓝暗色模式（夜间长时间剪辑零眩光） */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ba-bg: #0f1724;
+  --ba-stage-top: #121c2c;
+  --ba-stage-bottom: #0c131f;
+  --ba-panel: #162133;
+  --ba-panel-2: #1c2a40;
+  --ba-elevated: #21324c;
+  --ba-soft: #1b3453;
+  --ba-soft-hover: #24436b;
+  --ba-border: #304769;
+  --ba-border-soft: rgba(64, 93, 134, 0.72);
+  --ba-border-strong: #4e73a6;
+
+  --ba-text: #eef4fc;
+  --ba-text-2: #cfddf0;
+  --ba-muted: #9eb5d1;
+
+  --ba-primary: #1e8ef8;
+  --ba-primary-hover: #3ca0ff;
+  --ba-blue-text: #6fc0ff;
+  --ba-icon: #62b6ff;
+  --ba-accent: #4aa6fb;
+
+  --ba-pink-bg: #2c1d28;
+  --ba-pink-hover: #3a2534;
+  --ba-pink-border: #82425e;
+  --ba-pink-text: #ff9ebb;
+  --ba-pink-solid: #e36a91;
+
+  --ba-yellow-bg: #2c2415;
+  --ba-yellow-hover: #3a2f1a;
+  --ba-yellow-border: #8e6c28;
+  --ba-yellow-text: #ffd46b;
+  --ba-yellow-solid: #efb92e;
+
+  --ba-backdrop: rgba(5, 10, 20, 0.72);
+}
+
+/* 大字护眼模式（高分屏 2K/4K 友好，全站 rem 自动等比放大） */
+:root[data-font="large"] {
+  font-size: 18px;
 }
 
 * {
@@ -41,49 +109,56 @@ body,
   overflow: hidden;
   background-color: var(--studio-bg);
   color: var(--studio-text);
-  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", Inter, system-ui, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* 雾白蓝 · 切面玻璃天空舞台质感 */
+/* 柔和防眩光雾蓝舞台背景（去除刺眼纯白强反光） */
 .ba-stage-bg {
-  background-color: #eaf6ff;
+  background-color: var(--ba-bg);
   background-image:
-    linear-gradient(128deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 36%),
-    linear-gradient(235deg, rgba(159, 216, 255, 0.32) 0%, rgba(234, 246, 255, 0) 44%),
-    radial-gradient(circle at 18% 14%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 46%),
-    radial-gradient(circle at 86% 88%, rgba(79, 179, 255, 0.14) 0%, rgba(234, 246, 255, 0) 52%);
+    linear-gradient(155deg, var(--ba-stage-top) 0%, var(--ba-bg) 52%, var(--ba-stage-bottom) 100%);
 }
 
-/* 轻盈悬浮玻璃面板阴影 */
+/* 柔和层次阴影 */
 .ba-shadow-sm {
-  box-shadow: 0 2px 10px rgba(43, 59, 94, 0.05);
+  box-shadow: 0 2px 8px rgba(15, 29, 54, 0.07);
 }
 
 .ba-shadow-md {
-  box-shadow: 0 10px 30px rgba(18, 138, 250, 0.09), 0 2px 8px rgba(43, 59, 94, 0.05);
+  box-shadow: 0 12px 32px rgba(15, 29, 54, 0.14), 0 2px 8px rgba(15, 29, 54, 0.08);
 }
 
 .ba-shadow-stage {
-  box-shadow: 0 20px 56px rgba(43, 59, 94, 0.14), 0 0 0 1px rgba(159, 216, 255, 0.85);
+  box-shadow: 0 18px 48px rgba(15, 29, 54, 0.2), 0 0 0 1px var(--ba-border);
 }
 
-/* 输入框统一清透聚焦态 */
+/* 输入框清晰聚焦态与可读占位符 */
+input::placeholder,
+textarea::placeholder {
+  color: var(--ba-muted);
+  opacity: 0.78;
+}
+
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid rgba(79, 179, 255, 0.45);
+  outline: 2px solid color-mix(in srgb, var(--ba-primary) 42%, transparent);
   outline-offset: 0;
-  border-color: #4fb3ff !important;
+  border-color: var(--ba-primary) !important;
 }
 
-/* Crisp sky-blue custom scrollbars */
+/* 清晰柔和滚动条 */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -91,10 +166,10 @@ select:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(159, 216, 255, 0.7);
+  background: color-mix(in srgb, var(--ba-border-strong) 68%, transparent);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(79, 179, 255, 0.88);
+  background: var(--ba-icon);
 }

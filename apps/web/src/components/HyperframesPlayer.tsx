@@ -594,7 +594,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   };
 
   return (
-    <main className="flex-1 flex flex-col overflow-hidden relative bg-[#EAF6FF] text-[#2B3B5E]">
+    <main className="flex-1 flex flex-col overflow-hidden relative bg-[var(--ba-soft)] text-[var(--ba-text)]">
       {/* Hidden synchronized HTML5 audio preview elements */}
       <div className="hidden" aria-hidden="true">
         {(project.audioTracks ?? []).map((t) => {
@@ -615,7 +615,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
       </div>
 
       {/* Top Review Strip */}
-      <div className="h-10 shrink-0 px-3.5 border-b border-[#9FD8FF]/70 bg-white flex items-center justify-between gap-2 text-[11px]">
+      <div className="h-10 shrink-0 px-3.5 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] flex items-center justify-between gap-2 text-[0.8125rem]">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             onClick={() => {
@@ -624,14 +624,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
               setDragBox(null);
               setAnnotateMode((v) => !v);
             }}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[0.8125rem] font-semibold transition cursor-pointer ${
               annotateMode
-                ? "border-[#128AFA] bg-[#128AFA] text-white shadow-xs"
-                : "border-[#9FD8FF] bg-[#F4FAFF] text-[#2B3B5E] hover:bg-[#EAF6FF]"
+                ? "border-[var(--ba-primary)] bg-[var(--ba-primary)] text-white shadow-xs"
+                : "border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[var(--ba-text)] hover:bg-[var(--ba-soft)]"
             }`}
             title="开启后可在画面单击标点或按住拖拽框选区域，填写修改说明直派外部 Agent 或现场副导"
           >
-            <Crosshair className={`w-3 h-3 ${annotateMode ? "text-white" : "text-[#4FB3FF]"}`} />
+            <Crosshair className={`w-3 h-3 ${annotateMode ? "text-white" : "text-[var(--ba-icon)]"}`} />
             {annotateMode ? "退出指哪改哪" : "指哪改哪"}
           </button>
 
@@ -643,31 +643,31 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 setShowShortcutPopover(false);
                 setShowStylePopover((v) => !v);
               }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[0.8125rem] font-semibold transition cursor-pointer ${
                 showStylePopover
-                  ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA]"
-                  : "border-[#9FD8FF]/80 bg-white text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                  ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                  : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
               }`}
               title="一键切换全片主题配色皮肤（含碧蓝晴空）与字幕样式"
             >
-              <Palette className="w-3 h-3 text-[#4FB3FF]" />
+              <Palette className="w-3 h-3 text-[var(--ba-icon)]" />
               风格 / 字幕
             </button>
 
             {showStylePopover && (
-              <div className="absolute left-0 top-9 z-40 w-80 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3.5 space-y-3 text-xs text-[#2B3B5E]">
+              <div className="absolute left-0 top-9 z-40 w-80 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-3.5 space-y-3 text-sm text-[var(--ba-text)]">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs">一键换肤与字幕样式（实时生效）</span>
+                  <span className="font-bold text-sm">一键换肤与字幕样式（实时生效）</span>
                   <button
                     onClick={() => setShowStylePopover(false)}
-                    className="p-0.5 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+                    className="p-0.5 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-[#62789B] font-semibold">画面配色皮肤</div>
+                  <div className="text-xs text-[var(--ba-muted)] font-semibold">画面配色皮肤</div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {THEME_OPTIONS.map((t) => {
                       const active = activeTheme === t.id;
@@ -680,14 +680,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                               "ui_theme_skin",
                             )
                           }
-                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[0.8125rem] cursor-pointer transition ${
                             active
-                              ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA] font-bold"
-                              : "border-[#9FD8FF]/65 bg-white hover:bg-[#F4FAFF] text-[#2B3B5E]"
+                              ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold"
+                              : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-text)]"
                           }`}
                         >
                           <span
-                            className="w-3.5 h-3.5 rounded-full border border-[#9FD8FF] shrink-0"
+                            className="w-3.5 h-3.5 rounded-full border border-[var(--ba-border)] shrink-0"
                             style={{ backgroundColor: t.swatch }}
                           />
                           <span className="truncate">{t.name}</span>
@@ -698,7 +698,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-[#62789B] font-semibold">自动同步字幕样式</div>
+                  <div className="text-xs text-[var(--ba-muted)] font-semibold">自动同步字幕样式</div>
                   <div className="flex flex-wrap gap-1.5">
                     {CAPTION_OPTIONS.map((c) => {
                       const active = activeCaption === c.id;
@@ -711,10 +711,10 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                               "ui_caption_style",
                             )
                           }
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition ${
+                          className={`px-2.5 py-1 rounded-lg border text-[0.8125rem] cursor-pointer transition ${
                             active
-                              ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA] font-bold"
-                              : "border-[#9FD8FF]/65 bg-white hover:bg-[#F4FAFF] text-[#2B3B5E]"
+                              ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold"
+                              : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-text)]"
                           }`}
                         >
                           {c.name}
@@ -731,18 +731,18 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
           <button
             onClick={cycleSafeOverlay}
             title="切换抖音 9:16 / 小红书 3:4 / 参考网格安全区避让遮罩"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[0.8125rem] font-medium transition cursor-pointer ${
               safeOverlay !== "off"
-                ? "border-[#4FB3FF] bg-[#EAF6FF] text-[#128AFA] font-semibold"
-                : "border-[#9FD8FF]/70 bg-white text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                ? "border-[var(--ba-border-strong)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-semibold"
+                : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
             }`}
           >
-            <Grid className="w-3 h-3 text-[#4FB3FF]" />
+            <Grid className="w-3 h-3 text-[var(--ba-icon)]" />
             <span className="hidden md:inline">{SAFE_OVERLAY_LABELS[safeOverlay]}</span>
           </button>
 
           {beats.length > 0 && (
-            <span className="hidden lg:inline-flex px-2 py-0.5 rounded-full bg-[#FFF9E3] text-[#9C6C00] border border-[#FFC93F] font-mono text-[10px] font-semibold">
+            <span className="hidden lg:inline-flex px-2 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border border-[var(--ba-yellow-border)] font-mono text-xs font-semibold">
               {beats.length} 鼓点
             </span>
           )}
@@ -756,42 +756,42 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 setShowShortcutPopover(false);
                 setShowLintPopover((v) => !v);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[0.8125rem] font-semibold transition cursor-pointer ${
                 lintOk
-                  ? "border-[#9FD8FF] bg-[#EAF6FF] text-[#128AFA] hover:bg-[#DFF1FF]"
-                  : "border-[#FFC93F] bg-[#FFF9E3] text-[#9C6C00] hover:bg-[#FFF2C2] animate-pulse"
+                  ? "border-[var(--ba-border)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft-hover)]"
+                  : "border-[var(--ba-yellow-border)] bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] hover:bg-[var(--ba-yellow-hover)] animate-pulse"
               }`}
               title="查看防翻车护栏 #1 质检报告"
             >
               {lintOk ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-[#128AFA]" />
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--ba-blue-text)]" />
               ) : (
-                <AlertTriangle className="w-3.5 h-3.5 text-[#D99100]" />
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--ba-yellow-text)]" />
               )}
               {lintOk ? "护栏通过" : `${lintErrors.length} 处隐患`}
             </button>
 
             {showLintPopover && (
-              <div className="absolute right-0 top-9 z-40 w-96 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3.5 space-y-2.5 text-xs text-[#2B3B5E]">
+              <div className="absolute right-0 top-9 z-40 w-96 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-3.5 space-y-2.5 text-sm text-[var(--ba-text)]">
                 <div className="flex items-center justify-between">
                   <div className="font-bold flex items-center gap-1.5">
                     {lintOk ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#128AFA]" />
+                      <CheckCircle2 className="w-4 h-4 text-[var(--ba-blue-text)]" />
                     ) : (
-                      <AlertTriangle className="w-4 h-4 text-[#D99100]" />
+                      <AlertTriangle className="w-4 h-4 text-[var(--ba-yellow-text)]" />
                     )}
                     防翻车护栏 #1 质检报告
                   </div>
                   <button
                     onClick={() => setShowLintPopover(false)}
-                    className="p-1 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+                    className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 {lintOk ? (
-                  <div className="text-[11px] text-[#128AFA] bg-[#EAF6FF] border border-[#9FD8FF]/70 rounded-lg p-2.5 leading-relaxed">
+                  <div className="text-[0.8125rem] text-[var(--ba-blue-text)] bg-[var(--ba-soft)] border border-[var(--ba-border)] rounded-lg p-2.5 leading-relaxed">
                     当前 HyperFrames 画面 100% 符合逐帧确定性规范，4K 导出不会错位或白屏。
                   </div>
                 ) : (
@@ -800,7 +800,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       {lintErrors.map((err, idx) => (
                         <div
                           key={idx}
-                          className="p-2 rounded-lg bg-[#FFF9E3] border border-[#FFC93F] text-[#9C6C00] text-[11px] leading-snug"
+                          className="p-2 rounded-lg bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)] text-[0.8125rem] leading-snug"
                         >
                           {err}
                         </div>
@@ -816,7 +816,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                             priority: "high",
                           });
                         }}
-                        className="py-2 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+                        className="py-2 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <ClipboardPlus className="w-3.5 h-3.5" />
                         派给外部 Agent 修
@@ -828,7 +828,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                             `防翻车护栏 #1 检出了以下问题，请立即帮我自动修复 HyperFrames 代码并重新通过质检：\n${lintErrors.join("\n")}`,
                           );
                         }}
-                        className="py-2 rounded-lg bg-[#FFF1F5] border border-[#FF8FAB] text-[#D6557A] hover:bg-[#FFE3EC] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+                        className="py-2 rounded-lg bg-[var(--ba-pink-bg)] border border-[var(--ba-pink-border)] text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-hover)] font-bold text-[0.8125rem] flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Wrench className="w-3.5 h-3.5" />
                         让现场副导修复
@@ -838,10 +838,10 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 )}
 
                 {lintWarnings.length > 0 && (
-                  <div className="space-y-1 pt-2 border-t border-[#9FD8FF]/50">
-                    <div className="text-[10px] text-[#62789B] font-semibold">优化建议：</div>
+                  <div className="space-y-1 pt-2 border-t border-[var(--ba-border)]">
+                    <div className="text-xs text-[var(--ba-muted)] font-semibold">优化建议：</div>
                     {lintWarnings.map((w, i) => (
-                      <div key={i} className="text-[11px] text-[#9C6C00]">
+                      <div key={i} className="text-[0.8125rem] text-[var(--ba-yellow-text)]">
                         • {w}
                       </div>
                     ))}
@@ -855,12 +855,12 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             onClick={() => void handleRunAudit()}
             disabled={auditing}
             title="运行无头浏览器 3 帧实机防错位审计"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer disabled:opacity-40 transition"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] cursor-pointer disabled:opacity-40 transition"
           >
             {auditing ? (
-              <Loader2 className="w-3 h-3 animate-spin text-[#128AFA]" />
+              <Loader2 className="w-3 h-3 animate-spin text-[var(--ba-blue-text)]" />
             ) : (
-              <RefreshCw className="w-3 h-3 text-[#4FB3FF]" />
+              <RefreshCw className="w-3 h-3 text-[var(--ba-icon)]" />
             )}
             <span className="hidden md:inline">实机审计</span>
           </button>
@@ -874,13 +874,13 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 setShowShortcutPopover((v) => !v);
               }}
               title="审片快捷键速查"
-              className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#62789B] hover:text-[#128AFA] cursor-pointer transition"
+              className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer transition"
             >
               <Keyboard className="w-3.5 h-3.5" />
             </button>
             {showShortcutPopover && (
-              <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3 space-y-1.5 text-[11px] text-[#2B3B5E]">
-                <div className="font-bold text-xs mb-1">快捷键速查</div>
+              <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-3 space-y-1.5 text-[0.8125rem] text-[var(--ba-text)]">
+                <div className="font-bold text-sm mb-1">快捷键速查</div>
                 {[
                   ["Space", "播放 / 暂停"],
                   ["← / →", "逐帧后退 / 前进"],
@@ -890,8 +890,8 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                   ["Esc", "退出指哪改哪"],
                 ].map(([k, desc]) => (
                   <div key={k} className="flex items-center justify-between">
-                    <span className="text-[#62789B]">{desc}</span>
-                    <kbd className="px-1.5 py-0.5 rounded bg-[#EAF6FF] border border-[#9FD8FF] font-mono text-[10px] text-[#128AFA] font-semibold">
+                    <span className="text-[var(--ba-muted)]">{desc}</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--ba-soft)] border border-[var(--ba-border)] font-mono text-xs text-[var(--ba-blue-text)] font-semibold">
                       {k}
                     </kbd>
                   </div>
@@ -903,7 +903,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
           <button
             onClick={openSourceDrawer}
             title="高级选项：查看或手动微调 HyperFrames 源码（一般无需碰，交给外部 Agent 或右侧副导即可）"
-            className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#62789B] hover:text-[#128AFA] cursor-pointer transition"
+            className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer transition"
           >
             <Code2 className="w-3.5 h-3.5" />
           </button>
@@ -936,33 +936,33 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
           {/* Platform Safe-Zone Overlays (Non-blocking) */}
           {safeOverlay === "grid" && (
             <div className="pointer-events-none absolute inset-0 z-10">
-              <div className="absolute inset-[5%] border border-dashed border-[#4FB3FF]/80" />
-              <div className="absolute inset-[10%] border border-dashed border-[#FFC93F]/85" />
-              <div className="absolute left-1/2 top-0 bottom-0 border-l border-dashed border-[#9FD8FF]/55" />
-              <div className="absolute top-1/2 left-0 right-0 border-t border-dashed border-[#9FD8FF]/55" />
+              <div className="absolute inset-[5%] border border-dashed border-[var(--ba-border-strong)]" />
+              <div className="absolute inset-[10%] border border-dashed border-[var(--ba-yellow-border)]" />
+              <div className="absolute left-1/2 top-0 bottom-0 border-l border-dashed border-[var(--ba-border)]" />
+              <div className="absolute top-1/2 left-0 right-0 border-t border-dashed border-[var(--ba-border)]" />
             </div>
           )}
 
           {safeOverlay === "douyin" && (
-            <div className="pointer-events-none absolute inset-0 z-10 text-[10px] font-bold">
-              <div className="absolute top-0 inset-x-0 h-[11%] bg-[#FFC93F]/22 border-b border-dashed border-[#FFC93F] flex items-center justify-center text-white drop-shadow">
+            <div className="pointer-events-none absolute inset-0 z-10 text-xs font-bold">
+              <div className="absolute top-0 inset-x-0 h-[11%] bg-[var(--ba-yellow-solid)]/25 border-b border-dashed border-[var(--ba-yellow-border)] flex items-center justify-center text-white drop-shadow">
                 抖音顶部导航避让区
               </div>
-              <div className="absolute right-0 top-[42%] bottom-[22%] w-[15%] bg-[#FF8FAB]/28 border-l border-dashed border-[#FF8FAB] flex items-center justify-center text-white drop-shadow [writing-mode:vertical-rl]">
+              <div className="absolute right-0 top-[42%] bottom-[22%] w-[15%] bg-[var(--ba-pink-solid)]/25 border-l border-dashed border-[var(--ba-pink-border)] flex items-center justify-center text-white drop-shadow [writing-mode:vertical-rl]">
                 右侧点赞/头像列
               </div>
-              <div className="absolute bottom-0 inset-x-0 h-[22%] bg-[#FFC93F]/24 border-t border-dashed border-[#FFC93F] flex items-center justify-center text-white drop-shadow">
+              <div className="absolute bottom-0 inset-x-0 h-[22%] bg-[var(--ba-yellow-solid)]/25 border-t border-dashed border-[var(--ba-yellow-border)] flex items-center justify-center text-white drop-shadow">
                 抖音底部文案与进度条避让区（字幕请放在此线上方）
               </div>
             </div>
           )}
 
           {safeOverlay === "xhs" && (
-            <div className="pointer-events-none absolute inset-0 z-10 text-[10px] font-bold">
-              <div className="absolute top-0 inset-x-0 h-[10%] bg-[#4FB3FF]/22 border-b border-dashed border-[#4FB3FF] flex items-center justify-center text-white drop-shadow">
+            <div className="pointer-events-none absolute inset-0 z-10 text-xs font-bold">
+              <div className="absolute top-0 inset-x-0 h-[10%] bg-[var(--ba-primary)]/22 border-b border-dashed border-[var(--ba-border-strong)] flex items-center justify-center text-white drop-shadow">
                 小红书顶部返回栏避让区
               </div>
-              <div className="absolute bottom-0 inset-x-0 h-[18%] bg-[#FF8FAB]/26 border-t border-dashed border-[#FF8FAB] flex items-center justify-center text-white drop-shadow">
+              <div className="absolute bottom-0 inset-x-0 h-[18%] bg-[var(--ba-pink-solid)]/25 border-t border-dashed border-[var(--ba-pink-border)] flex items-center justify-center text-white drop-shadow">
                 小红书底部标题 / 互动栏避让区
               </div>
             </div>
@@ -984,7 +984,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
               }
               title={`${c.authorName}: ${c.content}（点击一键派给外部 Agent）`}
               style={{ left: `${c.xPercent}%`, top: `${c.yPercent}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2.5 py-0.5 rounded-full bg-[#FFC93F] text-[#2B3B5E] font-bold text-[10px] shadow-md border-2 border-white hover:scale-110 transition cursor-pointer max-w-48 truncate"
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2.5 py-0.5 rounded-full bg-[var(--ba-yellow-solid)] text-[#142138] font-bold text-xs shadow-md border-2 border-white hover:scale-110 transition cursor-pointer max-w-48 truncate"
             >
               💬 {c.content}
             </button>
@@ -1058,9 +1058,9 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 }
                 setDragBox(null);
               }}
-              className="absolute inset-0 z-30 cursor-crosshair bg-[#128AFA]/8 border-2 border-[#4FB3FF] select-none touch-none"
+              className="absolute inset-0 z-30 cursor-crosshair bg-[var(--ba-primary)]/10 border-2 border-[var(--ba-border-strong)] select-none touch-none"
             >
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md pointer-events-none whitespace-nowrap">
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-[var(--ba-elevated)]/95 border border-[var(--ba-border)] text-[var(--ba-text)] text-sm font-semibold ba-shadow-md pointer-events-none whitespace-nowrap">
                 单击标点 或 按住拖拽框选区域，松手填修改说明（按 ESC 退出）
               </div>
 
@@ -1073,9 +1073,9 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                     width: `${Math.abs(dragBox.curX - dragBox.startX)}%`,
                     height: `${Math.abs(dragBox.curY - dragBox.startY)}%`,
                   }}
-                  className="pointer-events-none absolute border-2 border-dashed border-[#128AFA] bg-[#128AFA]/18 rounded-md shadow-[0_0_0_1px_rgba(255,255,255,0.8)]"
+                  className="pointer-events-none absolute border-2 border-dashed border-[var(--ba-primary)] bg-[var(--ba-primary)]/20 rounded-md shadow-[0_0_0_1px_rgba(255,255,255,0.8)]"
                 >
-                  <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-[#128AFA] text-white font-mono text-[10px] font-bold whitespace-nowrap">
+                  <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-[var(--ba-primary)] text-white font-mono text-xs font-bold whitespace-nowrap">
                     {Math.abs(dragBox.curX - dragBox.startX).toFixed(0)}% ×{" "}
                     {Math.abs(dragBox.curY - dragBox.startY).toFixed(0)}%
                   </span>
@@ -1099,17 +1099,17 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                     width: `${pinDraft.x2 - pinDraft.x1}%`,
                     height: `${pinDraft.y2 - pinDraft.y1}%`,
                   }}
-                  className="pointer-events-none absolute z-35 border-2 border-[#128AFA] bg-[#128AFA]/16 rounded-lg shadow-[0_0_0_2px_rgba(255,255,255,0.85)]"
+                  className="pointer-events-none absolute z-35 border-2 border-[var(--ba-primary)] bg-[var(--ba-primary)]/18 rounded-lg shadow-[0_0_0_2px_rgba(255,255,255,0.85)]"
                 >
-                  <span className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
-                  <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
-                  <span className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
-                  <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
+                  <span className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-full bg-[var(--ba-panel)] border-2 border-[var(--ba-primary)]" />
+                  <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-[var(--ba-panel)] border-2 border-[var(--ba-primary)]" />
+                  <span className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-full bg-[var(--ba-panel)] border-2 border-[var(--ba-primary)]" />
+                  <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-[var(--ba-panel)] border-2 border-[var(--ba-primary)]" />
                 </div>
               ) : (
                 <div
                   style={{ left: `${pinDraft.x}%`, top: `${pinDraft.y}%` }}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full border-2 border-white bg-[var(--ba-primary)]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
                 />
               )}
               <div
@@ -1119,15 +1119,15 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 }}
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="absolute z-40 w-80 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3 space-y-2 text-xs text-[#2B3B5E]"
+                className="absolute z-40 w-80 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-3 space-y-2 text-sm text-[var(--ba-text)]"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[#128AFA] font-mono font-semibold">
+                <div className="flex items-center justify-between gap-2 text-[0.8125rem] text-[var(--ba-blue-text)] font-mono font-semibold">
                   <span className="truncate">
                     {formatClock(currentSec)} · {formatPinLocation(pinDraft).shortLabel}
                   </span>
                   <button
                     onClick={() => setPinDraft(null)}
-                    className="text-[#62789B] hover:text-[#2B3B5E] cursor-pointer shrink-0"
+                    className="text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1148,13 +1148,13 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       ? "写下对这个框选区域的要求（如：重排卡片、换字号、加高亮边框/动效）..."
                       : "说一下这里怎么改（如：标题放大、换高亮色、加点击波纹）..."
                   }
-                  className="w-full rounded-xl px-2.5 py-1.5 bg-[#F4FAFF] border border-[#9FD8FF] text-xs text-[#2B3B5E] placeholder:text-[#62789B]/70 resize-none"
+                  className="w-full rounded-xl px-2.5 py-1.5 bg-[var(--ba-panel-2)] border border-[var(--ba-border)] text-sm text-[var(--ba-text)] placeholder:text-[var(--ba-muted)]/80 resize-none"
                 />
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     disabled={!pinDraft.text.trim() || dispatchingPin}
                     onClick={() => void sendPinToExternalAgent()}
-                    className="py-1.5 px-2 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                    className="py-1.5 px-2 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
                     title="直接写入外部 Agent 交接任务板（带精确时间码与点/框坐标）"
                   >
                     {dispatchingPin ? (
@@ -1167,7 +1167,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                   <button
                     disabled={!pinDraft.text.trim()}
                     onClick={sendPinToDirector}
-                    className="py-1.5 px-2 rounded-lg bg-[#FFF1F5] border border-[#FF8FAB] hover:bg-[#FFE3EC] text-[#D6557A] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                    className="py-1.5 px-2 rounded-lg bg-[var(--ba-pink-bg)] border border-[var(--ba-pink-border)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] font-bold text-[0.8125rem] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
                     title="交给右侧 MomoTalk 现场副导即时微调"
                   >
                     <Send className="w-3 h-3" />
@@ -1183,16 +1183,16 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
         {isFullscreen && (
           <button
             onClick={toggleFullscreen}
-            className="absolute top-4 right-4 z-50 px-3 py-1.5 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold flex items-center gap-1.5 ba-shadow-md cursor-pointer"
+            className="absolute top-4 right-4 z-50 px-3 py-1.5 rounded-full bg-[var(--ba-elevated)]/95 border border-[var(--ba-border)] text-[var(--ba-text)] text-sm font-semibold flex items-center gap-1.5 ba-shadow-md cursor-pointer"
           >
-            <Minimize2 className="w-3.5 h-3.5 text-[#128AFA]" />
+            <Minimize2 className="w-3.5 h-3.5 text-[var(--ba-blue-text)]" />
             退出全屏
           </button>
         )}
       </div>
 
       {/* Bottom Scrubber + Visual Scene Beat Strip + Transport Controls */}
-      <div className="shrink-0 px-4 pt-2.5 pb-3 border-t border-[#9FD8FF]/70 bg-white space-y-2">
+      <div className="shrink-0 px-4 pt-2.5 pb-3 border-t border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2">
         {/* Scrubbable Progress Bar with Vibrant Yellow Beat Ticks */}
         <div className="relative flex items-center h-4">
           <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-3">
@@ -1202,7 +1202,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 <div
                   key={`${b}-${idx}`}
                   style={{ left: `${pct}%` }}
-                  className="absolute top-0 bottom-0 w-[2.5px] bg-[#FFC93F] rounded-full shadow-2xs"
+                  className="absolute top-0 bottom-0 w-[2.5px] bg-[var(--ba-yellow-solid)] rounded-full shadow-2xs"
                 />
               );
             })}
@@ -1230,10 +1230,10 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 <div
                   key={`${sc.index}-${sc.startSec}`}
                   style={{ flexGrow: Math.max(1, Math.round(sc.durationSec)) }}
-                  className={`min-w-32 flex items-center justify-between gap-1 px-2.5 py-1 rounded-xl border text-[11px] transition ${
+                  className={`min-w-32 flex items-center justify-between gap-1 px-2.5 py-1 rounded-xl border text-[0.8125rem] transition ${
                     isCurrent
-                      ? "bg-[#EAF6FF] border-[#128AFA] text-[#128AFA] font-bold shadow-2xs"
-                      : "bg-[#F4FAFF] border-[#9FD8FF]/70 text-[#2B3B5E] hover:border-[#4FB3FF]"
+                      ? "bg-[var(--ba-soft)] border-[var(--ba-primary)] text-[var(--ba-blue-text)] font-bold shadow-2xs"
+                      : "bg-[var(--ba-panel-2)] border-[var(--ba-border)] text-[var(--ba-text)] hover:border-[var(--ba-primary)]"
                   }`}
                 >
                   <button
@@ -1244,7 +1244,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                     className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer"
                     title={`跳转到第 ${sc.index} 幕（${sc.startSec}s – ${(sc.startSec + sc.durationSec).toFixed(1)}s）`}
                   >
-                    <span className="font-mono text-[#4FB3FF] shrink-0">#{sc.index}</span>
+                    <span className="font-mono text-[var(--ba-icon)] shrink-0">#{sc.index}</span>
                     <span className="truncate">{sc.label}</span>
                   </button>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -1258,7 +1258,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                         })
                       }
                       title={`将第 ${sc.index} 幕优化需求直接派给外部 Agent`}
-                      className="p-0.5 rounded hover:bg-[#9FD8FF]/35 text-[#4FB3FF] hover:text-[#128AFA] cursor-pointer"
+                      className="p-0.5 rounded hover:bg-[var(--ba-soft-hover)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] cursor-pointer"
                     >
                       <ClipboardPlus className="w-3 h-3" />
                     </button>
@@ -1269,7 +1269,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                         )
                       }
                       title={`让现场副导微调第 ${sc.index} 幕`}
-                      className="p-0.5 rounded hover:bg-[#FFF1F5] text-[#FF8FAB] cursor-pointer"
+                      className="p-0.5 rounded hover:bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3" />
                     </button>
@@ -1281,11 +1281,11 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
         )}
 
         {/* Transport Buttons + Speed/Loop/Fullscreen + Quick Resolution Picker */}
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <div className="font-mono text-[11px] tabular-nums text-[#2B3B5E] font-semibold min-w-32">
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <div className="font-mono text-[0.8125rem] tabular-nums text-[var(--ba-text)] font-semibold min-w-32">
             {formatClock(currentSec)}
-            <span className="text-[#62789B] font-normal"> / {formatClock(totalSec)}</span>
-            <span className="ml-2 text-[#62789B]/75 hidden sm:inline font-normal">#{currentFrame}</span>
+            <span className="text-[var(--ba-muted)] font-normal"> / {formatClock(totalSec)}</span>
+            <span className="ml-2 text-[var(--ba-muted)] hidden sm:inline font-normal">#{currentFrame}</span>
           </div>
 
           <div className="flex items-center gap-1">
@@ -1295,7 +1295,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 onFrameChange(0);
               }}
               title="回到第 0 秒 (Home)"
-              className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer transition"
+              className="p-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-[var(--ba-text)] cursor-pointer transition"
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
@@ -1305,14 +1305,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 onFrameChange(Math.max(0, currentFrame - 1));
               }}
               title="上一帧 (←)"
-              className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer transition"
+              className="p-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-[var(--ba-text)] cursor-pointer transition"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
               onClick={() => setIsPlaying((p) => !p)}
               title="播放 / 暂停 (空格)"
-              className="w-9 h-9 rounded-full bg-[#128AFA] hover:bg-[#0B78E5] text-white flex items-center justify-center shadow-sm cursor-pointer transition"
+              className="w-9 h-9 rounded-full bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white flex items-center justify-center shadow-sm cursor-pointer transition"
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
@@ -1322,14 +1322,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 onFrameChange(Math.min(totalFrames - 1, currentFrame + 1));
               }}
               title="下一帧 (→)"
-              className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer transition"
+              className="p-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-[var(--ba-text)] cursor-pointer transition"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
             <button
               onClick={cyclePlaybackRate}
               title="切换预览播放倍速（画面与配音同步）"
-              className="px-2 py-1 rounded-lg border border-[#9FD8FF]/70 bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#128AFA] font-mono text-[10px] font-bold cursor-pointer transition"
+              className="px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-mono text-xs font-bold cursor-pointer transition"
             >
               {playbackRate}×
             </button>
@@ -1338,8 +1338,8 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
               title={loopPlay ? "循环播放：已开启 (L)" : "循环播放：已关闭 (L)"}
               className={`p-1.5 rounded-lg cursor-pointer transition ${
                 loopPlay
-                  ? "bg-[#EAF6FF] text-[#128AFA]"
-                  : "text-[#62789B] hover:bg-[#EAF6FF]"
+                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                  : "text-[var(--ba-muted)] hover:bg-[var(--ba-soft)]"
               }`}
             >
               <Repeat className="w-3.5 h-3.5" />
@@ -1347,7 +1347,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             <button
               onClick={() => setReloadNonce((n) => n + 1)}
               title="刷新预览画面"
-              className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#62789B] hover:text-[#128AFA] cursor-pointer transition"
+              className="p-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer transition"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
@@ -1372,7 +1372,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 }
               }}
               title="快速切换画布比例与分辨率"
-              className="rounded-lg px-2 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-[#2B3B5E] text-[11px] font-semibold cursor-pointer"
+              className="rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[var(--ba-text)] text-[0.8125rem] font-semibold cursor-pointer"
             >
               {RES_PRESETS.map((p) => (
                 <option key={p.label} value={`${p.width}x${p.height}`}>
@@ -1396,29 +1396,29 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 setShowCustomResPopover((v) => !v);
               }}
               title="手动自定义视频比例与宽高像素"
-              className={`px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition ${
+              className={`px-2 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition ${
                 showCustomResPopover
-                  ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA]"
-                  : "border-[#9FD8FF]/70 bg-white text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
+                  ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                  : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] hover:bg-[var(--ba-panel-2)]"
               }`}
             >
               自定义
             </button>
 
             {showCustomResPopover && (
-              <div className="absolute right-0 bottom-9 z-40 w-64 p-3.5 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md space-y-2.5 text-[11px] text-[#2B3B5E]">
+              <div className="absolute right-0 bottom-9 z-40 w-64 p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md space-y-2.5 text-[0.8125rem] text-[var(--ba-text)]">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs">自定义画布尺寸</span>
+                  <span className="font-bold text-sm">自定义画布尺寸</span>
                   <button
                     onClick={() => setShowCustomResPopover(false)}
-                    className="p-0.5 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+                    className="p-0.5 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
                   <label className="space-y-0.5">
-                    <span className="text-[10px] text-[#62789B]">宽 (px)</span>
+                    <span className="text-xs text-[var(--ba-muted)]">宽 (px)</span>
                     <input
                       type="number"
                       min={320}
@@ -1426,7 +1426,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       step={2}
                       value={customW}
                       onChange={(e) => setCustomW(Number(e.target.value))}
-                      className="w-full rounded-lg px-2 py-1 border border-[#9FD8FF] bg-[#F4FAFF] font-mono text-xs text-[#2B3B5E]"
+                      className="w-full rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-sm text-[var(--ba-text)]"
                     />
                   </label>
                   <button
@@ -1437,12 +1437,12 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       setCustomW(customH);
                       setCustomH(prevW);
                     }}
-                    className="mt-4 px-1.5 py-1 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] text-[11px] cursor-pointer"
+                    className="mt-4 px-1.5 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-[0.8125rem] cursor-pointer"
                   >
                     ⇄
                   </button>
                   <label className="space-y-0.5">
-                    <span className="text-[10px] text-[#62789B]">高 (px)</span>
+                    <span className="text-xs text-[var(--ba-muted)]">高 (px)</span>
                     <input
                       type="number"
                       min={320}
@@ -1450,11 +1450,11 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       step={2}
                       value={customH}
                       onChange={(e) => setCustomH(Number(e.target.value))}
-                      className="w-full rounded-lg px-2 py-1 border border-[#9FD8FF] bg-[#F4FAFF] font-mono text-xs text-[#2B3B5E]"
+                      className="w-full rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-sm text-[var(--ba-text)]"
                     />
                   </label>
                 </div>
-                <div className="text-[10px] text-[#62789B]">
+                <div className="text-xs text-[var(--ba-muted)]">
                   范围 320–4096，自动偶数对齐防编码报错
                 </div>
                 <button
@@ -1470,7 +1470,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                     );
                     onToast(`已切换画布为 ${w}×${h}`, "info");
                   }}
-                  className="w-full py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs cursor-pointer"
+                  className="w-full py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-sm cursor-pointer"
                 >
                   应用尺寸
                 </button>
@@ -1482,8 +1482,8 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
               title={mutedPreview ? "取消静音预览" : "静音预览"}
               className={`p-1.5 rounded-lg cursor-pointer transition ${
                 mutedPreview
-                  ? "text-[#D6557A] bg-[#FFF1F5]"
-                  : "text-[#62789B] hover:text-[#128AFA] hover:bg-[#EAF6FF]"
+                  ? "text-[var(--ba-pink-text)] bg-[var(--ba-pink-bg)]"
+                  : "text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft)]"
               }`}
             >
               {mutedPreview ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
@@ -1492,7 +1492,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             <button
               onClick={toggleFullscreen}
               title="纯净全屏审片"
-              className="p-1.5 rounded-lg text-[#62789B] hover:text-[#128AFA] hover:bg-[#EAF6FF] cursor-pointer transition"
+              className="p-1.5 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft)] cursor-pointer transition"
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
@@ -1504,61 +1504,61 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
       {showSourceModal && (
         <div
           onClick={() => setShowSourceModal(false)}
-          className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--ba-backdrop)] backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md flex flex-col max-h-[88vh] overflow-hidden text-[#2B3B5E]"
+            className="w-full max-w-4xl rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md flex flex-col max-h-[88vh] overflow-hidden text-[var(--ba-text)]"
           >
-            <div className="px-5 py-3 border-b border-[#9FD8FF]/70 flex items-center justify-between">
-              <div className="font-bold text-sm flex items-center gap-2">
-                <Code2 className="w-4 h-4 text-[#128AFA]" />
+            <div className="px-5 py-3 border-b border-[var(--ba-border)] flex items-center justify-between">
+              <div className="font-bold text-[0.9375rem] flex items-center gap-2">
+                <Code2 className="w-4 h-4 text-[var(--ba-blue-text)]" />
                 高级查看：HyperFrames 画面源码（平时直接交给外部 Agent 或右侧副导即可）
               </div>
               <button
                 onClick={() => setShowSourceModal(false)}
-                className="p-1 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+                className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-3 overflow-y-auto flex-1 text-xs bg-[#F4FAFF]">
+            <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-3 overflow-y-auto flex-1 text-sm bg-[var(--ba-panel-2)]">
               <div className="flex flex-col gap-1">
-                <label className="font-semibold text-[#62789B]">HTML 分幕结构 (.clip)</label>
+                <label className="font-semibold text-[var(--ba-muted)]">HTML 分幕结构 (.clip)</label>
                 <textarea
                   value={draftHtml}
                   onChange={(e) => setDraftHtml(e.target.value)}
-                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[#9FD8FF] bg-white font-mono text-[11px] text-[#2B3B5E] resize-none"
+                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] font-mono text-[0.8125rem] text-[var(--ba-text)] resize-none"
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-semibold text-[#62789B]">CSS 视觉样式（禁动画）</label>
+                <label className="font-semibold text-[var(--ba-muted)]">CSS 视觉样式（禁动画）</label>
                 <textarea
                   value={draftCss}
                   onChange={(e) => setDraftCss(e.target.value)}
-                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[#9FD8FF] bg-white font-mono text-[11px] text-[#2B3B5E] resize-none"
+                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] font-mono text-[0.8125rem] text-[var(--ba-text)] resize-none"
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-semibold text-[#62789B]">GSAP 暂停态时间线脚本</label>
+                <label className="font-semibold text-[var(--ba-muted)]">GSAP 暂停态时间线脚本</label>
                 <textarea
                   value={draftScript}
                   onChange={(e) => setDraftScript(e.target.value)}
-                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[#9FD8FF] bg-white font-mono text-[11px] text-[#2B3B5E] resize-none"
+                  className="flex-1 min-h-72 p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] font-mono text-[0.8125rem] text-[var(--ba-text)] resize-none"
                 />
               </div>
             </div>
-            <div className="px-5 py-3 border-t border-[#9FD8FF]/70 bg-white flex items-center justify-end gap-2">
+            <div className="px-5 py-3 border-t border-[var(--ba-border)] bg-[var(--ba-panel)] flex items-center justify-end gap-2">
               <button
                 onClick={() => setShowSourceModal(false)}
-                className="px-3.5 py-1.5 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-xs font-semibold cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-sm font-semibold cursor-pointer"
               >
                 关闭
               </button>
               <button
                 disabled={savingCode}
                 onClick={() => void handleSaveSource()}
-                className="px-4 py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {savingCode && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 保存并运行护栏质检
