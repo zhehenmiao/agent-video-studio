@@ -28,12 +28,27 @@ export interface UploadProgressEvent {
 const RESUME_STORAGE_KEY = "studio_resumable_uploads_v1";
 const RESUME_TTL_MS = 6 * 60 * 60_000; // 6 hours
 
-export const CHUNK_THRESHOLD_BYTES = 2 * 1024 * 1024; // > 2 MB uses resumable chunked upload
-export const CHUNK_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB per chunk (2-5 MB)
-export const MAX_RETRIES = 5;
-const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
-const STALL_WARN_MS = 4500; // < 5s guaranteed UI feedback
-const STALL_ABORT_MS = 28_000; // abort completely stalled socket so retry kicks in
+/**
+ * Centralized chunked upload configuration (single source of truth).
+ * 512 KB chunks take ~5.5s at ~93 KB/s over HTTP/2 tunnel, avoiding long stalls
+ * and bounding mid-chunk disconnect retransmission to <= 512 KB.
+ */
+export const UPLOAD_CHUNK_CONFIG = {
+  chunkThresholdBytes: 512 * 1024, // > 512 KB uses resumable chunked upload
+  chunkSizeBytes: 512 * 1024, // 512 KB per chunk
+  maxConcurrency: 1, // strictly serial on thin uplinks so retries never compete for bandwidth
+  maxRetries: 5,
+  retryDelaysMs: [1000, 2000, 4000, 8000, 16000] as const,
+  stallWarnMs: 4500, // < 5s guaranteed UI feedback
+  stallAbortMs: 28_000, // abort completely stalled socket so retry kicks in
+} as const;
+
+export const CHUNK_THRESHOLD_BYTES = UPLOAD_CHUNK_CONFIG.chunkThresholdBytes;
+export const CHUNK_SIZE_BYTES = UPLOAD_CHUNK_CONFIG.chunkSizeBytes;
+export const MAX_RETRIES = UPLOAD_CHUNK_CONFIG.maxRetries;
+const RETRY_DELAYS_MS = UPLOAD_CHUNK_CONFIG.retryDelaysMs;
+const STALL_WARN_MS = UPLOAD_CHUNK_CONFIG.stallWarnMs;
+const STALL_ABORT_MS = UPLOAD_CHUNK_CONFIG.stallAbortMs;
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -295,7 +310,7 @@ export async function uploadFileResumable(opts: {
   const updateSpeed = (currentUploaded: number) => {
     const now = Date.now();
     const dt = (now - speedStartAt) / 1000;
-    if (dt >= 0.4) {
+    if (dt >= 0.25) {
       const delta = Math.max(0, currentUploaded - speedStartBytes);
       const instant = delta / dt;
       smoothedSpeedBps = smoothedSpeedBps > 0 ? smoothedSpeedBps * 0.65 + instant * 0.35 : instant;
@@ -333,7 +348,7 @@ export async function uploadFileResumable(opts: {
           headers: { "X-Studio-Actor": "human" },
           onBytesLoaded: (loaded) => {
             const clamped = Math.min(totalBytes, loaded);
-            const pct = Math.min(99, Math.round((clamped / totalBytes) * 100));
+            const pct = Math.min(99.5, Number(((clamped / totalBytes) * 100).toFixed(1)));
             const { speedBps, etaSec } = updateSpeed(clamped);
             const etaText = formatEta(etaSec);
             onUpdate({
@@ -343,7 +358,7 @@ export async function uploadFileResumable(opts: {
               totalBytes,
               speedBps,
               etaSec,
-              detail: `${pct}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""}`,
+              detail: `${pct.toFixed(1)}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""}`,
             });
           },
           onStallTick: (stalledSec) => {
@@ -406,13 +421,14 @@ export async function uploadFileResumable(opts: {
     throw lastErr ?? new Error("上传失败");
   }
 
-  // Path B: Large file (> 2 MB) -> 3 MB Resumable Chunked Upload
+  // Path B: Large file (> 512 KB) -> 512 KB Resumable Serial Chunked Upload
   const fingerprint = getFileFingerprint(projectId, file);
   const existing = readResumeStore()[fingerprint];
-  const chunkSize = existing?.chunkSize || CHUNK_SIZE_BYTES;
+  const chunkSize =
+    existing && existing.chunkSize === CHUNK_SIZE_BYTES ? existing.chunkSize : CHUNK_SIZE_BYTES;
   const totalChunks = Math.ceil(file.size / chunkSize);
   const uploadId =
-    existing && existing.totalChunks === totalChunks
+    existing && existing.chunkSize === chunkSize && existing.totalChunks === totalChunks
       ? existing.uploadId
       : `up_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -501,7 +517,7 @@ export async function uploadFileResumable(opts: {
           headers: { "Content-Type": "application/octet-stream" },
           onBytesLoaded: (loadedInChunk) => {
             const curTotal = Math.min(totalBytes, committedBytes + loadedInChunk);
-            const pct = Math.min(98, Math.round((curTotal / totalBytes) * 100));
+            const pct = Math.min(99.0, Number(((curTotal / totalBytes) * 100).toFixed(1)));
             const { speedBps, etaSec } = updateSpeed(curTotal);
             const etaText = formatEta(etaSec);
             onUpdate({
@@ -513,11 +529,11 @@ export async function uploadFileResumable(opts: {
               etaSec,
               chunkIndex: i + 1,
               totalChunks,
-              detail: `${pct}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""} · 分片 ${i + 1}/${totalChunks}`,
+              detail: `${pct.toFixed(1)}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""} · 片 ${i + 1}/${totalChunks}`,
             });
           },
           onStallTick: (stalledSec) => {
-            const pct = Math.min(98, Math.round((committedBytes / totalBytes) * 100));
+            const pct = Math.min(99.0, Number(((committedBytes / totalBytes) * 100).toFixed(1)));
             onUpdate({
               status: "uploading",
               percent: pct,

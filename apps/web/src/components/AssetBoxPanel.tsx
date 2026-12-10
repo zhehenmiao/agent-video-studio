@@ -55,6 +55,7 @@ interface UploadQueueRow {
   file: File;
   name: string;
   size: number;
+  uploadedBytes: number;
   status: UploadItemStatus;
   percent: number;
   speedBps: number;
@@ -129,6 +130,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const [restoringVer, setRestoringVer] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingRowsRef = useRef<UploadQueueRow[]>([]);
+  const queueRunningRef = useRef(false);
 
   useEffect(() => {
     if (requestedTab) setTab(requestedTab);
@@ -162,6 +165,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
           updateQueueRow(row.id, {
             status: ev.status,
             percent: ev.percent,
+            uploadedBytes: ev.uploadedBytes,
             speedBps: ev.speedBps,
             detail: ev.detail,
             error: ev.error,
@@ -181,6 +185,20 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     }
   };
 
+  // Strictly serial queue pump (1 chunk / 1 file in flight at a time to avoid uplink contention)
+  const drainUploadQueue = async () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (pendingRowsRef.current.length > 0) {
+        const nextRow = pendingRowsRef.current.shift()!;
+        await runSingleQueueUpload(nextRow);
+      }
+    } finally {
+      queueRunningRef.current = false;
+    }
+  };
+
   const handleUploadFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) return;
@@ -190,6 +208,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
       file,
       name: file.name,
       size: file.size,
+      uploadedBytes: 0,
       status: "queued",
       percent: 0,
       speedBps: 0,
@@ -197,20 +216,18 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     }));
 
     setUploadQueue((prev) => [...newRows, ...prev].slice(0, 30));
-
-    // Process each file independently so 1 failed file never blocks the rest of the batch
-    for (const row of newRows) {
-      await runSingleQueueUpload(row);
-    }
+    pendingRowsRef.current.push(...newRows);
+    void drainUploadQueue();
   };
 
   const handleRetryQueueItem = async (row: UploadQueueRow) => {
     updateQueueRow(row.id, {
-      status: "checking",
+      status: "queued",
       error: undefined,
-      detail: "正在重新检查断点续传进度...",
+      detail: "已加入重试队列...",
     });
-    await runSingleQueueUpload(row);
+    pendingRowsRef.current.push(row);
+    void drainUploadQueue();
   };
 
   const handleAddAudioToFfmpeg = async (asset: MediaAsset, kind: AudioTrackItem["kind"]) => {
@@ -494,7 +511,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 <Upload className="w-4 h-4 mx-auto text-[var(--ba-icon)]" />
                 <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">拖入或点击上传素材</div>
                 <div className="text-xs text-[var(--ba-muted)]">
-                  支持 3MB 分片断点续传 · 截图、MP4、BGM、配音、3D (.glb/.gltf)
+                  支持 512KB 分片断点续传 · 截图、MP4、BGM、配音、3D (.glb/.gltf)
                 </div>
               </>
             )}
@@ -548,7 +565,9 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                         </span>
                       </div>
                       <span className="font-mono text-[var(--ba-muted)] shrink-0 tabular-nums">
-                        {formatBytes(row.size)}
+                        {row.status === "done"
+                          ? formatBytes(row.size)
+                          : `${formatBytes(row.uploadedBytes)} / ${formatBytes(row.size)}`}
                       </span>
                     </div>
 
