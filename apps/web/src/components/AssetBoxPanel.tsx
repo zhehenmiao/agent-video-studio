@@ -545,6 +545,11 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           onTouchEnd={() => void commitVolumeDraft(tr)}
                           onKeyUp={() => void commitVolumeDraft(tr)}
                           onBlur={() => void commitVolumeDraft(tr)}
+                          title={
+                            (volumeDrafts[tr.id] ?? tr.volume) > 1
+                              ? "当前 >100% 增益会在 FFmpeg 导出成片时生效（浏览器实时试听上限为 100%）"
+                              : "拖动调节音轨音量，松手保存（超过 100% 为导出增益）"
+                          }
                           className="flex-1 accent-[#128AFA] h-1.5 cursor-pointer"
                         />
                         <span className="font-mono text-[var(--ba-text)] font-semibold w-11 text-right tabular-nums">

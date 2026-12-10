@@ -120,8 +120,10 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
   }, [fps, sendSeek]);
 
   useEffect(() => {
-    sendSeek(currentFrame / fps);
-    if (!isPlaying) syncAudio(currentFrame / fps, false);
+    if (!isPlaying) {
+      sendSeek(currentFrame / fps);
+      syncAudio(currentFrame / fps, false);
+    }
   }, [currentFrame, fps, isPlaying, sendSeek, syncAudio]);
 
   useEffect(() => {

@@ -223,15 +223,51 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [effectiveComp.html, totalSec],
   );
 
+  // Hash ONLY visual inputs so audio volume/mute, workflow step toggles, or project renames
+  // never trigger a full HyperFrames + Three.js WebGL iframe reload.
+  const visualSignature = useMemo(() => {
+    const assetSig = Object.values(project.assets)
+      .map((a) => `${a.id}:${a.url}`)
+      .sort()
+      .join("|");
+    const beats = project.beats ?? [];
+    const payload = JSON.stringify({
+      w: project.meta.width,
+      h: project.meta.height,
+      fps: project.meta.fps,
+      dur: project.meta.durationInFrames,
+      theme: project.meta.theme,
+      comp: effectiveComp,
+      assets: assetSig,
+      beatsLen: beats.length,
+      beatsHead: beats[0] ?? null,
+    });
+    let hash = 2166136261;
+    for (let i = 0; i < payload.length; i++) {
+      hash ^= payload.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  }, [
+    effectiveComp,
+    project.assets,
+    project.beats,
+    project.meta.theme,
+    project.meta.durationInFrames,
+    project.meta.fps,
+    project.meta.height,
+    project.meta.width,
+  ]);
+
   const previewUrl = useMemo(() => {
     const token = getSavedToken();
     const qs = new URLSearchParams({
-      v: String(project.version),
+      v: visualSignature,
       r: String(reloadNonce),
     });
     if (token) qs.set("token", token);
     return `/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?${qs.toString()}`;
-  }, [project.id, project.version, reloadNonce]);
+  }, [project.id, visualSignature, reloadNonce]);
 
   // Close open popovers when clicking outside
   useEffect(() => {
@@ -358,8 +394,10 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   }, [fps, sendSeek]);
 
   useEffect(() => {
-    sendSeek(currentFrame / fps);
+    // During active playback, the RAF tick() loop is the single source of truth for smooth sendSeek(nextSec).
+    // Sending quantized currentFrame/fps here while playing causes double postMessage micro-stutter.
     if (!isPlaying) {
+      sendSeek(currentFrame / fps);
       syncAudioElements(currentFrame / fps, false);
     }
   }, [currentFrame, fps, isPlaying, sendSeek, syncAudioElements]);

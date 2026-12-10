@@ -35,6 +35,7 @@ export class StudioStore {
   constructor(dbPath = config.dbPath) {
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.migrate();
     this.seedIfEmpty();
@@ -881,6 +882,34 @@ export class StudioStore {
     if (!row) return null;
     const job = this.mapJobRow(row);
     return this.updateRenderJob(job.id, { status: "running", progress: 2 });
+  }
+
+  touchRenderJob(jobId: string): void {
+    this.db
+      .prepare("UPDATE render_jobs SET updated_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), jobId);
+  }
+
+  recoverStaleRunningJobs(maxIdleMs = 0): RenderJob[] {
+    const rows = this.db
+      .prepare("SELECT * FROM render_jobs WHERE status = 'running'")
+      .all() as Array<Record<string, unknown>>;
+    const now = Date.now();
+    const recovered: RenderJob[] = [];
+    for (const r of rows) {
+      const updatedMs = Date.parse(String(r.updated_at ?? "")) || 0;
+      if (maxIdleMs > 0 && now - updatedMs < maxIdleMs) continue;
+      const errMsg =
+        maxIdleMs === 0
+          ? "渲染任务因服务重启或节点中断而终止，请重新发起导出"
+          : "渲染节点长时间无进度响应，已自动释放僵尸任务，请重试";
+      const updated = this.updateRenderJob(String(r.id), {
+        status: "failed",
+        error: errMsg,
+      });
+      if (updated) recovered.push(updated);
+    }
+    return recovered;
   }
 
   private mapJobRow(r: Record<string, unknown>): RenderJob {

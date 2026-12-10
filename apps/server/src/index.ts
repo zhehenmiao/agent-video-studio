@@ -1864,6 +1864,12 @@ async function main() {
   app.post("/api/v1/worker/jobs/:jobId/fail", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
     const body = (request.body ?? {}) as { error?: string };
+    const chunkDir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
+    if (fs.existsSync(chunkDir)) {
+      try {
+        fs.rmSync(chunkDir, { recursive: true, force: true });
+      } catch {}
+    }
     const updated = store.updateRenderJob(jobId, {
       status: "failed",
       error: body.error || "Worker render failed",
@@ -1875,6 +1881,10 @@ async function main() {
 
   app.post("/api/v1/worker/jobs/:jobId/chunk", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
+    const workerHeader = request.headers["x-worker-name"];
+    if (typeof workerHeader === "string" && workerHeader.trim()) {
+      renderQueue.recordWorkerHeartbeat(workerHeader.trim());
+    }
     const q = request.query as { index?: string };
     const index = Number(q.index);
     if (!Number.isInteger(index) || index < 0) {
@@ -1886,6 +1896,7 @@ async function main() {
       ? request.body
       : Buffer.from(typeof request.body === "string" ? request.body : "");
     fs.writeFileSync(path.join(dir, `${String(index).padStart(6, "0")}.part`), chunkBuf);
+    store.touchRenderJob(jobId);
     return { ok: true, jobId, index, bytes: chunkBuf.length };
   });
 
@@ -1964,6 +1975,20 @@ async function main() {
     { parseAs: "buffer" },
     (_req, body, done) => done(null, body),
   );
+
+  // Clean up any stale "running" render jobs left over from a previous crash/restart
+  const startupRecovered = store.recoverStaleRunningJobs(0);
+  if (startupRecovered.length > 0) {
+    app.log.warn(`Recovered ${startupRecovered.length} interrupted running render job(s) on startup`);
+  }
+  const staleSweepTimer = setInterval(() => {
+    const stale = store.recoverStaleRunningJobs(10 * 60_000);
+    for (const j of stale) {
+      hub.broadcastRenderJob(j);
+      app.log.warn(`Released stale running render job ${j.id}`);
+    }
+  }, 60_000);
+  staleSweepTimer.unref();
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(

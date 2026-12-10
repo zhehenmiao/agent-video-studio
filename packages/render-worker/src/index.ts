@@ -121,12 +121,27 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
-async function apiJson<T>(urlPath: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${STUDIO_URL}${urlPath}`, {
-    method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(body ?? {}),
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 30_000,
+): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
   });
+}
+
+async function apiJson<T>(urlPath: string, body?: unknown, timeoutMs = 25_000): Promise<T> {
+  const res = await fetchWithTimeout(
+    `${STUDIO_URL}${urlPath}`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body ?? {}),
+    },
+    timeoutMs,
+  );
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} on ${urlPath}: ${await res.text()}`);
   }
@@ -165,7 +180,11 @@ async function ensureThreeRuntimeBuffer(): Promise<Buffer | null> {
     }
   }
   try {
-    const res = await fetch(`${STUDIO_URL}/vendor/hf-three-runtime.js`, { headers: authHeaders() });
+    const res = await fetchWithTimeout(
+      `${STUDIO_URL}/vendor/hf-three-runtime.js`,
+      { headers: authHeaders() },
+      30_000,
+    );
     if (res.ok) {
       const buf = Buffer.from(await res.arrayBuffer());
       const cachePath = path.join(ASSET_CACHE_DIR, "vendor/hf-three-runtime.js");
@@ -237,7 +256,11 @@ async function warmProjectAssetCache(project: TimelineProject): Promise<Map<stri
     const cacheFile = path.join(ASSET_CACHE_DIR, rel);
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
-      const res = await fetch(`${STUDIO_URL}${asset.url}`, { headers: authHeaders() });
+      const res = await fetchWithTimeout(
+        `${STUDIO_URL}${asset.url}`,
+        { headers: authHeaders() },
+        60_000,
+      );
       if (!res.ok) continue;
       const buf = Buffer.from(await res.arrayBuffer());
       fs.writeFileSync(cacheFile, buf);
@@ -311,15 +334,37 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, start);
 
-      const res = await fetch(
-        `${STUDIO_URL}/api/v1/worker/jobs/${encodeURIComponent(jobId)}/chunk?index=${i}`,
-        {
-          method: "POST",
-          headers: authHeaders({ "Content-Type": "application/octet-stream" }),
-          body: buf,
-        },
-      );
-      if (!res.ok) throw new Error(`Chunk ${i} upload failed (${res.status})`);
+      let uploaded = false;
+      let lastErr: Error | null = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const res = await fetchWithTimeout(
+            `${STUDIO_URL}/api/v1/worker/jobs/${encodeURIComponent(jobId)}/chunk?index=${i}`,
+            {
+              method: "POST",
+              headers: authHeaders({
+                "Content-Type": "application/octet-stream",
+                "X-Worker-Name": WORKER_NAME,
+              }),
+              body: buf,
+            },
+            90_000,
+          );
+          if (!res.ok) throw new Error(`Chunk ${i} upload failed (${res.status})`);
+          uploaded = true;
+          break;
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt < 3) {
+            const delay = attempt * 1500;
+            console.warn(
+              `[worker] Chunk ${i + 1}/${totalChunks} failed (attempt ${attempt}/3): ${lastErr.message}, retrying in ${delay}ms...`,
+            );
+            await new Promise((r) => setTimeout(r, delay));
+          }
+        }
+      }
+      if (!uploaded) throw lastErr ?? new Error(`Chunk ${i} upload failed after 3 attempts`);
     }
   } finally {
     fs.closeSync(fd);
@@ -375,9 +420,10 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
     // Fetch compiled HyperFrames preview HTML rewritten to our local cache proxy
     const proxyBase = await ensureLocalProxyServer();
-    const previewRes = await fetch(
+    const previewRes = await fetchWithTimeout(
       `${STUDIO_URL}/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?render=1&assetBase=${encodeURIComponent(proxyBase)}`,
       { headers: authHeaders() },
+      30_000,
     );
     if (!previewRes.ok) throw new Error(`Failed to fetch preview.html (${previewRes.status})`);
     currentPreviewHtml = await previewRes.text();
@@ -424,6 +470,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       }
     }
 
+    activeBrowser = browser;
     try {
       const width = project.meta.width || 1920;
       const height = project.meta.height || 1080;
@@ -595,7 +642,8 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);
     } finally {
-      await browser.close();
+      activeBrowser = null;
+      await browser.close().catch(() => {});
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -604,31 +652,66 @@ async function processJob(job: RenderJob, project: TimelineProject) {
   }
 }
 
+let activeBrowser: { close: () => Promise<void> } | null = null;
+let shuttingDown = false;
+
+async function shutdownWorker(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[worker] Received ${signal}, shutting down cleanly...`);
+  if (activeBrowser) {
+    try {
+      await activeBrowser.close();
+    } catch {}
+    activeBrowser = null;
+  }
+  process.exit(0);
+}
+
+process.on("SIGINT", () => void shutdownWorker("SIGINT"));
+process.on("SIGTERM", () => void shutdownWorker("SIGTERM"));
+
 async function loop() {
   console.log(`==========================================================`);
-  console.log(` Agent Video Studio v2.0 — HyperFrames + FFmpeg 4K Worker`);
+  console.log(` Agent Video Studio v2.5 — HyperFrames + FFmpeg 4K Worker`);
   console.log(` Server:      ${STUDIO_URL}`);
   console.log(` Worker:      ${WORKER_NAME}`);
   console.log(` Local Out:   ${LOCAL_RENDERS_DIR}`);
   console.log(`==========================================================`);
 
   const once = process.argv.includes("--once");
-  while (true) {
-    try {
-      const res = await apiJson<{ job: RenderJob | null; project?: TimelineProject }>(
-        "/api/v1/worker/claim",
-        { workerName: WORKER_NAME },
-      );
-      if (res.job && res.project) {
-        await processJob(res.job, res.project);
-        if (once) break;
-        continue;
+  // Background 15s keep-alive heartbeat so heavy 4K renders / large uploads never look offline
+  const heartbeatTimer = once
+    ? null
+    : setInterval(() => {
+        if (shuttingDown) return;
+        void apiJson("/api/v1/worker/heartbeat", { workerName: WORKER_NAME }, 10_000).catch(
+          () => {},
+        );
+      }, 15_000);
+  heartbeatTimer?.unref();
+
+  try {
+    while (!shuttingDown) {
+      try {
+        const res = await apiJson<{ job: RenderJob | null; project?: TimelineProject }>(
+          "/api/v1/worker/claim",
+          { workerName: WORKER_NAME },
+          15_000,
+        );
+        if (res.job && res.project) {
+          await processJob(res.job, res.project);
+          if (once) break;
+          continue;
+        }
+      } catch (err) {
+        console.error(`[worker] Poll error: ${err instanceof Error ? err.message : String(err)}`);
       }
-    } catch (err) {
-      console.error(`[worker] Poll error: ${err instanceof Error ? err.message : String(err)}`);
+      if (once) break;
+      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
-    if (once) break;
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+  } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
   }
 }
 
