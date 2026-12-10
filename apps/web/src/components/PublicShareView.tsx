@@ -32,7 +32,21 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
   const [muted, setMuted] = useState(false);
 
   const [pinMode, setPinMode] = useState(false);
-  const [pinCoords, setPinCoords] = useState<{ x: number; y: number } | null>(null);
+  const [dragBox, setDragBox] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const [pinCoords, setPinCoords] = useState<{
+    kind: "point" | "box";
+    x: number;
+    y: number;
+    x1?: number;
+    y1?: number;
+    x2?: number;
+    y2?: number;
+  } | null>(null);
   const [authorName, setAuthorName] = useState(() => localStorage.getItem("avs_reviewer_name") || "");
   const [commentText, setCommentText] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -149,15 +163,24 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
     try {
       const name = authorName.trim() || "客户审片";
       if (authorName.trim()) localStorage.setItem("avs_reviewer_name", authorName.trim());
+      const boxPrefix =
+        pinCoords?.kind === "box" &&
+        pinCoords.x1 !== undefined &&
+        pinCoords.y1 !== undefined &&
+        pinCoords.x2 !== undefined &&
+        pinCoords.y2 !== undefined
+          ? `[框选区域 X=${pinCoords.x1}%~${pinCoords.x2}%, Y=${pinCoords.y1}%~${pinCoords.y2}%] `
+          : "";
       const res = await studioApi.postPublicComment(token, {
         authorName: name,
         timeSec: Number((currentFrame / fps).toFixed(2)),
         ...(pinCoords ? { xPercent: pinCoords.x, yPercent: pinCoords.y } : {}),
-        content: commentText.trim(),
+        content: `${boxPrefix}${commentText.trim()}`,
       });
       setComments((prev) => [res.comment, ...prev]);
       setCommentText("");
       setPinCoords(null);
+      setDragBox(null);
       setPinMode(false);
     } catch (err) {
       alert(err instanceof Error ? err.message : "提交失败");
@@ -259,27 +282,105 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
 
               {pinMode && (
                 <div
-                  onClick={(e) => {
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
                     const rect = e.currentTarget.getBoundingClientRect();
-                    const x = Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(1));
-                    const y = Number((((e.clientY - rect.top) / rect.height) * 100).toFixed(1));
+                    const x = Number(
+                      Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(
+                        1,
+                      ),
+                    );
+                    const y = Number(
+                      Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(
+                        1,
+                      ),
+                    );
+                    e.currentTarget.setPointerCapture(e.pointerId);
                     setIsPlaying(false);
-                    setPinCoords({ x, y });
+                    setPinCoords(null);
+                    setDragBox({ startX: x, startY: y, curX: x, curY: y });
                   }}
-                  className="absolute inset-0 z-20 cursor-crosshair bg-[#128AFA]/10 border-2 border-[#4FB3FF]"
+                  onPointerMove={(e) => {
+                    if (!dragBox) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = Number(
+                      Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(
+                        1,
+                      ),
+                    );
+                    const y = Number(
+                      Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(
+                        1,
+                      ),
+                    );
+                    setDragBox((prev) => (prev ? { ...prev, curX: x, curY: y } : null));
+                  }}
+                  onPointerUp={(e) => {
+                    if (!dragBox) return;
+                    try {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    } catch {}
+                    const dx = Math.abs(dragBox.curX - dragBox.startX);
+                    const dy = Math.abs(dragBox.curY - dragBox.startY);
+                    if (dx < 1.5 && dy < 1.5) {
+                      setPinCoords({ kind: "point", x: dragBox.startX, y: dragBox.startY });
+                    } else {
+                      const x1 = Number(Math.min(dragBox.startX, dragBox.curX).toFixed(1));
+                      const x2 = Number(Math.max(dragBox.startX, dragBox.curX).toFixed(1));
+                      const y1 = Number(Math.min(dragBox.startY, dragBox.curY).toFixed(1));
+                      const y2 = Number(Math.max(dragBox.startY, dragBox.curY).toFixed(1));
+                      setPinCoords({
+                        kind: "box",
+                        x: Number(((x1 + x2) / 2).toFixed(1)),
+                        y: Number(((y1 + y2) / 2).toFixed(1)),
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                      });
+                    }
+                    setDragBox(null);
+                  }}
+                  className="absolute inset-0 z-20 cursor-crosshair bg-[#128AFA]/8 border-2 border-[#4FB3FF] select-none touch-none"
                 >
-                  <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md">
-                    点击画面任意位置标记需要修改的地方
+                  <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md pointer-events-none whitespace-nowrap">
+                    单击标点 或 拖拽框选需要修改的区域，再在右侧填写意见
                   </div>
+                  {dragBox && (
+                    <div
+                      style={{
+                        left: `${Math.min(dragBox.startX, dragBox.curX)}%`,
+                        top: `${Math.min(dragBox.startY, dragBox.curY)}%`,
+                        width: `${Math.abs(dragBox.curX - dragBox.startX)}%`,
+                        height: `${Math.abs(dragBox.curY - dragBox.startY)}%`,
+                      }}
+                      className="pointer-events-none absolute border-2 border-dashed border-[#128AFA] bg-[#128AFA]/18 rounded-md"
+                    />
+                  )}
                 </div>
               )}
 
-              {pinCoords && (
-                <div
-                  style={{ left: `${pinCoords.x}%`, top: `${pinCoords.y}%` }}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
-                />
-              )}
+              {pinCoords &&
+                (pinCoords.kind === "box" &&
+                pinCoords.x1 !== undefined &&
+                pinCoords.y1 !== undefined &&
+                pinCoords.x2 !== undefined &&
+                pinCoords.y2 !== undefined ? (
+                  <div
+                    style={{
+                      left: `${pinCoords.x1}%`,
+                      top: `${pinCoords.y1}%`,
+                      width: `${pinCoords.x2 - pinCoords.x1}%`,
+                      height: `${pinCoords.y2 - pinCoords.y1}%`,
+                    }}
+                    className="pointer-events-none absolute z-30 border-2 border-[#128AFA] bg-[#128AFA]/16 rounded-lg shadow-[0_0_0_2px_rgba(255,255,255,0.85)]"
+                  />
+                ) : (
+                  <div
+                    style={{ left: `${pinCoords.x}%`, top: `${pinCoords.y}%` }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
+                  />
+                ))}
             </div>
           </div>
 
@@ -379,7 +480,13 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                 <span>锚定时间：{formatClock(currentFrame / fps)}</span>
                 {pinCoords && (
                   <span>
-                    坐标 ({pinCoords.x}%, {pinCoords.y}%)
+                    {pinCoords.kind === "box" &&
+                    pinCoords.x1 !== undefined &&
+                    pinCoords.y1 !== undefined &&
+                    pinCoords.x2 !== undefined &&
+                    pinCoords.y2 !== undefined
+                      ? `框选 (${pinCoords.x1}%~${pinCoords.x2}%, ${pinCoords.y1}%~${pinCoords.y2}%)`
+                      : `坐标 (${pinCoords.x}%, ${pinCoords.y}%)`}
                   </span>
                 )}
               </div>

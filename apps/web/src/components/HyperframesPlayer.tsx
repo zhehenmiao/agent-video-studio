@@ -175,9 +175,24 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [dispatchingPin, setDispatchingPin] = useState(false);
 
-  // Click-to-Annotate ("指哪改哪") state
+  // Click-or-Drag Annotate ("指哪改哪"：单击标点 / 拖拽框选区域)
   const [annotateMode, setAnnotateMode] = useState(false);
-  const [pinDraft, setPinDraft] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [dragBox, setDragBox] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const [pinDraft, setPinDraft] = useState<{
+    kind: "point" | "box";
+    x: number;
+    y: number;
+    x1?: number;
+    y1?: number;
+    x2?: number;
+    y2?: number;
+    text: string;
+  } | null>(null);
 
   // Source drawer draft state (only loaded if advanced user opens </>)
   const [draftHtml, setDraftHtml] = useState("");
@@ -320,6 +335,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   useEffect(() => {
     setIsPlaying(false);
     setPinDraft(null);
+    setDragBox(null);
     setAnnotateMode(false);
     setShowCustomResPopover(false);
   }, [project.id]);
@@ -408,9 +424,10 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag && ["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
-      if (e.key === "Escape" && (annotateMode || pinDraft)) {
+      if (e.key === "Escape" && (annotateMode || pinDraft || dragBox)) {
         setAnnotateMode(false);
         setPinDraft(null);
+        setDragBox(null);
       } else if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying((p) => !p);
@@ -433,7 +450,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [annotateMode, onFrameChange, pinDraft, totalFrames]);
+  }, [annotateMode, dragBox, onFrameChange, pinDraft, totalFrames]);
 
   const handleRunAudit = async () => {
     setAuditing(true);
@@ -507,13 +524,38 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const activeTheme = project.composition?.themePreset ?? "default";
   const activeCaption = project.composition?.captionStyle ?? "glass-pill";
 
+  const formatPinLocation = (
+    draft: NonNullable<typeof pinDraft>,
+  ): { shortLabel: string; detailLine: string } => {
+    if (
+      draft.kind === "box" &&
+      draft.x1 !== undefined &&
+      draft.y1 !== undefined &&
+      draft.x2 !== undefined &&
+      draft.y2 !== undefined
+    ) {
+      const w = Number((draft.x2 - draft.x1).toFixed(1));
+      const h = Number((draft.y2 - draft.y1).toFixed(1));
+      return {
+        shortLabel: `框选 X:${draft.x1}%~${draft.x2}% · Y:${draft.y1}%~${draft.y2}%`,
+        detailLine: `框选区域：X=${draft.x1}%~${draft.x2}%, Y=${draft.y1}%~${draft.y2}%（宽 ${w}% × 高 ${h}%，中心点 X=${draft.x}%, Y=${draft.y}%）`,
+      };
+    }
+    return {
+      shortLabel: `点选 (${draft.x}%, ${draft.y}%)`,
+      detailLine: `画布坐标：X=${draft.x}%, Y=${draft.y}%`,
+    };
+  };
+
   const sendPinToDirector = () => {
     if (!pinDraft || !pinDraft.text.trim()) return;
     const sceneCtx = activeScene ? `（当前所在第 ${activeScene.index} 幕「${activeScene.label}」）` : "";
+    const loc = formatPinLocation(pinDraft);
     onAskDirector(
-      `请修改第 ${currentSec.toFixed(2)} 秒${sceneCtx}、画面坐标 (X=${pinDraft.x}%, Y=${pinDraft.y}%) 附近的内容：${pinDraft.text.trim()}。改完请自动通过护栏质检，并用 qa_visual_inspect 亲眼确认效果！`,
+      `请修改第 ${currentSec.toFixed(2)} 秒${sceneCtx}、${loc.detailLine} 区域/位置的内容：${pinDraft.text.trim()}。改完请自动通过护栏质检，并用 qa_visual_inspect 亲眼确认效果！`,
     );
     setPinDraft(null);
+    setDragBox(null);
     setAnnotateMode(false);
   };
 
@@ -523,15 +565,17 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     try {
       const sceneCtx = activeScene ? `第 ${activeScene.index} 幕「${activeScene.label}」` : "";
       const text = pinDraft.text.trim();
+      const loc = formatPinLocation(pinDraft);
       await onDispatchHandoff({
-        title: `${currentSec.toFixed(1)}s ${sceneCtx ? `[${sceneCtx}] ` : ""}${text.slice(0, 26)}`,
-        details: `定位时间：${currentSec.toFixed(2)}s（${sceneCtx || "全片"}）\n画布坐标：X=${pinDraft.x}%, Y=${pinDraft.y}%\n修改要求：${text}\n\n请改完后通过 Guardrail #1 质检并用 qa_render_contact_sheet 核对画面。`,
+        title: `${currentSec.toFixed(1)}s ${pinDraft.kind === "box" ? "[框选] " : ""}${sceneCtx ? `[${sceneCtx}] ` : ""}${text.slice(0, 24)}`,
+        details: `定位时间：${currentSec.toFixed(2)}s（${sceneCtx || "全片"}）\n${loc.detailLine}\n修改要求：${text}\n\n请改完后通过 Guardrail #1 质检并用 qa_render_contact_sheet 核对画面。`,
         priority: "high",
         timeSec: Number(currentSec.toFixed(2)),
         xPct: pinDraft.x,
         yPct: pinDraft.y,
       });
       setPinDraft(null);
+      setDragBox(null);
       setAnnotateMode(false);
     } finally {
       setDispatchingPin(false);
@@ -577,6 +621,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             onClick={() => {
               setIsPlaying(false);
               setPinDraft(null);
+              setDragBox(null);
               setAnnotateMode((v) => !v);
             }}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
@@ -584,7 +629,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 ? "border-[#128AFA] bg-[#128AFA] text-white shadow-xs"
                 : "border-[#9FD8FF] bg-[#F4FAFF] text-[#2B3B5E] hover:bg-[#EAF6FF]"
             }`}
-            title="开启后直接点击视频画面任意位置，带精确秒数和坐标直派外部 Agent 或发给现场副导"
+            title="开启后可在画面单击标点或按住拖拽框选区域，填写修改说明直派外部 Agent 或现场副导"
           >
             <Crosshair className={`w-3 h-3 ${annotateMode ? "text-white" : "text-[#4FB3FF]"}`} />
             {annotateMode ? "退出指哪改哪" : "指哪改哪"}
@@ -945,46 +990,144 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             </button>
           ))}
 
-          {/* Click-to-Annotate ("指哪改哪") Overlay */}
+          {/* Click-or-Drag Annotate ("指哪改哪"：单击标点 / 按住拖拽框选区域) */}
           {annotateMode && (
             <div
-              onClick={(e) => {
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
                 const rect = e.currentTarget.getBoundingClientRect();
-                const x = Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(1));
-                const y = Number((((e.clientY - rect.top) / rect.height) * 100).toFixed(1));
+                const x = Number(
+                  Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(
+                    1,
+                  ),
+                );
+                const y = Number(
+                  Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(
+                    1,
+                  ),
+                );
+                e.currentTarget.setPointerCapture(e.pointerId);
                 setIsPlaying(false);
-                setPinDraft({ x, y, text: "" });
+                setPinDraft(null);
+                setDragBox({ startX: x, startY: y, curX: x, curY: y });
               }}
-              className="absolute inset-0 z-30 cursor-crosshair bg-[#128AFA]/10 border-2 border-[#4FB3FF]"
+              onPointerMove={(e) => {
+                if (!dragBox) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Number(
+                  Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(
+                    1,
+                  ),
+                );
+                const y = Number(
+                  Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(
+                    1,
+                  ),
+                );
+                setDragBox((prev) => (prev ? { ...prev, curX: x, curY: y } : null));
+              }}
+              onPointerUp={(e) => {
+                if (!dragBox) return;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {}
+                const dx = Math.abs(dragBox.curX - dragBox.startX);
+                const dy = Math.abs(dragBox.curY - dragBox.startY);
+                if (dx < 1.5 && dy < 1.5) {
+                  setPinDraft({
+                    kind: "point",
+                    x: dragBox.startX,
+                    y: dragBox.startY,
+                    text: "",
+                  });
+                } else {
+                  const x1 = Number(Math.min(dragBox.startX, dragBox.curX).toFixed(1));
+                  const x2 = Number(Math.max(dragBox.startX, dragBox.curX).toFixed(1));
+                  const y1 = Number(Math.min(dragBox.startY, dragBox.curY).toFixed(1));
+                  const y2 = Number(Math.max(dragBox.startY, dragBox.curY).toFixed(1));
+                  setPinDraft({
+                    kind: "box",
+                    x: Number(((x1 + x2) / 2).toFixed(1)),
+                    y: Number(((y1 + y2) / 2).toFixed(1)),
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    text: "",
+                  });
+                }
+                setDragBox(null);
+              }}
+              className="absolute inset-0 z-30 cursor-crosshair bg-[#128AFA]/8 border-2 border-[#4FB3FF] select-none touch-none"
             >
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md pointer-events-none">
-                点击画面任意位置即可「指哪改哪」（按 ESC 退出）
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md pointer-events-none whitespace-nowrap">
+                单击标点 或 按住拖拽框选区域，松手填修改说明（按 ESC 退出）
               </div>
+
+              {/* Live Drag Selection Box */}
+              {dragBox && (
+                <div
+                  style={{
+                    left: `${Math.min(dragBox.startX, dragBox.curX)}%`,
+                    top: `${Math.min(dragBox.startY, dragBox.curY)}%`,
+                    width: `${Math.abs(dragBox.curX - dragBox.startX)}%`,
+                    height: `${Math.abs(dragBox.curY - dragBox.startY)}%`,
+                  }}
+                  className="pointer-events-none absolute border-2 border-dashed border-[#128AFA] bg-[#128AFA]/18 rounded-md shadow-[0_0_0_1px_rgba(255,255,255,0.8)]"
+                >
+                  <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-[#128AFA] text-white font-mono text-[10px] font-bold whitespace-nowrap">
+                    {Math.abs(dragBox.curX - dragBox.startX).toFixed(0)}% ×{" "}
+                    {Math.abs(dragBox.curY - dragBox.startY).toFixed(0)}%
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Active Click-to-Annotate Pin Popover (Dual Dispatch: External Agent + Copilot) */}
+          {/* Active Click/Box Annotate Popover (Dual Dispatch: External Agent + Copilot) */}
           {pinDraft && (
             <>
-              <div
-                style={{ left: `${pinDraft.x}%`, top: `${pinDraft.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
-              />
+              {pinDraft.kind === "box" &&
+              pinDraft.x1 !== undefined &&
+              pinDraft.y1 !== undefined &&
+              pinDraft.x2 !== undefined &&
+              pinDraft.y2 !== undefined ? (
+                <div
+                  style={{
+                    left: `${pinDraft.x1}%`,
+                    top: `${pinDraft.y1}%`,
+                    width: `${pinDraft.x2 - pinDraft.x1}%`,
+                    height: `${pinDraft.y2 - pinDraft.y1}%`,
+                  }}
+                  className="pointer-events-none absolute z-35 border-2 border-[#128AFA] bg-[#128AFA]/16 rounded-lg shadow-[0_0_0_2px_rgba(255,255,255,0.85)]"
+                >
+                  <span className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
+                  <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
+                  <span className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
+                  <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#128AFA]" />
+                </div>
+              ) : (
+                <div
+                  style={{ left: `${pinDraft.x}%`, top: `${pinDraft.y}%` }}
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
+                />
+              )}
               <div
                 style={{
-                  left: `${Math.min(64, Math.max(6, pinDraft.x))}%`,
-                  top: `${Math.min(62, Math.max(10, pinDraft.y + 4))}%`,
+                  left: `${Math.min(60, Math.max(4, pinDraft.kind === "box" ? (pinDraft.x1 ?? pinDraft.x) : pinDraft.x))}%`,
+                  top: `${Math.min(58, Math.max(8, (pinDraft.kind === "box" ? (pinDraft.y2 ?? pinDraft.y) : pinDraft.y) + 3))}%`,
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="absolute z-40 w-76 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3 space-y-2 text-xs text-[#2B3B5E]"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute z-40 w-80 rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md p-3 space-y-2 text-xs text-[#2B3B5E]"
               >
-                <div className="flex items-center justify-between text-[11px] text-[#128AFA] font-mono font-semibold">
-                  <span>
-                    {formatClock(currentSec)} · ({pinDraft.x}%, {pinDraft.y}%)
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#128AFA] font-mono font-semibold">
+                  <span className="truncate">
+                    {formatClock(currentSec)} · {formatPinLocation(pinDraft).shortLabel}
                   </span>
                   <button
                     onClick={() => setPinDraft(null)}
-                    className="text-[#62789B] hover:text-[#2B3B5E] cursor-pointer"
+                    className="text-[#62789B] hover:text-[#2B3B5E] cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1000,7 +1143,11 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                       void sendPinToExternalAgent();
                     }
                   }}
-                  placeholder="说一下这里怎么改（如：标题放大、换高亮色、加点击波纹）..."
+                  placeholder={
+                    pinDraft.kind === "box"
+                      ? "写下对这个框选区域的要求（如：重排卡片、换字号、加高亮边框/动效）..."
+                      : "说一下这里怎么改（如：标题放大、换高亮色、加点击波纹）..."
+                  }
                   className="w-full rounded-xl px-2.5 py-1.5 bg-[#F4FAFF] border border-[#9FD8FF] text-xs text-[#2B3B5E] placeholder:text-[#62789B]/70 resize-none"
                 />
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1008,7 +1155,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                     disabled={!pinDraft.text.trim() || dispatchingPin}
                     onClick={() => void sendPinToExternalAgent()}
                     className="py-1.5 px-2 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
-                    title="直接写入外部 Agent 交接任务板（带精确时间码与坐标）"
+                    title="直接写入外部 Agent 交接任务板（带精确时间码与点/框坐标）"
                   >
                     {dispatchingPin ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
