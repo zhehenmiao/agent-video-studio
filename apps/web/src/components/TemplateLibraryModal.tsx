@@ -44,6 +44,7 @@ const SOURCE_TABS: Array<{
 
 const CATEGORY_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "all", label: "全部分类" },
+  { id: "3d", label: "3D 场景" },
   { id: "promo", label: "产品宣传" },
   { id: "short-viral", label: "竖屏爆款/电商" },
   { id: "talking-head", label: "口播科普" },

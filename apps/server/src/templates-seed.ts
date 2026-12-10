@@ -3,6 +3,7 @@ import type { CaptionStylePreset, CompositionVariable, ThemeSkinPreset } from "@
 export type TemplateSource = "builtin-cn" | "hyperframes-registry" | "custom";
 
 export type TemplateCategory =
+  | "3d"
   | "promo"
   | "short-viral"
   | "talking-head"
@@ -531,6 +532,362 @@ tl.to(".tag-line", { opacity: 0, duration: 0.6, ease: "power2.in" }, 4.2);
 tl.from(".t-center h1", { scale: 0.9, opacity: 0, duration: 1.0, ease: "power3.out" }, 5.2);
 tl.from(".en", { y: 18, opacity: 0, duration: 0.7, ease: "power2.out" }, 5.8);
 tl.from(".rel", { opacity: 0, duration: 0.6 }, 6.5);
+window.__timelines["main"] = tl;`,
+  },
+  {
+    slug: "cn-3d-product-showcase",
+    title: "3D 产品旋转展示（影棚三点光 + GLB 模型槽）",
+    source: "builtin-cn",
+    category: "3d",
+    aspectRatio: "16:9",
+    width: 1920,
+    height: 1080,
+    durationSec: 10,
+    tags: ["3D", "产品展示", "影棚三点光", "GLB", "透明合成"],
+    description: "Three.js 影棚三点光 360° 产品旋转舞台，支持透明层与 2D 卡片真合成，可一键切换主色、转速与任意 GLB/glTF 模型素材。",
+    themePreset: "default",
+    captionStyle: "glass-pill",
+    registryType: null,
+    sourceUrl: null,
+    variables: [
+      { key: "brand", label: "品牌角标", type: "text", value: "NEXT-GEN 3D HARDWARE", defaultValue: "NEXT-GEN 3D HARDWARE" },
+      { key: "headline", label: "主标题", type: "text", value: "旗舰设计 · 360° 立体呈现", defaultValue: "旗舰设计 · 360° 立体呈现" },
+      { key: "subtitle", label: "卖点说明", type: "text", value: "影棚三点布光 · 原生 4K 矢量与 WebGL 同帧合成", defaultValue: "影棚三点布光 · 原生 4K 矢量与 WebGL 同帧合成" },
+      { key: "accentColor", label: "产品主色", type: "color", value: "#128AFA", defaultValue: "#128AFA" },
+      { key: "spinSpeed", label: "旋转速度 (rad/s)", type: "text", value: "0.95", defaultValue: "0.95" },
+      { key: "lightIntensity", label: "光照强度倍率", type: "text", value: "1.1", defaultValue: "1.1" },
+      { key: "modelAsset", label: "自定义 GLB 模型（可选）", type: "asset", value: "", defaultValue: "" },
+    ],
+    html: `<div class="stage">
+  <div class="bg-layer"></div>
+  <div class="clip hf-scene-3d" data-start="0" data-duration="10" data-label="3D 产品旋转舞台">
+    <script type="application/json" class="hf-3d-spec">
+    {
+      "background": "transparent",
+      "camera": {
+        "position": [0, 1.35, 5.4],
+        "lookAt": [0, 0.1, 0],
+        "fov": 40,
+        "keyframes": [
+          { "t": 0, "position": [0.8, 1.8, 6.2], "lookAt": [0, 0.1, 0], "fov": 42 },
+          { "t": 5, "position": [0, 1.2, 4.9], "lookAt": [0, 0.1, 0], "fov": 38, "ease": "easeInOut" },
+          { "t": 10, "position": [-0.7, 1.45, 5.3], "lookAt": [0, 0.1, 0], "fov": 40, "ease": "easeInOut" }
+        ]
+      },
+      "lights": {
+        "preset": "studio-3point",
+        "intensityScale": "{{lightIntensity}}"
+      },
+      "objects": [
+        {
+          "id": "pedestal",
+          "type": "cylinder",
+          "radiusTop": 1.65,
+          "radiusBottom": 1.85,
+          "height": 0.24,
+          "position": [0, -1.25, 0],
+          "color": "#1e293b",
+          "metalness": 0.72,
+          "roughness": 0.25
+        },
+        {
+          "id": "halo-ring",
+          "type": "torus",
+          "radius": 1.95,
+          "tube": 0.04,
+          "position": [0, -1.1, 0],
+          "rotationDeg": [90, 0, 0],
+          "color": "{{accentColor}}",
+          "emissive": "{{accentColor}}",
+          "emissiveIntensity": 0.65,
+          "metalness": 0.4,
+          "roughness": 0.2,
+          "animation": { "type": "pulse", "amplitude": 0.04, "speed": 2.2 }
+        },
+        {
+          "id": "hero-core",
+          "type": "icosahedron",
+          "radius": 1.05,
+          "detail": 1,
+          "position": [0, 0.18, 0],
+          "color": "{{accentColor}}",
+          "emissive": "{{accentColor}}",
+          "emissiveIntensity": 0.22,
+          "metalness": 0.55,
+          "roughness": 0.22,
+          "animation": [
+            { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" },
+            { "type": "float", "amplitude": 0.14, "speed": 1.8 }
+          ]
+        },
+        {
+          "id": "hero-orbit-band",
+          "type": "torus",
+          "radius": 1.48,
+          "tube": 0.055,
+          "position": [0, 0.18, 0],
+          "rotationDeg": [68, 22, 0],
+          "color": "#EAF6FF",
+          "metalness": 0.85,
+          "roughness": 0.15,
+          "animation": { "type": "spin", "axis": "z", "speed": 1.3 }
+        },
+        {
+          "id": "custom-glb-slot",
+          "type": "gltf",
+          "src": "{{modelAsset}}",
+          "autoFit": true,
+          "fitSize": 2.2,
+          "position": [0, 0.18, 0],
+          "animation": [
+            { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" },
+            { "type": "float", "amplitude": 0.1, "speed": 1.6 }
+          ]
+        }
+      ]
+    }
+    </script>
+  </div>
+  <div class="clip hud-layer" data-start="0" data-duration="10" data-label="2D 品牌标题叠层">
+    <div class="hud-top">
+      <span class="pill">{{brand}}</span>
+      <span class="spec-tag">3D STUDIO · 4K READY</span>
+    </div>
+    <div class="hud-bottom">
+      <div class="glass-card">
+        <h1>{{headline}}</h1>
+        <p>{{subtitle}}</p>
+      </div>
+    </div>
+  </div>
+  <div id="hf-caption-bar" class="caption-bar"></div>
+</div>`,
+    css: `* { box-sizing: border-box; margin: 0; padding: 0; }
+.stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #070d1d; font-family: 'PingFang SC', 'Microsoft YaHei', Inter, sans-serif; }
+.bg-layer { position: absolute; inset: 0; background: radial-gradient(circle at 50% 42%, {{accentColor}}38 0%, #0b142a 52%, #050914 100%); z-index: 1; }
+.hf-scene-3d { z-index: 10; }
+.hud-layer { position: absolute; inset: 0; z-index: 20; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 54px 72px; }
+.hud-top { display: flex; align-items: center; justify-content: space-between; }
+.pill { padding: 10px 24px; border-radius: 999px; background: {{accentColor}}26; border: 1.5px solid {{accentColor}}; color: #ffffff; font-size: 20px; font-weight: 800; letter-spacing: 3px; }
+.spec-tag { font-family: monospace; font-size: 18px; color: #9FD8FF; opacity: 0.85; letter-spacing: 2px; }
+.hud-bottom { display: flex; justify-content: flex-start; }
+.glass-card { max-width: 820px; padding: 28px 36px; border-radius: 24px; background: rgba(7, 13, 29, 0.68); border: 1.5px solid {{accentColor}}88; backdrop-filter: blur(14px); }
+.glass-card h1 { font-size: 56px; font-weight: 900; color: #ffffff; letter-spacing: -0.02em; }
+.glass-card p { margin-top: 10px; font-size: 24px; color: #cfe9ff; }
+.caption-bar { position: absolute; left: 80px; right: 80px; bottom: 28px; z-index: 99; text-align: center; pointer-events: none; }`,
+    script: `const tl = gsap.timeline({ paused: true });
+tl.from(".hud-top", { y: -24, opacity: 0, duration: 0.7, ease: "power3.out" }, 0.15);
+tl.from(".glass-card", { y: 40, opacity: 0, duration: 0.85, ease: "power3.out" }, 0.35);
+window.__timelines["main"] = tl;`,
+  },
+  {
+    slug: "cn-3d-title-intro",
+    title: "3D 立体字电影级片头（挤出文字 + 运镜推进）",
+    source: "builtin-cn",
+    category: "3d",
+    aspectRatio: "16:9",
+    width: 1920,
+    height: 1080,
+    durationSec: 8,
+    tags: ["3D", "立体字", "片头", "运镜推进", "中文支持"],
+    description: "离线原生支持中文的 3D 挤出立体大片片头：金属斜边厚度 + 环形光晕 + 相机推进运镜 + 3D 粒子景深。",
+    themePreset: "default",
+    captionStyle: "cinema-bar",
+    registryType: null,
+    sourceUrl: null,
+    variables: [
+      { key: "title", label: "3D 立体主标", type: "text", value: "未来视界 2026", defaultValue: "未来视界 2026" },
+      { key: "subtext", label: "副标题", type: "text", value: "HYPERFRAMES · THREE.JS ENGINE", defaultValue: "HYPERFRAMES · THREE.JS ENGINE" },
+      { key: "accentColor", label: "立体字正色", type: "color", value: "#FFFFFF", defaultValue: "#FFFFFF" },
+      { key: "sideColor", label: "立体挤出边色", type: "color", value: "#128AFA", defaultValue: "#128AFA" },
+      { key: "bgColor", label: "场景底色", type: "color", value: "#070E20", defaultValue: "#070E20" },
+      { key: "spinSpeed", label: "光环转速", type: "text", value: "0.75", defaultValue: "0.75" },
+    ],
+    html: `<div class="stage">
+  <div class="clip hf-scene-3d" data-start="0" data-duration="8" data-label="3D 立体字推镜片头">
+    <script type="application/json" class="hf-3d-spec">
+    {
+      "background": "{{bgColor}}",
+      "fog": { "color": "{{bgColor}}", "near": 7, "far": 22 },
+      "camera": {
+        "position": [0, 0.3, 6.2],
+        "lookAt": [0, 0, 0],
+        "fov": 42,
+        "keyframes": [
+          { "t": 0, "position": [-1.2, 0.75, 8.2], "lookAt": [0, 0, 0], "fov": 48 },
+          { "t": 4.2, "position": [0, 0.1, 4.9], "lookAt": [0, 0, 0], "fov": 40, "ease": "easeOut" },
+          { "t": 8, "position": [0.65, -0.05, 4.5], "lookAt": [0, 0, 0], "fov": 38, "ease": "easeInOut" }
+        ]
+      },
+      "lights": {
+        "preset": "studio-3point",
+        "intensityScale": 1.25
+      },
+      "objects": [
+        {
+          "id": "stars",
+          "type": "particles",
+          "count": 1400,
+          "spread": 16,
+          "shape": "sphere",
+          "size": 0.085,
+          "color": "{{sideColor}}",
+          "color2": "#FFFFFF",
+          "seed": 2026,
+          "animation": { "type": "spin", "axis": "y", "speed": 0.18 }
+        },
+        {
+          "id": "halo-back",
+          "type": "torus",
+          "radius": 2.45,
+          "tube": 0.045,
+          "position": [0, 0, -1.2],
+          "rotationDeg": [18, 0, 0],
+          "color": "{{sideColor}}",
+          "emissive": "{{sideColor}}",
+          "emissiveIntensity": 0.85,
+          "animation": { "type": "spin", "axis": "z", "speed": "{{spinSpeed}}" }
+        },
+        {
+          "id": "hero-3d-title",
+          "type": "text",
+          "text": "{{title}}",
+          "subtext": "{{subtext}}",
+          "width": 5.8,
+          "height": 2.0,
+          "depth": 0.34,
+          "color": "{{accentColor}}",
+          "sideColor": "{{sideColor}}",
+          "position": [0, 0.05, 0],
+          "animation": { "type": "float", "amplitude": 0.08, "speed": 1.6 },
+          "keyframes": [
+            { "t": 0, "rotationDeg": [12, -24, 0], "scale": 0.86 },
+            { "t": 3.5, "rotationDeg": [2, 4, 0], "scale": 1.0, "ease": "easeOut" },
+            { "t": 8, "rotationDeg": [-2, 10, 0], "scale": 1.04, "ease": "easeInOut" }
+          ]
+        }
+      ]
+    }
+    </script>
+  </div>
+  <div class="clip cine-bars" data-start="0" data-duration="8" data-label="电影遮幅">
+    <div class="bar top"></div>
+    <div class="bar bot"></div>
+  </div>
+  <div id="hf-caption-bar" class="caption-bar"></div>
+</div>`,
+    css: `* { box-sizing: border-box; margin: 0; padding: 0; }
+.stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: {{bgColor}}; }
+.hf-scene-3d { z-index: 10; }
+.cine-bars { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
+.bar { position: absolute; left: 0; right: 0; height: 84px; background: rgba(3, 6, 14, 0.88); }
+.bar.top { top: 0; border-bottom: 1px solid {{sideColor}}55; }
+.bar.bot { bottom: 0; border-top: 1px solid {{sideColor}}55; }
+.caption-bar { position: absolute; left: 90px; right: 90px; bottom: 20px; z-index: 99; text-align: center; pointer-events: none; }`,
+    script: `const tl = gsap.timeline({ paused: true });
+tl.from(".bar.top", { y: -84, duration: 0.7, ease: "power3.out" }, 0);
+tl.from(".bar.bot", { y: 84, duration: 0.7, ease: "power3.out" }, 0);
+window.__timelines["main"] = tl;`,
+  },
+  {
+    slug: "cn-3d-data-globe",
+    title: "3D 数据地球与粒子星空（KPI 数据大屏合成）",
+    source: "builtin-cn",
+    category: "3d",
+    aspectRatio: "16:9",
+    width: 1920,
+    height: 1080,
+    durationSec: 12,
+    tags: ["3D", "数据地球", "粒子星空", "数据故事", "科技感"],
+    description: "发光斐波那契点阵 3D 数据地球 + 轨道环 + 星空粒子，右侧透明叠合 2D 关键指标大字卡，适合科技发布与全球化数据故事。",
+    themePreset: "default",
+    captionStyle: "glass-pill",
+    registryType: null,
+    sourceUrl: null,
+    variables: [
+      { key: "headline", label: "主标题", type: "text", value: "全球算力网络实时覆盖", defaultValue: "全球算力网络实时覆盖" },
+      { key: "metricValue", label: "核心数字", type: "text", value: "180+", defaultValue: "180+" },
+      { key: "metricLabel", label: "指标说明", type: "text", value: "个国家与地区毫秒级边缘节点联动", defaultValue: "个国家与地区毫秒级边缘节点联动" },
+      { key: "accentColor", label: "地球发光主色", type: "color", value: "#128AFA", defaultValue: "#128AFA" },
+      { key: "spinSpeed", label: "地球自转速度", type: "text", value: "0.45", defaultValue: "0.45" },
+      { key: "lightIntensity", label: "光照强度", type: "text", value: "1.15", defaultValue: "1.15" },
+    ],
+    html: `<div class="stage">
+  <div class="space-bg"></div>
+  <div class="clip hf-scene-3d" data-start="0" data-duration="12" data-label="3D 数据地球星空">
+    <script type="application/json" class="hf-3d-spec">
+    {
+      "background": "transparent",
+      "camera": {
+        "position": [0.4, 0.5, 5.4],
+        "lookAt": [-0.3, 0, 0],
+        "fov": 42,
+        "keyframes": [
+          { "t": 0, "position": [0.9, 1.1, 6.4], "lookAt": [-0.25, 0, 0], "fov": 44 },
+          { "t": 6, "position": [0.35, 0.45, 5.1], "lookAt": [-0.3, 0, 0], "fov": 40, "ease": "easeInOut" },
+          { "t": 12, "position": [0.1, 0.25, 4.8], "lookAt": [-0.35, 0, 0], "fov": 39, "ease": "easeInOut" }
+        ]
+      },
+      "lights": {
+        "preset": "studio-3point",
+        "intensityScale": "{{lightIntensity}}"
+      },
+      "objects": [
+        {
+          "id": "starfield",
+          "type": "particles",
+          "count": 1600,
+          "spread": 18,
+          "shape": "sphere",
+          "size": 0.075,
+          "color": "{{accentColor}}",
+          "color2": "#EAF6FF",
+          "seed": 77,
+          "animation": { "type": "spin", "axis": "y", "speed": 0.08 }
+        },
+        {
+          "id": "earth-globe",
+          "type": "globe",
+          "radius": 1.62,
+          "position": [-1.25, 0, 0],
+          "color": "{{accentColor}}",
+          "accentColor": "#4FB3FF",
+          "gridColor": "#9FD8FF",
+          "dotCount": 1600,
+          "ringCount": 2,
+          "animation": [
+            { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" },
+            { "type": "float", "amplitude": 0.1, "speed": 1.2 }
+          ]
+        }
+      ]
+    }
+    </script>
+  </div>
+  <div class="clip kpi-overlay" data-start="0" data-duration="12" data-label="2D 指标浮层">
+    <div class="kpi-panel">
+      <div class="k-tag">GLOBAL TELEMETRY · LIVE 3D</div>
+      <h1>{{headline}}</h1>
+      <div class="k-num">{{metricValue}}</div>
+      <div class="k-desc">{{metricLabel}}</div>
+    </div>
+  </div>
+  <div id="hf-caption-bar" class="caption-bar"></div>
+</div>`,
+    css: `* { box-sizing: border-box; margin: 0; padding: 0; }
+.stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #040917; font-family: 'PingFang SC', 'Microsoft YaHei', Inter, sans-serif; }
+.space-bg { position: absolute; inset: 0; background: radial-gradient(circle at 32% 50%, {{accentColor}}35 0%, #07122a 48%, #030712 100%); z-index: 1; }
+.hf-scene-3d { z-index: 10; }
+.kpi-overlay { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: flex-end; padding: 72px 96px; pointer-events: none; }
+.kpi-panel { width: 720px; padding: 48px 52px; border-radius: 28px; background: rgba(6, 13, 30, 0.72); border: 1.5px solid {{accentColor}}88; backdrop-filter: blur(14px); display: flex; flex-direction: column; gap: 18px; }
+.k-tag { font-family: monospace; font-size: 18px; font-weight: 800; letter-spacing: 3px; color: #4FB3FF; }
+.kpi-panel h1 { font-size: 52px; font-weight: 900; color: #ffffff; line-height: 1.18; }
+.k-num { font-size: 128px; font-weight: 900; line-height: 1; color: {{accentColor}}; text-shadow: 0 0 42px {{accentColor}}66; font-variant-numeric: tabular-nums; }
+.k-desc { font-size: 26px; color: #cfe9ff; line-height: 1.45; }
+.caption-bar { position: absolute; left: 80px; right: 80px; bottom: 28px; z-index: 99; text-align: center; pointer-events: none; }`,
+    script: `const tl = gsap.timeline({ paused: true });
+tl.from(".kpi-panel", { x: 70, opacity: 0, duration: 0.9, ease: "power3.out" }, 0.25);
+tl.from(".k-num", { scale: 0.86, opacity: 0, duration: 0.75, ease: "back.out(1.6)" }, 0.65);
 window.__timelines["main"] = tl;`,
   },
 ];

@@ -556,4 +556,67 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 2. **连续两块价值去重**：相邻两个段落各自给观众带来什么新信息或情绪推进？如果两段传达同一价值，立刻删并。
 3. **单一主导运镜**：每个 5 秒镜头只选 1 个主运镜（推 / 拉 / 摇 / 移 / 固定），严禁同时叠加推+摇+旋转造成眩晕。`,
   },
+  {
+    slug: "deep-threejs-3d-scene",
+    title: "Three.js 原生 3D 场景块编写与 GLB 模型合成规范",
+    category: "shared-core",
+    tier: "deep",
+    workflows: ["all"],
+    sourceAttribution: "Agent Video Studio Native Three.js Engine (three@0.170.0 MIT)",
+    summary: "在任意工作流中声明式编写 .hf-scene-3d 3D 场景（几何体/立体字/数据地球/粒子/GLB模型、影棚光、运镜关键帧、透明 2D 合成与防黑屏避坑）。",
+    priority: 62,
+    enabled: true,
+    isBuiltin: true,
+    contentMd: `### 1. 声明式 3D 场景块语法（一等公民，零 CDN）
+无需手写 WebGL 样板代码，直接在 HTML 里放一个 \`.clip.hf-scene-3d\` 容器，内置 \`<script type="application/json" class="hf-3d-spec">\` 描述场景即可（自动由本地打包的 \`three@0.170.0\` 与 \`window.__hfSeek(t)\` 确定性逐帧驱动）：
+\`\`\`html
+<div class="clip hf-scene-3d" data-start="0" data-duration="8" data-label="3D 展示">
+  <script type="application/json" class="hf-3d-spec">
+  {
+    "background": "transparent",
+    "camera": {
+      "position": [0, 1.3, 5.4],
+      "lookAt": [0, 0, 0],
+      "fov": 42,
+      "keyframes": [
+        { "t": 0, "position": [0.8, 1.8, 6.2], "lookAt": [0, 0, 0] },
+        { "t": 8, "position": [-0.6, 1.2, 4.8], "lookAt": [0, 0, 0], "ease": "easeInOut" }
+      ]
+    },
+    "lights": { "preset": "studio-3point", "intensityScale": "{{lightIntensity}}" },
+    "objects": [
+      { "type": "gltf", "src": "asset://<assetId>", "autoFit": true, "fitSize": 2.2, "animation": { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" } }
+    ]
+  }
+  </script>
+</div>
+\`\`\`
+
+### 2. 坐标系、相机与光照预设
+- **右手坐标系**：\`+X\` 向右，\`+Y\` 向上，\`+Z\` 朝向屏幕外的观众。默认物体放 \`[0, 0, 0]\`，相机放 \`[0, 1.2, 5.2]\` 朝向 \`[0, 0, 0]\`。
+- **光照预设 (\`lights.preset\`)**：
+  - \`studio-3point\`（默认影棚三点光：主光 + 补光 + 轮廓背光，金属/产品最佳）
+  - \`soft-sky\`（高明度天空柔光，适合浅色/碧蓝风格）
+  - \`dramatic\`（高反差大片背光）
+  - \`neon-cyber\`（蓝粉双色边缘光）
+  - 可在 \`lights.items\` 追加自定义 \`ambient / directional / point / hemisphere\`。
+
+### 3. 支持的 3D 物体类型 (\`objects[].type\`)
+- **基础几何体**：\`box\` / \`sphere\` / \`cylinder\` / \`torus\` / \`cone\` / \`plane\` / \`ring\` / \`icosahedron\`（支持 \`color / emissive / metalness / roughness / opacity / wireframe\`）。
+- **离线中英文 3D 立体字 (\`text\`)**：\`text\`、\`subtext\`、\`color\`（正面）、\`sideColor\`（挤出厚度色）、\`depth\`（默认 \`0.24\`）、\`width\`、\`height\`。
+- **3D 数据地球 (\`globe\`)**：\`radius\`、\`color\`、\`accentColor\`、\`gridColor\`、\`dotCount\`（建议 ≤6000）、\`ringCount\`。
+- **确定性 3D 粒子星空 (\`particles\`)**：\`count\`（上限建议 ≤12000）、\`spread\`、\`shape\`（\`sphere / box / ring\`）、\`color\`、\`color2\`、\`seed\`。
+- **外部 glTF/GLB 模型 (\`gltf\`)**：
+  - 必须先用 \`asset_import_url\` 或网页上传导入 \`.glb/.gltf\`，再用 \`"src": "asset://<assetId>"\` 引用，**严禁写死外网 URL**。
+  - 默认 \`"autoFit": true\` 会自动居中并归一化缩放到 \`fitSize\`（默认 \`2.2\`），避免原始模型过大飞出镜头或小到看不见。若 GLB 自带骨骼动画，系统自动按 \`localT\` 确定性驱动。
+
+### 4. 动画、变量与 2D 透明合成
+- **声明式循环动画 (\`animation\`)**：支持单对象或数组，\`spin\`（自转）、\`float\`（上下漂浮）、\`orbit\`（公转）、\`pulse\`（呼吸缩放）；也可配 \`keyframes: [{ t, position, rotationDeg, scale, ease }]\`。
+- **变量系统打通**：\`{{varKey}}\` 可直接绑在颜色、文字、\`spinSpeed\`、\`lightIntensity\`、\`modelAsset\` 上，改变量后实时刷新 3D 画面（数值字段写成 \`"{{spinSpeed}}"\` 合法 JSON 字符串即可，引擎自动转数字）。
+- **2D/3D 图层合成**：\`"background": "transparent"\` 时 3D 层透明叠加，按 HTML 的 DOM 顺序与 \`z-index\` 与 2D 背景/卡片/字幕自然前后叠合。
+
+### 5. 常见坑与护栏上限
+- **防黑屏**：严禁漏配光照或把相机放在模型内部；务必通过 \`composition_audit\` 核验 \`pixelStats.nonBlack === true\`。
+- **防超限卡顿**：单场景默认建议物体 ≤60、粒子 ≤12000、单个 GLB ≤25MB；无 GPU 服务器会走 \`software-gl\` 软件渲染（较慢），4K 成片优先由本机 PC Worker GPU 渲染。`,
+  },
 ];

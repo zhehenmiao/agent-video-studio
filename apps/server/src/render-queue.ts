@@ -103,6 +103,21 @@ export class RenderQueue {
         const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${videoCodec}-${job.id}.${ext}`;
         const outputPath = path.join(config.rendersDir, filename);
 
+        const handleWebglDetected = (info: {
+          webglMode: "hardware-gpu" | "software-gl";
+          webglRenderer: string;
+        }) => {
+          this.updateJob(job.id, {
+            params: {
+              webglMode: info.webglMode,
+              webglRenderer: info.webglRenderer,
+              ...(info.webglMode === "software-gl"
+                ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
+                : {}),
+            },
+          });
+        };
+
         await renderHyperframesJob({
           project,
           previewUrl,
@@ -113,6 +128,7 @@ export class RenderQueue {
           crf,
           resolveAssetLocalPath,
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
+          onWebglDetected: handleWebglDetected,
         });
 
         this.updateJob(job.id, {
@@ -138,6 +154,16 @@ export class RenderQueue {
           outputPath,
           tempDir,
           resolveAssetLocalPath,
+          onWebglDetected: (info) =>
+            this.updateJob(job.id, {
+              params: {
+                webglMode: info.webglMode,
+                webglRenderer: info.webglRenderer,
+                ...(info.webglMode === "software-gl"
+                  ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
+                  : {}),
+              },
+            }),
         });
 
         this.updateJob(job.id, {
@@ -168,6 +194,16 @@ export class RenderQueue {
           tempDir,
           resolveAssetLocalPath,
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
+          onWebglDetected: (info) =>
+            this.updateJob(job.id, {
+              params: {
+                webglMode: info.webglMode,
+                webglRenderer: info.webglRenderer,
+                ...(info.webglMode === "software-gl"
+                  ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
+                  : {}),
+              },
+            }),
         });
 
         this.updateJob(job.id, {

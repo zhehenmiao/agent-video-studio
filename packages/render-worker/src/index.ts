@@ -133,11 +133,16 @@ async function apiJson<T>(urlPath: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function reportProgress(jobId: string, progress: number) {
+async function reportProgress(
+  jobId: string,
+  progress: number,
+  extra?: { webglMode?: "hardware-gpu" | "software-gl"; webglRenderer?: string },
+) {
   try {
     await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(jobId)}/progress`, {
       progress,
       workerName: WORKER_NAME,
+      ...(extra ?? {}),
     });
   } catch {}
 }
@@ -145,6 +150,33 @@ async function reportProgress(jobId: string, progress: number) {
 /** Local 127.0.0.1 HTTP server serving cached assets & HyperFrames preview page at zero tunnel latency */
 let currentPreviewHtml = "<!doctype html><html><body></body></html>";
 let localProxyUrl: string | null = null;
+let cachedThreeRuntimeBuf: Buffer | null = null;
+
+async function ensureThreeRuntimeBuffer(): Promise<Buffer | null> {
+  if (cachedThreeRuntimeBuf) return cachedThreeRuntimeBuf;
+  const localCandidates = [
+    path.join(REPO_ROOT, "apps/server/dist/vendor/hf-three-runtime.js"),
+    path.join(ASSET_CACHE_DIR, "vendor/hf-three-runtime.js"),
+  ];
+  for (const p of localCandidates) {
+    if (fs.existsSync(p)) {
+      cachedThreeRuntimeBuf = fs.readFileSync(p);
+      return cachedThreeRuntimeBuf;
+    }
+  }
+  try {
+    const res = await fetch(`${STUDIO_URL}/vendor/hf-three-runtime.js`, { headers: authHeaders() });
+    if (res.ok) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      const cachePath = path.join(ASSET_CACHE_DIR, "vendor/hf-three-runtime.js");
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      fs.writeFileSync(cachePath, buf);
+      cachedThreeRuntimeBuf = buf;
+      return buf;
+    }
+  } catch {}
+  return null;
+}
 
 async function ensureLocalProxyServer(): Promise<string> {
   if (localProxyUrl) return localProxyUrl;
@@ -153,6 +185,7 @@ async function ensureLocalProxyServer(): Promise<string> {
     path.join(REPO_ROOT, "apps/server/node_modules/gsap/dist/gsap.min.js"),
   ];
   const gsapFile = gsapCandidates.find((p) => fs.existsSync(p));
+  await ensureThreeRuntimeBuffer();
 
   const server = http.createServer((req, res) => {
     const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
@@ -164,6 +197,11 @@ async function ensureLocalProxyServer(): Promise<string> {
     if (reqPath === "/vendor/gsap.min.js" && gsapFile) {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       fs.createReadStream(gsapFile).pipe(res);
+      return;
+    }
+    if (reqPath === "/vendor/hf-three-runtime.js" && cachedThreeRuntimeBuf) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(cachedThreeRuntimeBuf);
       return;
     }
     const cleanRel = reqPath.replace(/^\/+/, "");
@@ -346,11 +384,45 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
     const { chromium } = await import("playwright-core");
     const executablePath = resolveChromiumBin();
-    const browser = await chromium.launch({
-      headless: true,
-      ...(executablePath ? { executablePath } : {}),
-      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--font-render-hinting=none"],
-    });
+    const baseArgs = [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--font-render-hinting=none",
+      "--enable-webgl",
+      "--ignore-gpu-blocklist",
+    ];
+    const swArgs = [
+      ...baseArgs,
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ];
+    let launchedWithSoftwareGl =
+      process.env.STUDIO_FORCE_SOFTWARE_GL === "1" || process.platform === "linux";
+    let browser: Awaited<ReturnType<typeof chromium.launch>>;
+    if (launchedWithSoftwareGl) {
+      browser = await chromium.launch({
+        headless: true,
+        ...(executablePath ? { executablePath } : {}),
+        args: swArgs,
+      });
+    } else {
+      try {
+        browser = await chromium.launch({
+          headless: true,
+          ...(executablePath ? { executablePath } : {}),
+          args: baseArgs,
+        });
+      } catch {
+        launchedWithSoftwareGl = true;
+        browser = await chromium.launch({
+          headless: true,
+          ...(executablePath ? { executablePath } : {}),
+          args: swArgs,
+        });
+      }
+    }
 
     try {
       const width = project.meta.width || 1920;
@@ -375,6 +447,26 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         }, f / fps);
         await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
       };
+
+      // Probe WebGL renderer on frame 0 and report GPU vs software-gl mode to server job
+      await seekTo(0);
+      const glInfo = (await page.evaluate(() => {
+        const w = window as unknown as {
+          __hfThreeStatus?: { webglRenderer?: string; softwareGl?: boolean };
+        };
+        return w.__hfThreeStatus ?? null;
+      })) as { webglRenderer?: string; softwareGl?: boolean } | null;
+      if (glInfo) {
+        const webglMode =
+          glInfo.softwareGl || launchedWithSoftwareGl ? "software-gl" : "hardware-gpu";
+        console.log(
+          `[worker] WebGL detected: ${webglMode} (${glInfo.webglRenderer || "default"})`,
+        );
+        await reportProgress(job.id, 6, {
+          webglMode,
+          webglRenderer: glInfo.webglRenderer || "",
+        });
+      }
 
       if (job.kind === "still") {
         const f = Math.max(0, Math.min(totalFrames - 1, Math.round(Number(job.params.frame ?? 0))));

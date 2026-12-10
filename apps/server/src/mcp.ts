@@ -752,7 +752,15 @@ export function createStudioMcpServer(deps: {
           createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
         const nextCss = css !== undefined ? css : current.css;
         const nextScript = script !== undefined ? script : current.script;
-        const lint = lintHyperframesComposition({ html, css: nextCss, script: nextScript });
+        const lint = lintHyperframesComposition(
+          {
+            html,
+            css: nextCss,
+            script: nextScript,
+            variables: variables ?? current.variables,
+          },
+          project,
+        );
 
         const applied = applyAgentOp(
           projectId,
@@ -769,11 +777,14 @@ export function createStudioMcpServer(deps: {
           "composition_set",
         );
 
-        let runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null =
-          null;
+        let runtimeAudit: Awaited<ReturnType<typeof runHyperframesRuntimeAudit>> | null = null;
         if (runRuntimeAudit !== false && lint.ok) {
           const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${projectId}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
-          runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project);
+          const shotName = `audit_${projectId.replace(/[^a-zA-Z0-9_-]/g, "_")}_${Date.now().toString(36)}.png`;
+          runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project, {
+            screenshotDestPath: path.join(config.qaDir, shotName),
+            screenshotPublicUrl: `/media/qa/${shotName}`,
+          });
           if (!runtimeAudit.ok) {
             lint.ok = false;
             lint.errors.push(...runtimeAudit.runtimeErrors.map((e) => `运行时异常: ${e}`));
@@ -799,7 +810,7 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "composition_audit",
-    "Run full Guardrail #1 static lint + headless Chromium 3-checkpoint runtime audit on the current HyperFrames composition.",
+    "Run full Guardrail #1 static lint (2D + Three.js 3D spec/model checks) + headless Chromium WebGL runtime audit with screenshot pixel variance & non-black verification.",
     { projectId: z.string().min(1) },
     async ({ projectId }) => {
       try {
@@ -808,9 +819,13 @@ export function createStudioMcpServer(deps: {
         const comp =
           project.composition ??
           createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
-        const lint = lintHyperframesComposition(comp);
+        const lint = lintHyperframesComposition(comp, project);
         const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${projectId}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
-        const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project);
+        const shotName = `audit_${projectId.replace(/[^a-zA-Z0-9_-]/g, "_")}_${Date.now().toString(36)}.png`;
+        const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project, {
+          screenshotDestPath: path.join(config.qaDir, shotName),
+          screenshotPublicUrl: `/media/qa/${shotName}`,
+        });
         return ok({
           ok: lint.ok && runtimeAudit.ok,
           lint,
@@ -1187,7 +1202,7 @@ export function createStudioMcpServer(deps: {
   // ── Video Template Library (Chinese Curated + 450+ Official HyperFrames Registry + Custom) ──
   server.tool(
     "template_list",
-    "Browse or search the Studio Video Template Library (builtin-cn curated Chinese templates, 450+ official heygen-com/hyperframes GitHub registry templates, and user custom templates).",
+    "Browse or search the Studio Video Template Library (builtin-cn curated Chinese templates including category='3d' Three.js scenes, 450+ official heygen-com/hyperframes GitHub registry templates, and user custom templates).",
     {
       source: z.enum(["all", "builtin-cn", "hyperframes-registry", "custom"]).optional(),
       category: z.string().optional(),

@@ -12,13 +12,83 @@ import { mixProjectAudioWithFfmpeg, resolveFfmpegBin } from "./ffmpeg-audio.js";
 
 const execFileAsync = promisify(execFile);
 
+const ALLOWED_3D_TYPES = new Set([
+  "box",
+  "sphere",
+  "cylinder",
+  "torus",
+  "cone",
+  "plane",
+  "ring",
+  "icosahedron",
+  "text",
+  "globe",
+  "particles",
+  "gltf",
+]);
+
+const DEFAULT_MAX_3D_OBJECTS = 60;
+const DEFAULT_MAX_3D_PARTICLES = 12000;
+const DEFAULT_MAX_GLB_BYTES = 25 * 1024 * 1024; // 25 MB
+
+export function compositionUsesThree(html: string, script: string): boolean {
+  return (
+    /\bhf-scene-3d\b|\bhf-3d-spec\b/.test(html) ||
+    /\bwindow\.THREE\b|\b__hfThree\b|\bTHREE\./.test(script)
+  );
+}
+
+function buildVarMap(comp: Partial<HyperframesComposition> | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const v of comp?.variables ?? []) {
+    map[v.key] = v.value !== "" ? v.value : (v.defaultValue ?? "");
+  }
+  return map;
+}
+
+function escapeForJsonString(raw: string): string {
+  return JSON.stringify(raw).slice(1, -1);
+}
+
 /**
- * Guardrail #1: Automated HyperFrames Contract Linter.
- * Catches non-deterministic JS/CSS patterns, syntax errors, and missing timeline registration
- * BEFORE rendering, returning actionable `Fix:` hints so AI can self-repair automatically.
+ * Substitutes `{{varKey}}` inside HTML cleanly:
+ * - Inside `<script ... class="hf-3d-spec">...</script>` JSON blocks, escapes quotes/newlines
+ *   so arbitrary Chinese copy or special characters never break `JSON.parse`.
+ * - Everywhere else, performs direct text substitution identical to legacy 2D templates.
+ */
+function substituteVariablesInHtml(html: string, varMap: Record<string, string>): string {
+  const replacePlain = (str: string) =>
+    str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (m, key: string) =>
+      Object.prototype.hasOwnProperty.call(varMap, key) ? varMap[key] : m,
+    );
+  const replaceJsonSafe = (str: string) =>
+    str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (m, key: string) =>
+      Object.prototype.hasOwnProperty.call(varMap, key) ? escapeForJsonString(varMap[key]) : m,
+    );
+
+  const specBlockRe =
+    /(<script\b[^>]*class=["'][^"']*\bhf-3d-spec\b[^"']*["'][^>]*>)([\s\S]*?)(<\/script>)/gi;
+
+  let lastIndex = 0;
+  let out = "";
+  let match: RegExpExecArray | null;
+  while ((match = specBlockRe.exec(html)) !== null) {
+    out += replacePlain(html.slice(lastIndex, match.index));
+    out += `${match[1]}${replaceJsonSafe(match[2])}${match[3]}`;
+    lastIndex = match.index + match[0].length;
+  }
+  out += replacePlain(html.slice(lastIndex));
+  return out;
+}
+
+/**
+ * Guardrail #1: Automated HyperFrames Contract Linter (2D + First-Class 3D Three.js).
+ * Catches non-deterministic JS/CSS patterns, syntax errors, missing timeline registration,
+ * invalid 3D JSON specs, external CDN / unimported GLB URLs, and complexity limits BEFORE rendering.
  */
 export function lintHyperframesComposition(
   comp: Partial<HyperframesComposition> | undefined,
+  project?: TimelineProject,
 ): HyperframesLintReport {
   const html = (comp?.html ?? "").trim();
   const css = (comp?.css ?? "").trim();
@@ -45,7 +115,7 @@ export function lintHyperframesComposition(
   const combinedCode = `${html}\n${script}`;
   if (/\bsetTimeout\s*\(|\bsetInterval\s*\(|\brequestAnimationFrame\s*\(/.test(combinedCode)) {
     errors.push(
-      "禁止使用 setTimeout / setInterval / requestAnimationFrame（导出 MP4 时会掉帧错位）。Fix: 改用 paused GSAP timeline（tl.to / tl.from）或 window.__hfSeek(t) 纯时间函数。",
+      "禁止使用 setTimeout / setInterval / requestAnimationFrame（导出 MP4 时会掉帧错位）。Fix: 改用 paused GSAP timeline（tl.to / tl.from）、声明式 .hf-scene-3d 动画或 window.__hfSeek(t) 纯时间函数。",
     );
   }
   if (/\bDate\.now\s*\(|\bnew\s+Date\s*\(|\bperformance\.now\s*\(/.test(script)) {
@@ -61,6 +131,17 @@ export function lintHyperframesComposition(
   if (/repeat\s*:\s*-1/.test(script)) {
     errors.push(
       "禁止在 GSAP 中写 repeat: -1（违反 HyperFrames 契约 #4）。Fix: 写明有限重复次数或绑定具体 duration。",
+    );
+  }
+
+  // 2b. Zero-CDN Three.js enforcement
+  if (
+    /https?:\/\/[^"'\s]*(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh|skypack\.dev)[^"'\s]*three/i.test(
+      combinedCode,
+    )
+  ) {
+    errors.push(
+      "禁止从外部 CDN 加载 three.js（服务器无外网兜底会导致黑屏）。Fix: 直接使用内置声明式 .hf-scene-3d 或全局本地打包的 window.THREE。",
     );
   }
 
@@ -98,10 +179,111 @@ export function lintHyperframesComposition(
     );
   }
 
-  // 5. Helpful structural warnings
+  // 5. Three.js 3D Scene Spec Validation (Guardrail #1 3D)
+  const varMap = buildVarMap(comp);
+  const resolvedHtmlForLint = substituteVariablesInHtml(html, varMap);
+  const specBlockRe =
+    /<script\b[^>]*class=["'][^"']*\bhf-3d-spec\b[^"']*["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let blockIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = specBlockRe.exec(resolvedHtmlForLint)) !== null) {
+    blockIdx++;
+    const rawJson = (m[1] || "").trim();
+    if (!rawJson) {
+      errors.push(`第 ${blockIdx} 个 3D 场景块 (.hf-3d-spec) JSON 内容为空。Fix: 请填入包含 objects 的 3D 场景 JSON spec。`);
+      continue;
+    }
+    let parsed: {
+      background?: unknown;
+      camera?: unknown;
+      lights?: unknown;
+      objects?: Array<Record<string, unknown>>;
+    };
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch (err) {
+      errors.push(
+        `第 ${blockIdx} 个 3D 场景块 (.hf-3d-spec) JSON 格式非法: ${err instanceof Error ? err.message : String(err)}。Fix: 检查逗号、双引号或变量占位符格式。`,
+      );
+      continue;
+    }
+
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.objects) || parsed.objects.length === 0) {
+      errors.push(
+        `第 ${blockIdx} 个 3D 场景块缺少有效的 objects 数组。Fix: 至少在 objects 中声明一个 3D 几何体、text、globe、particles 或 gltf 模型。`,
+      );
+      continue;
+    }
+
+    if (parsed.objects.length > DEFAULT_MAX_3D_OBJECTS) {
+      warnings.push(
+        `第 ${blockIdx} 个 3D 场景包含 ${parsed.objects.length} 个物体，超过默认建议上限（${DEFAULT_MAX_3D_OBJECTS}），可能影响软件 WebGL 渲染速度。`,
+      );
+    }
+
+    let totalParticles = 0;
+    for (let oi = 0; oi < parsed.objects.length; oi++) {
+      const obj = parsed.objects[oi];
+      const objType = String(obj?.type || "");
+      if (!ALLOWED_3D_TYPES.has(objType)) {
+        errors.push(
+          `第 ${blockIdx} 个 3D 场景第 ${oi + 1} 个物体类型 "${objType}" 不受支持。Fix: 仅支持 ${Array.from(ALLOWED_3D_TYPES).join(" / ")}。`,
+        );
+        continue;
+      }
+
+      if (objType === "particles") {
+        const cnt = Number(obj.count ?? 1000);
+        if (Number.isFinite(cnt)) totalParticles += cnt;
+      }
+      if (objType === "globe") {
+        const dots = Number(obj.dotCount ?? 1200);
+        if (Number.isFinite(dots) && dots > 6000) {
+          warnings.push(
+            `第 ${blockIdx} 个 3D 场景数据地球点阵数 ${dots} 偏高（建议 ≤6000），可能拖慢无 GPU 渲染。`,
+          );
+        }
+      }
+
+      if (objType === "gltf") {
+        const src = String(obj.src ?? "").trim();
+        if (/^https?:\/\//i.test(src)) {
+          errors.push(
+            `第 ${blockIdx} 个 3D 场景 GLB 模型禁止写死外部 URL（${src.slice(0, 60)}）。Fix: 请先调用 asset_import_url 或上传 .glb/.gltf 文件到素材箱，再用 asset://<assetId> 引用。`,
+          );
+        } else if (src.startsWith("asset://")) {
+          const assetId = src.slice("asset://".length).trim();
+          if (project) {
+            const asset = project.assets[assetId];
+            if (!asset) {
+              errors.push(
+                `第 ${blockIdx} 个 3D 场景引用的模型素材 ${src} 不存在于当前工程。Fix: 先用 asset_list 确认正确素材 ID 或上传/导入该 .glb 文件。`,
+              );
+            } else if (asset.sizeBytes > DEFAULT_MAX_GLB_BYTES) {
+              warnings.push(
+                `3D 模型素材「${asset.name}」体积 ${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB 超过默认上限（25 MB），建议压缩贴图或减面以加速 4K 导出。`,
+              );
+            }
+          }
+        } else if (src !== "" && !src.includes("{{")) {
+          errors.push(
+            `第 ${blockIdx} 个 3D 场景 gltf.src 格式无效（"${src}"）。Fix: 必须使用 asset://<assetId>（若为可选变量槽可留空字符串）。`,
+          );
+        }
+      }
+    }
+
+    if (totalParticles > DEFAULT_MAX_3D_PARTICLES) {
+      warnings.push(
+        `第 ${blockIdx} 个 3D 场景总粒子数 ${totalParticles} 超过默认上限（${DEFAULT_MAX_3D_PARTICLES}），建议降低 count 以保证流畅渲染。`,
+      );
+    }
+  }
+
+  // 6. Helpful structural warnings
   if (html && !/class=["'][^"']*\bclip\b/.test(html)) {
     warnings.push(
-      "未检测到带 class=\"clip\" 与 data-start/data-duration 的分幕元素（单幕全时长动画可忽略）。",
+      '未检测到带 class="clip" 与 data-start/data-duration 的分幕元素（单幕全时长动画可忽略）。',
     );
   }
   if (/<audio\b/i.test(html)) {
@@ -127,6 +309,7 @@ export function buildHyperframesDocument(
   options?: {
     assetBaseUrl?: string;
     gsapScriptUrl?: string;
+    threeScriptUrl?: string;
     renderMode?: boolean;
   },
 ): string {
@@ -142,6 +325,7 @@ export function buildHyperframesDocument(
   const durationSec = Number((project.meta.durationInFrames / fps).toFixed(3));
   const base = (options?.assetBaseUrl ?? "").replace(/\/$/, "");
   const gsapUrl = options?.gsapScriptUrl || `${base}/vendor/gsap.min.js`;
+  const threeUrl = options?.threeScriptUrl || `${base}/vendor/hf-three-runtime.js`;
 
   // Map assets to ready-to-use URLs
   const assetMap: Record<string, string> = {};
@@ -152,29 +336,22 @@ export function buildHyperframesDocument(
   }
 
   // Hypit-style template variable substitution (`{{varKey}}`) BEFORE asset:// resolution
-  const varMap: Record<string, string> = {};
-  for (const v of comp.variables ?? []) {
-    varMap[v.key] = v.value !== "" ? v.value : (v.defaultValue ?? "");
-  }
-  const applyTemplateVars = (str: string) =>
+  const varMap = buildVarMap(comp);
+  const applyPlainVars = (str: string) =>
     str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (m, key: string) =>
       Object.prototype.hasOwnProperty.call(varMap, key) ? varMap[key] : m,
     );
+  const resolveAssetRefs = (str: string) =>
+    str.replace(/asset:\/\/([a-zA-Z0-9_-]+)/g, (_m, id: string) => assetMap[id] || "");
 
-  // Rewrite convenience `asset://<assetId>` tokens in HTML/CSS/JS seamlessly
-  const resolveTokens = (str: string) =>
-    applyTemplateVars(str).replace(
-      /asset:\/\/([a-zA-Z0-9_-]+)/g,
-      (_m, id: string) => assetMap[id] || "",
-    );
+  const finalHtml = resolveAssetRefs(substituteVariablesInHtml(comp.html, varMap));
+  const finalCss = resolveAssetRefs(applyPlainVars(comp.css));
+  const finalScript = resolveAssetRefs(applyPlainVars(comp.script));
+  const needsThree = compositionUsesThree(finalHtml, finalScript);
 
-  const finalHtml = resolveTokens(comp.html);
-  const finalCss = resolveTokens(comp.css);
-  const finalScript = resolveTokens(comp.script);
   const themePreset = comp.themePreset || "default";
   const captionStyle = comp.captionStyle || "glass-pill";
 
-  // 6 curated 1-click theme skins (exposed as --hf-* CSS vars & optional light/film/warm palette adaptation)
   const THEME_SKINS: Record<
     string,
     { bg: string; surface: string; text: string; muted: string; accent: string; accent2: string; filter: string }
@@ -257,7 +434,6 @@ export function buildHyperframesDocument(
 
   const renderMode = Boolean(options?.renderMode);
 
-  // Use safe JSON & HTML escaping so </script> or special chars in captions/titles can never break DOM
   const safeJson = (obj: unknown) =>
     JSON.stringify(obj).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
   const safeTitle = String(project.name || "HyperFrames")
@@ -273,6 +449,7 @@ export function buildHyperframesDocument(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle} — HyperFrames</title>
   <script src="${gsapUrl}"></script>
+  ${needsThree ? `<script src="${threeUrl}"></script>` : ""}
   <style>
     html, body {
       margin: 0;
@@ -321,6 +498,11 @@ export function buildHyperframesDocument(
     }
     .clip {
       will-change: opacity, transform;
+    }
+    .hf-scene-3d {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
     }
     ${finalCss}
     #hf-auto-caption-wrap {
@@ -379,7 +561,6 @@ export function buildHyperframesDocument(
         return best;
       };
 
-      // Responsive preview fit (disabled in 1:1 native headless renderMode)
       var renderMode = ${renderMode ? "true" : "false"};
       var rootEl = document.getElementById("hf-root");
       function fitRoot() {
@@ -390,8 +571,18 @@ export function buildHyperframesDocument(
       fitRoot();
       window.addEventListener("resize", fitRoot);
 
+      // Initialize bundled Three.js declarative 3D scenes before timeline script
+      if (window.__hfThree && typeof window.__hfThree.init === "function") {
+        try {
+          window.__hfThree.init();
+        } catch (err) {
+          window.__hfScriptError = err && err.message ? err.message : String(err);
+          console.error("[HyperFrames 3D Init Error]", err);
+        }
+      }
+
       // Run user / AI HyperFrames timeline script cleanly
-      window.__hfScriptError = null;
+      window.__hfScriptError = window.__hfScriptError || null;
       try {
         ${finalScript}
       } catch (err) {
@@ -483,10 +674,18 @@ export function buildHyperframesDocument(
         }
       }
 
-      // Ensures embedded <video> elements (Google Flow / Kling / Talking-Head MP4s) finish decoding before 4K capture
+      // Ensures embedded <video> elements AND Three.js 3D scenes + GLB models finish loading & first-frame render before capture
       window.__hfWaitMediaReady = function () {
-        var vids = rootEl.querySelectorAll("video");
         var pending = [];
+        if (window.__hfThree && typeof window.__hfThree.waitReady === "function") {
+          pending.push(
+            Promise.race([
+              window.__hfThree.waitReady(),
+              new Promise(function (resolve) { setTimeout(resolve, 15000); }),
+            ]),
+          );
+        }
+        var vids = rootEl.querySelectorAll("video");
         for (var i = 0; i < vids.length; i++) {
           (function (v) {
             var clipParent = v.closest(".clip[data-start]");
@@ -522,6 +721,9 @@ export function buildHyperframesDocument(
             tl.pause();
             tl.time(t, false);
           }
+        }
+        if (window.__hfThree && typeof window.__hfThree.seekAll === "function") {
+          try { window.__hfThree.seekAll(t); } catch (e) { console.error(e); }
         }
         if (customSeek) {
           try { customSeek(t); } catch (e) { console.error(e); }
@@ -574,43 +776,261 @@ export async function resolveChromiumBin(): Promise<string | undefined> {
 }
 
 /**
- * Runtime Guardrail #1b: Opens the compiled HyperFrames page in headless Chromium,
- * seeks to key checkpoints (0s, 35%, 75%), catches JS runtime errors and checks for blank frames.
+ * Launches Chromium with WebGL enabled: prefers hardware GPU on desktop PCs,
+ * and falls back cleanly to SwiftShader software WebGL on headless/no-GPU servers.
+ */
+export async function launchWebGlChromium(preferSoftwareGl = false) {
+  const { chromium } = await import("playwright-core");
+  const executablePath = await resolveChromiumBin();
+  const baseArgs = [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--font-render-hinting=none",
+    "--enable-webgl",
+    "--ignore-gpu-blocklist",
+  ];
+  const swArgs = [
+    ...baseArgs,
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+  ];
+
+  const forceSoftware =
+    preferSoftwareGl ||
+    process.env.STUDIO_FORCE_SOFTWARE_GL === "1" ||
+    process.platform === "linux";
+
+  if (forceSoftware) {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: swArgs,
+    });
+    return { browser, launchedWithSoftwareGl: true };
+  }
+
+  // Try hardware GPU first on Windows/macOS desktop
+  try {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: baseArgs,
+    });
+    return { browser, launchedWithSoftwareGl: false };
+  } catch {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: swArgs,
+    });
+    return { browser, launchedWithSoftwareGl: true };
+  }
+}
+
+export interface AuditPixelStats {
+  timeSec: number;
+  meanLuma: number;
+  variance: number;
+  avgRgb: [number, number, number];
+  nonBlack: boolean;
+}
+
+export interface HyperframesRuntimeAuditResult {
+  ok: boolean;
+  runtimeErrors: string[];
+  checkedTimes: number[];
+  screenshotUrl?: string;
+  pixelStats?: AuditPixelStats;
+  threeStatus?: {
+    count: number;
+    ready: boolean;
+    errors: string[];
+    webglRenderer: string;
+    softwareGl: boolean;
+  };
+}
+
+/**
+ * Runtime Guardrail #1b: Opens the compiled HyperFrames page in WebGL-enabled headless Chromium,
+ * seeks to key checkpoints (including any 3D scene midpoint), waits for 3D/GLB + video ready,
+ * captures a real screenshot, and runs pixel luminance/variance analysis to detect black frames.
  */
 export async function runHyperframesRuntimeAudit(
   previewUrl: string,
   project: TimelineProject,
-): Promise<{ ok: boolean; runtimeErrors: string[]; checkedTimes: number[] }> {
-  const { chromium } = await import("playwright-core");
-  const executablePath = await resolveChromiumBin();
-  const browser = await chromium.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : {}),
-    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
-  });
+  options?: {
+    screenshotDestPath?: string;
+    screenshotPublicUrl?: string;
+  },
+): Promise<HyperframesRuntimeAuditResult> {
+  const { browser, launchedWithSoftwareGl } = await launchWebGlChromium(false);
 
   const runtimeErrors: string[] = [];
   const totalSec = project.meta.durationInFrames / Math.max(1, project.meta.fps);
-  const checkedTimes = [0, Number((totalSec * 0.35).toFixed(2)), Number((totalSec * 0.75).toFixed(2))];
+  const baseTimes = [
+    0,
+    Number((totalSec * 0.35).toFixed(2)),
+    Number((totalSec * 0.75).toFixed(2)),
+  ];
+
+  // If composition has a 3D scene clip, make sure we sample inside it too
+  const html = project.composition?.html ?? "";
+  let primarySampleSec = baseTimes[1] ?? 0;
+  const scene3dMatch = html.match(
+    /class=["'][^"']*\bhf-scene-3d\b[^"']*["'][^>]*data-start=["']([^"']+)["'][^>]*data-duration=["']([^"']+)["']/i,
+  );
+  if (scene3dMatch) {
+    const st = Math.max(0, Number(scene3dMatch[1]) || 0);
+    const dur = Math.max(0.2, Number(scene3dMatch[2]) || totalSec);
+    primarySampleSec = Number(Math.min(totalSec, st + dur * 0.4).toFixed(2));
+    if (!baseTimes.includes(primarySampleSec)) {
+      baseTimes.push(primarySampleSec);
+    }
+  }
+  const checkedTimes = Array.from(new Set(baseTimes)).sort((a, b) => a - b);
+
+  let pixelStats: AuditPixelStats | undefined;
+  let threeStatus: HyperframesRuntimeAuditResult["threeStatus"] | undefined;
+  let screenshotUrl: string | undefined;
 
   try {
     const page = await browser.newPage({
-      viewport: { width: Math.min(1280, project.meta.width), height: Math.min(720, project.meta.height) },
+      viewport: {
+        width: Math.min(1280, project.meta.width),
+        height: Math.min(720, project.meta.height),
+      },
     });
     page.on("pageerror", (e) => runtimeErrors.push(e.message));
-    await page.goto(previewUrl, { waitUntil: "networkidle", timeout: 20_000 }).catch(() => undefined);
+    await page.goto(previewUrl, { waitUntil: "networkidle", timeout: 25_000 }).catch(() => undefined);
+    await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
 
     for (const t of checkedTimes) {
-      const res = (await page.evaluate((sec: number) => {
+      const res = (await page.evaluate(async (sec: number) => {
         const w = window as unknown as {
           __hfSeek?: (s: number) => { error?: string | null };
+          __hfWaitMediaReady?: () => Promise<void>;
           __hfScriptError?: string | null;
+          __hfThreeStatus?: {
+            count: number;
+            ready: boolean;
+            errors: string[];
+            webglRenderer: string;
+            softwareGl: boolean;
+          };
         };
         if (!w.__hfSeek) return { error: "页面未挂载 window.__hfSeek 寻帧引擎" };
         const out = w.__hfSeek(sec);
-        return { error: out?.error || w.__hfScriptError || null };
-      }, t)) as { error?: string | null };
+        if (w.__hfWaitMediaReady) {
+          await w.__hfWaitMediaReady();
+        }
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        return {
+          error: out?.error || w.__hfScriptError || null,
+          threeStatus: w.__hfThreeStatus ?? null,
+        };
+      }, t)) as {
+        error?: string | null;
+        threeStatus?: HyperframesRuntimeAuditResult["threeStatus"] | null;
+      };
       if (res?.error) runtimeErrors.push(`@${t}s: ${res.error}`);
+      if (res?.threeStatus) {
+        threeStatus = {
+          ...res.threeStatus,
+          softwareGl: res.threeStatus.softwareGl || launchedWithSoftwareGl,
+        };
+        for (const e of res.threeStatus.errors ?? []) {
+          runtimeErrors.push(`3D 场景报错: ${e}`);
+        }
+      }
+    }
+
+    // Capture real rendered frame at primarySampleSec and compute pixel variance / non-black stats
+    await page.evaluate(async (sec: number) => {
+      const w = window as unknown as {
+        __hfSeek?: (s: number) => void;
+        __hfWaitMediaReady?: () => Promise<void>;
+      };
+      w.__hfSeek?.(sec);
+      if (w.__hfWaitMediaReady) await w.__hfWaitMediaReady();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }, primarySampleSec);
+
+    const pngBuf = await page.screenshot({ type: "png" });
+    if (options?.screenshotDestPath) {
+      fs.mkdirSync(path.dirname(options.screenshotDestPath), { recursive: true });
+      fs.writeFileSync(options.screenshotDestPath, pngBuf);
+      screenshotUrl = options.screenshotPublicUrl;
+    }
+
+    // Compute exact composited pixel mean luminance, variance & avg RGB via offscreen canvas
+    const b64 = pngBuf.toString("base64");
+    const stats = (await page.evaluate(async (dataUrl: string) => {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("audit image decode failed"));
+        img.src = dataUrl;
+      });
+      const cw = 160;
+      const ch = Math.max(40, Math.round((img.height / Math.max(1, img.width)) * cw));
+      const canvas = document.createElement("canvas");
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0, cw, ch);
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      const n = cw * ch;
+      let sumLuma = 0;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      const lumas = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const r = data[i * 4];
+        const g = data[i * 4 + 1];
+        const b = data[i * 4 + 2];
+        sumR += r;
+        sumG += g;
+        sumB += b;
+        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        lumas[i] = l;
+        sumLuma += l;
+      }
+      const meanLuma = sumLuma / n;
+      let varAcc = 0;
+      for (let i = 0; i < n; i++) {
+        const d = lumas[i] - meanLuma;
+        varAcc += d * d;
+      }
+      const variance = varAcc / n;
+      return {
+        meanLuma: Number(meanLuma.toFixed(2)),
+        variance: Number(variance.toFixed(2)),
+        avgRgb: [
+          Number((sumR / n).toFixed(1)),
+          Number((sumG / n).toFixed(1)),
+          Number((sumB / n).toFixed(1)),
+        ] as [number, number, number],
+      };
+    }, `data:image/png;base64,${b64}`)) as {
+      meanLuma: number;
+      variance: number;
+      avgRgb: [number, number, number];
+    };
+
+    const nonBlack = !(stats.variance < 1.5 && stats.meanLuma < 6);
+    pixelStats = {
+      timeSec: primarySampleSec,
+      ...stats,
+      nonBlack,
+    };
+
+    if (!nonBlack) {
+      runtimeErrors.push(
+        `第 ${primarySampleSec}s 帧检测到黑屏/纯黑空白（均值亮度 ${stats.meanLuma}，像素方差 ${stats.variance}）。请检查 3D 场景光照、相机朝向或模型尺寸。`,
+      );
     }
   } finally {
     await browser.close();
@@ -620,12 +1040,15 @@ export async function runHyperframesRuntimeAudit(
     ok: runtimeErrors.length === 0,
     runtimeErrors: Array.from(new Set(runtimeErrors)),
     checkedTimes,
+    screenshotUrl,
+    pixelStats,
+    threeStatus,
   };
 }
 
 /**
- * Deterministic HyperFrames + Independent FFmpeg 1080p / 2K / 4K Render Engine.
- * Works identically on 2C16G Linux Docker server and 32-core Windows local render-worker!
+ * Deterministic HyperFrames (2D + Three.js 3D) + Independent FFmpeg 1080p / 2K / 4K Render Engine.
+ * Works identically on Linux Docker server (SwiftShader WebGL fallback) and Windows local GPU render-worker!
  */
 export async function renderHyperframesJob(params: {
   project: TimelineProject;
@@ -640,7 +1063,8 @@ export async function renderHyperframesJob(params: {
   crf?: number;
   resolveAssetLocalPath: (assetId: string) => string | null;
   onProgress?: (pct: number) => void;
-}): Promise<{ outputPath: string }> {
+  onWebglDetected?: (info: { webglMode: "hardware-gpu" | "software-gl"; webglRenderer: string }) => void;
+}): Promise<{ outputPath: string; webglMode: "hardware-gpu" | "software-gl"; webglRenderer: string }> {
   const { project, previewUrl, kind, outputPath, tempDir } = params;
   const width = project.meta.width || 1920;
   const height = project.meta.height || 1080;
@@ -650,18 +1074,11 @@ export async function renderHyperframesJob(params: {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.mkdirSync(tempDir, { recursive: true });
 
-  const { chromium } = await import("playwright-core");
-  const executablePath = await resolveChromiumBin();
-  const browser = await chromium.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : {}),
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-dev-shm-usage",
-      "--font-render-hinting=none",
-    ],
-  });
+  const { browser, launchedWithSoftwareGl } = await launchWebGlChromium(false);
+  let webglMode: "hardware-gpu" | "software-gl" = launchedWithSoftwareGl
+    ? "software-gl"
+    : "hardware-gpu";
+  let webglRenderer = "";
 
   try {
     const context = await browser.newContext({
@@ -684,18 +1101,36 @@ export async function renderHyperframesJob(params: {
           await w.__hfWaitMediaReady();
         }
       }, sec);
-      // Allow Chromium 1 paint tick for layout/SVG/canvas/video frame flush
       await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
       );
     };
+
+    // Wait for initial 3D / media ready & read WebGL renderer status
+    await seekToFrame(0);
+    const glStatus = (await page.evaluate(() => {
+      const w = window as unknown as {
+        __hfThreeStatus?: { webglRenderer?: string; softwareGl?: boolean };
+      };
+      return w.__hfThreeStatus ?? null;
+    })) as { webglRenderer?: string; softwareGl?: boolean } | null;
+
+    if (glStatus) {
+      webglRenderer = glStatus.webglRenderer || "";
+      if (glStatus.softwareGl || launchedWithSoftwareGl) {
+        webglMode = "software-gl";
+      } else {
+        webglMode = "hardware-gpu";
+      }
+      params.onWebglDetected?.({ webglMode, webglRenderer });
+    }
 
     if (kind === "still") {
       const f = Math.max(0, Math.min(totalFrames - 1, Math.round(params.frame ?? 0)));
       await seekToFrame(f);
       await page.screenshot({ path: outputPath, type: "png" });
       params.onProgress?.(100);
-      return { outputPath };
+      return { outputPath, webglMode, webglRenderer };
     }
 
     if (kind === "contact-sheet") {
@@ -731,17 +1166,14 @@ export async function renderHyperframesJob(params: {
         { timeout: 45_000 },
       );
       params.onProgress?.(100);
-      return { outputPath };
+      return { outputPath, webglMode, webglRenderer };
     }
 
-    // Full MP4 / HEVC 4K / VP9-Alpha WebM deterministic frame pipe -> FFmpeg + Independent Audio Mix
     const ffmpeg = await resolveFfmpegBin();
     const videoCodec = params.codec ?? "h264";
     const isAlpha = videoCodec === "vp9-alpha";
-    const crf =
-      params.crf ?? (videoCodec === "h265" ? 20 : isAlpha ? 24 : 18);
+    const crf = params.crf ?? (videoCodec === "h265" ? 20 : isAlpha ? 24 : 18);
 
-    // Step A: Pre-mix independent FFmpeg audio tracks (with >=30ms fades & -14 LUFS loudness)
     const mixedWav = path.join(tempDir, "mixed_audio.wav");
     const audioRes = await mixProjectAudioWithFfmpeg({
       project,
@@ -750,7 +1182,6 @@ export async function renderHyperframesJob(params: {
     });
     params.onProgress?.(10);
 
-    // Step B: Pipe deterministic Chromium frames straight into FFmpeg stdin
     const ffArgs: string[] = [
       "-y",
       "-f",
@@ -767,7 +1198,18 @@ export async function renderHyperframesJob(params: {
     }
 
     if (isAlpha) {
-      ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
+      ffArgs.push(
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "-c:v",
+        "libvpx-vp9",
+        "-pix_fmt",
+        "yuva420p",
+        "-crf",
+        String(crf),
+        "-b:v",
+        "0",
+      );
     } else if (videoCodec === "h265") {
       ffArgs.push(
         "-vf",
@@ -813,7 +1255,9 @@ export async function renderHyperframesJob(params: {
 
     const ffExit = new Promise<void>((resolve, reject) => {
       ffProc.on("close", (code) =>
-        code === 0 ? resolve() : reject(new Error(`FFmpeg 编码失败 (code ${code}): ${ffErr.slice(-400)}`)),
+        code === 0
+          ? resolve()
+          : reject(new Error(`FFmpeg 编码失败 (code ${code}): ${ffErr.slice(-400)}`)),
       );
       ffProc.on("error", reject);
     });
@@ -845,7 +1289,7 @@ export async function renderHyperframesJob(params: {
       throw err;
     }
     params.onProgress?.(100);
-    return { outputPath };
+    return { outputPath, webglMode, webglRenderer };
   } finally {
     await browser.close();
   }

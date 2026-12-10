@@ -63,6 +63,7 @@ import type { TemplateCategory, TemplateSource } from "./templates-seed.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
+  if (lower.includes("model/gltf") || /\.(glb|gltf)$/.test(lower)) return "model";
   if (lower.includes("video") || /\.(mp4|webm|mov|mkv)$/.test(lower)) return "video";
   if (lower.includes("audio") || /\.(mp3|wav|m4a|ogg|aac|flac)$/.test(lower)) return "audio";
   return "image";
@@ -262,6 +263,21 @@ async function main() {
       .header("Cache-Control", "public, max-age=86400")
       .type("application/javascript; charset=utf-8")
       .send(fs.readFileSync(gsapDistPath));
+  });
+
+  const threeRuntimeCandidates = [
+    path.join(REPO_ROOT, "apps/server/dist/vendor/hf-three-runtime.js"),
+    path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "vendor/hf-three-runtime.js"),
+  ];
+  app.get("/vendor/hf-three-runtime.js", async (_request, reply) => {
+    const file = threeRuntimeCandidates.find((p) => fs.existsSync(p));
+    if (!file) {
+      return reply.code(404).send("hf-three-runtime.js not built; run npm run build");
+    }
+    return reply
+      .header("Cache-Control", "public, max-age=86400")
+      .type("application/javascript; charset=utf-8")
+      .send(fs.readFileSync(file));
   });
 
   // ── Health & Skill Discovery ────────────────────────────────────────────
@@ -786,7 +802,15 @@ async function main() {
         ? CaptionStylePresetSchema.catch("glass-pill").parse(body.captionStyle)
         : undefined;
 
-    const lint = lintHyperframesComposition({ html: nextHtml, css: nextCss, script: nextScript });
+    const lint = lintHyperframesComposition(
+      {
+        html: nextHtml,
+        css: nextCss,
+        script: nextScript,
+        variables: nextVariables ?? current.variables,
+      },
+      project,
+    );
     const applied = store.applyOperation(
       id,
       {
@@ -804,10 +828,14 @@ async function main() {
     );
     hub.broadcastProject(applied.project, applied.entry);
 
-    let runtimeAudit: { ok: boolean; runtimeErrors: string[]; checkedTimes: number[] } | null = null;
+    let runtimeAudit: Awaited<ReturnType<typeof runHyperframesRuntimeAudit>> | null = null;
     if (body.runRuntimeAudit && lint.ok) {
       const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${id}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
-      runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project);
+      const shotName = `audit_${sanitizeFilename(id)}_${Date.now().toString(36)}.png`;
+      runtimeAudit = await runHyperframesRuntimeAudit(localUrl, applied.project, {
+        screenshotDestPath: path.join(config.qaDir, shotName),
+        screenshotPublicUrl: `/media/qa/${shotName}`,
+      });
       if (!runtimeAudit.ok) {
         lint.ok = false;
         lint.errors.push(...runtimeAudit.runtimeErrors.map((e) => `运行时异常: ${e}`));
@@ -823,9 +851,13 @@ async function main() {
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const comp =
       project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
-    const lint = lintHyperframesComposition(comp);
+    const lint = lintHyperframesComposition(comp, project);
     const localUrl = `http://127.0.0.1:${config.port}/api/v1/projects/${id}/preview.html?render=1${config.apiToken ? `&token=${encodeURIComponent(config.apiToken)}` : ""}`;
-    const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project);
+    const shotName = `audit_${sanitizeFilename(id)}_${Date.now().toString(36)}.png`;
+    const runtimeAudit = await runHyperframesRuntimeAudit(localUrl, project, {
+      screenshotDestPath: path.join(config.qaDir, shotName),
+      screenshotPublicUrl: `/media/qa/${shotName}`,
+    });
     const mergedLint = {
       ...lint,
       ok: lint.ok && runtimeAudit.ok,
@@ -1802,11 +1834,27 @@ async function main() {
 
   app.post("/api/v1/worker/jobs/:jobId/progress", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
-    const body = (request.body ?? {}) as { progress?: number; workerName?: string };
+    const body = (request.body ?? {}) as {
+      progress?: number;
+      workerName?: string;
+      webglMode?: "hardware-gpu" | "software-gl";
+      webglRenderer?: string;
+    };
     if (body.workerName) renderQueue.recordWorkerHeartbeat(body.workerName);
+    const extraParams =
+      body.webglMode || body.webglRenderer
+        ? {
+            ...(body.webglMode ? { webglMode: body.webglMode } : {}),
+            ...(body.webglRenderer ? { webglRenderer: body.webglRenderer } : {}),
+            ...(body.webglMode === "software-gl"
+              ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
+              : {}),
+          }
+        : undefined;
     const updated = store.updateRenderJob(jobId, {
       status: "running",
       progress: Math.max(0, Math.min(99, Number(body.progress ?? 0))),
+      ...(extraParams ? { params: extraParams } : {}),
     });
     if (!updated) return reply.code(404).send({ error: "Render job not found" });
     hub.broadcastRenderJob(updated);

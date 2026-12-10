@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bot,
+  Box,
   Check,
   ClipboardPlus,
   Copy,
@@ -378,7 +379,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,video/*,audio/*"
+              accept="image/*,video/*,audio/*,.glb,.gltf,model/gltf-binary,model/gltf+json"
               className="hidden"
               onChange={(e) => {
                 if (e.target.files) void handleUploadFiles(e.target.files);
@@ -395,7 +396,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 <Upload className="w-4 h-4 mx-auto text-[#4FB3FF]" />
                 <div className="font-bold text-[11px] text-[#2B3B5E]">拖入或点击上传素材</div>
                 <div className="text-[10px] text-[#62789B]">
-                  截图、参考爆款 MP4、BGM、口播配音（大文件自动分片）
+                  截图、参考爆款 MP4、BGM、配音、3D 模型 (.glb/.gltf)
                 </div>
               </>
             )}
@@ -537,11 +538,13 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
               <div className="space-y-2">
                 {assets.map((asset) => {
                   const Icon =
-                    asset.kind === "audio"
-                      ? FileAudio
-                      : asset.kind === "video"
-                        ? FileVideo
-                        : FileImage;
+                    asset.kind === "model"
+                      ? Box
+                      : asset.kind === "audio"
+                        ? FileAudio
+                        : asset.kind === "video"
+                          ? FileVideo
+                          : FileImage;
                   return (
                     <div
                       key={asset.id}

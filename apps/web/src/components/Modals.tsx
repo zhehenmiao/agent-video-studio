@@ -423,6 +423,17 @@ export const ExportAndQaModal: React.FC<{
                               : "4×2 拼图"}
                       </span>
                       <span className="font-mono text-[11px] text-[#62789B]">{job.id}</span>
+                      {job.params?.webglMode === "software-gl" && (
+                        <span
+                          title={String(
+                            job.params?.softwareGlWarning ||
+                              "无 GPU，SwiftShader 软件 WebGL 渲染（速度较慢）",
+                          )}
+                          className="px-1.5 py-0.5 rounded-full bg-[#FFF9E3] border border-[#FFC93F] text-[#9C6C00] font-mono text-[9px] font-bold"
+                        >
+                          software-gl
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       {job.status === "running" && (

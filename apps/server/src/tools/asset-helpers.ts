@@ -19,6 +19,7 @@ export function inferAssetKindFromMeta(
   filename: string,
 ): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
+  if (lower.includes("model/gltf") || /\.(glb|gltf)$/.test(lower)) return "model";
   if (lower.includes("video") || /\.(mp4|webm|mov|mkv)$/.test(lower)) return "video";
   if (lower.includes("audio") || /\.(mp3|wav|m4a|ogg|aac|flac)$/.test(lower)) return "audio";
   return "image";

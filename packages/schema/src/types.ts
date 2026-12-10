@@ -23,7 +23,7 @@ export type ThemeTokens = z.infer<typeof ThemeTokensSchema>;
 export const MediaAssetSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  kind: z.enum(["video", "image", "audio"]),
+  kind: z.enum(["video", "image", "audio", "model"]),
   url: z.string().min(1),
   localPath: z.string().optional(),
   mimeType: z.string().default("application/octet-stream"),

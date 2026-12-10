@@ -295,7 +295,7 @@ export class StudioStore {
   }
 
   private autoUpgradeSkillsForV2() {
-    const targetVersion = "2.2.1-google-flow-hybrid";
+    const targetVersion = "2.5.0-threejs-3d";
     const row = this.db
       .prepare("SELECT value_json FROM studio_settings WHERE key = 'skills_schema_version'")
       .get() as { value_json: string } | undefined;
@@ -813,19 +813,24 @@ export class StudioStore {
       outputPath: string | null;
       outputUrl: string | null;
       error: string | null;
+      params: Record<string, unknown>;
     }>,
   ): RenderJob | null {
     const existing = this.getRenderJob(id);
     if (!existing) return null;
+    const mergedParams = patch.params
+      ? { ...(existing.params ?? {}), ...patch.params }
+      : existing.params;
     const next: RenderJob = {
       ...existing,
       ...patch,
+      params: mergedParams,
       updatedAt: new Date().toISOString(),
     };
     this.db
       .prepare(
         `UPDATE render_jobs
-         SET status = ?, progress = ?, output_path = ?, output_url = ?, error = ?, updated_at = ?
+         SET status = ?, progress = ?, output_path = ?, output_url = ?, error = ?, params_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -834,6 +839,7 @@ export class StudioStore {
         next.outputPath,
         next.outputUrl,
         next.error,
+        JSON.stringify(next.params ?? {}),
         next.updatedAt,
         id,
       );
