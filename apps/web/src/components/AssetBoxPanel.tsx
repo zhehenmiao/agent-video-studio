@@ -102,6 +102,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     null,
   );
   const [varDrafts, setVarDrafts] = useState<Record<string, string>>({});
+  const [volumeDrafts, setVolumeDrafts] = useState<Record<string, number>>({});
+  const volumeDraftsRef = useRef<Record<string, number>>({});
   const [restoringVer, setRestoringVer] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -236,6 +238,31 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
       onProjectUpdated(res.project);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "更新音轨失败", "error");
+    }
+  };
+
+  const handleVolumeDraftChange = (trackId: string, nextVolume: number) => {
+    volumeDraftsRef.current = { ...volumeDraftsRef.current, [trackId]: nextVolume };
+    setVolumeDrafts((prev) => ({ ...prev, [trackId]: nextVolume }));
+  };
+
+  const commitVolumeDraft = async (track: AudioTrackItem) => {
+    const draft = volumeDraftsRef.current[track.id];
+    if (draft === undefined) return;
+    const nextRef = { ...volumeDraftsRef.current };
+    delete nextRef[track.id];
+    volumeDraftsRef.current = nextRef;
+    try {
+      if (Math.abs(draft - track.volume) > 0.001) {
+        await handleUpdateAudioTrack(track, { volume: draft });
+      }
+    } finally {
+      setVolumeDrafts((prev) => {
+        if (!(track.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[track.id];
+        return copy;
+      });
     }
   };
 
@@ -510,14 +537,18 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           min={0}
                           max={1.5}
                           step={0.05}
-                          value={tr.volume}
+                          value={volumeDrafts[tr.id] ?? tr.volume}
                           onChange={(e) =>
-                            void handleUpdateAudioTrack(tr, { volume: Number(e.target.value) })
+                            handleVolumeDraftChange(tr.id, Number(e.target.value))
                           }
-                          className="flex-1 accent-[#128AFA] h-1 cursor-pointer"
+                          onPointerUp={() => void commitVolumeDraft(tr)}
+                          onTouchEnd={() => void commitVolumeDraft(tr)}
+                          onKeyUp={() => void commitVolumeDraft(tr)}
+                          onBlur={() => void commitVolumeDraft(tr)}
+                          className="flex-1 accent-[#128AFA] h-1.5 cursor-pointer"
                         />
-                        <span className="font-mono text-[var(--ba-text)] font-semibold w-8 text-right">
-                          {Math.round(tr.volume * 100)}%
+                        <span className="font-mono text-[var(--ba-text)] font-semibold w-11 text-right tabular-nums">
+                          {Math.round((volumeDrafts[tr.id] ?? tr.volume) * 100)}%
                         </span>
                       </div>
                     </div>
