@@ -68,6 +68,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [templates, setTemplates] = useState<VideoTemplateItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState(48);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [busySlug, setBusySlug] = useState<string | null>(null);
@@ -87,6 +88,7 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
         query: q.trim() || undefined,
       });
       setTemplates(res.templates);
+      setVisibleCount(48);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "加载模板库失败", "error");
     } finally {
@@ -341,6 +343,11 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                   {c.label}
                 </button>
               ))}
+              {!loading && (
+                <span className="ml-auto inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] text-xs font-mono font-bold text-[var(--ba-blue-text)] tabular-nums">
+                  共 {templates.length} 个模板
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -362,8 +369,9 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {templates.map((tpl) => {
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {templates.slice(0, visibleCount).map((tpl) => {
                 const isCached = Boolean(tpl.cachedAt);
                 const applying = busySlug === `apply:${tpl.slug}`;
                 const handingOff = busySlug === `handoff:${tpl.slug}`;
@@ -468,6 +476,23 @@ export const TemplateLibraryModal: React.FC<TemplateLibraryModalProps> = ({
                   </div>
                 );
               })}
+              </div>
+              {templates.length > visibleCount && (
+                <div className="flex items-center justify-center gap-3 pt-2 pb-4">
+                  <button
+                    onClick={() => setVisibleCount((n) => n + 48)}
+                    className="px-4 py-2 rounded-xl bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-sm font-bold cursor-pointer shadow-xs transition"
+                  >
+                    加载更多（已显示 {visibleCount} / {templates.length}）
+                  </button>
+                  <button
+                    onClick={() => setVisibleCount(templates.length)}
+                    className="px-4 py-2 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-sm font-semibold cursor-pointer transition"
+                  >
+                    全部展开 ({templates.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

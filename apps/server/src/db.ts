@@ -27,7 +27,7 @@ import {
   type TemplateSource,
   type VideoTemplateRecord,
 } from "./templates-seed.js";
-import { OFFICIAL_REGISTRY_FALLBACK_ITEMS } from "./tools/hyperframes-registry.js";
+import { buildOfficialRegistrySeedItems } from "./tools/hyperframes-registry.js";
 
 export class StudioStore {
   private readonly db: DatabaseSync;
@@ -271,27 +271,13 @@ export class StudioStore {
         );
     }
 
-    // Seed starter official HyperFrames registry index items if none exist yet
+    // Seed full 456-item official HyperFrames registry catalog index if missing or still on old 24-item seed
+    const fullOfficialItems = buildOfficialRegistrySeedItems();
     const regCountRow = this.db
       .prepare("SELECT COUNT(*) as cnt FROM video_templates WHERE source = 'hyperframes-registry'")
       .get() as { cnt: number };
-    if ((regCountRow?.cnt ?? 0) === 0) {
-      for (const item of OFFICIAL_REGISTRY_FALLBACK_ITEMS) {
-        const typeDir = item.registryType === "component" ? "components" : "blocks";
-        this.upsertRegistryIndexItem({
-          slug: `hf-${item.name}`,
-          title: item.title,
-          category: item.category,
-          aspectRatio: item.width === item.height ? "1:1" : item.width > item.height ? "16:9" : "9:16",
-          width: item.width,
-          height: item.height,
-          durationSec: item.durationSec,
-          tags: item.tags,
-          description: item.description,
-          registryType: item.registryType,
-          sourceUrl: `https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry/${typeDir}/${item.name}/registry-item.json`,
-        });
-      }
+    if ((regCountRow?.cnt ?? 0) < fullOfficialItems.length) {
+      this.upsertRegistryIndexBatch(fullOfficialItems);
     }
   }
 
@@ -1431,6 +1417,22 @@ export class StudioStore {
       .prepare("SELECT * FROM video_templates WHERE slug = ?")
       .get(slug) as Record<string, unknown> | undefined;
     return row ? this.mapTemplateRow(row) : null;
+  }
+
+  upsertRegistryIndexBatch(
+    items: Array<Parameters<StudioStore["upsertRegistryIndexItem"]>[0]>,
+  ) {
+    if (items.length === 0) return;
+    this.db.exec("BEGIN");
+    try {
+      for (const item of items) {
+        this.upsertRegistryIndexItem(item);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   upsertRegistryIndexItem(input: {

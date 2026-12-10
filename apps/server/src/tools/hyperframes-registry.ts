@@ -3,9 +3,46 @@ import type {
   TemplateCategory,
   VideoTemplateRecord,
 } from "../templates-seed.js";
+import { OFFICIAL_REGISTRY_FULL_INDEX } from "./official-registry-index.js";
 
-const REGISTRY_RAW_BASE =
-  "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry";
+// Multi-mirror bases: China-accessible jsDelivr CDNs first, raw GitHub as final fallback
+const REGISTRY_MIRROR_BASES = [
+  "https://cdn.jsdelivr.net/gh/heygen-com/hyperframes@main/registry",
+  "https://fastly.jsdelivr.net/gh/heygen-com/hyperframes@main/registry",
+  "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry",
+];
+const REGISTRY_RAW_BASE = REGISTRY_MIRROR_BASES[0];
+
+async function fetchRegistryText(relPath: string, timeoutMs = 12_000): Promise<string> {
+  const cleanRel = relPath.replace(/^\/+/, "");
+  const errors: string[] = [];
+  for (const base of REGISTRY_MIRROR_BASES) {
+    const url = `${base}/${cleanRel}`;
+    try {
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { "User-Agent": "agent-video-studio/2.5" },
+      });
+      if (!res.ok) {
+        errors.push(`${new URL(base).host}: HTTP ${res.status}`);
+        continue;
+      }
+      return await res.text();
+    } catch (err) {
+      errors.push(`${new URL(base).host}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  throw new Error(`所有镜像拉取失败 (${cleanRel}): ${errors.join("; ")}`);
+}
+
+function prettifyRegistryName(name: string): string {
+  const ACRONYMS = new Set(["ai", "ui", "ux", "3d", "2d", "svg", "css", "kpi", "cta", "yt", "ios", "macos", "api", "llm", "hud", "crt", "vfx", "nyt", "nyc"]);
+  return name
+    .split("-")
+    .filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+    .join(" ");
+}
 
 interface RawRegistryIndex {
   items?: Array<{
@@ -73,14 +110,101 @@ export const OFFICIAL_REGISTRY_FALLBACK_ITEMS: Array<{
 
 function inferCategory(name: string, tags: string[] = []): TemplateCategory {
   const hay = `${name} ${tags.join(" ")}`.toLowerCase();
-  if (/transition|wipe|dissolve|pan|glitch|burn|lens|iris|vortex|leak/.test(hay)) return "transition";
-  if (/code|terminal|diff|typing|morph|snippet/.test(hay)) return "code";
-  if (/map|chart|data|graph|flowchart|counter|money|finance/.test(hay)) return "data-viz";
-  if (/instagram|tiktok|yt-|youtube|x-post|reddit|spotify|notification|social|follow|lower-third/.test(hay)) return "social";
-  if (/vertical|shorts|reels/.test(hay)) return "short-viral";
-  if (/cinema|film|drama|crime|vfx/.test(hay)) return "cinema";
-  if (/caption|talking|intro|sweater/.test(hay)) return "talking-head";
+  if (/(^|[-_ ])3d($|[-_ ])|three|globe|cube|orbit|isometric|perspective|hologram/.test(hay)) return "3d";
+  if (/transition|wipe|dissolve|pan|glitch|burn|lens|iris|vortex|leak|shutter|morph|split/.test(hay)) return "transition";
+  if (/code|terminal|diff|typing|snippet|cli|git|ide|json|shell|console/.test(hay)) return "code";
+  if (/map|chart|data|graph|flowchart|counter|money|finance|bar|line|pie|metric|kpi|stat|rank|score|stock|timeline|tree/.test(hay)) return "data-viz";
+  if (/instagram|tiktok|yt-|youtube|x-post|reddit|spotify|notification|social|follow|lower-third|chat|message|tweet|comment|slack|discord|phone|iphone/.test(hay)) return "social";
+  if (/vertical|shorts|reels|9x16|story|stories/.test(hay)) return "short-viral";
+  if (/cinema|film|drama|crime|vfx|noir|crt|retro|grain|vignette|letterbox|trailer/.test(hay)) return "cinema";
+  if (/caption|talking|intro|sweater|title|kinetic|quote|headline|subtitle|outro|speaker/.test(hay)) return "talking-head";
   return "promo";
+}
+
+export function buildOfficialRegistrySeedItems(): Array<{
+  slug: string;
+  title: string;
+  category: TemplateCategory;
+  aspectRatio: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  tags: string[];
+  description: string;
+  registryType: "block" | "component" | "example";
+  sourceUrl: string;
+}> {
+  const curatedMap = new Map(OFFICIAL_REGISTRY_FALLBACK_ITEMS.map((c) => [c.name, c]));
+  const seen = new Set<string>();
+  const out: Array<{
+    slug: string;
+    title: string;
+    category: TemplateCategory;
+    aspectRatio: string;
+    width: number;
+    height: number;
+    durationSec: number;
+    tags: string[];
+    description: string;
+    registryType: "block" | "component" | "example";
+    sourceUrl: string;
+  }> = [];
+
+  for (const raw of OFFICIAL_REGISTRY_FULL_INDEX) {
+    if (!raw?.name || seen.has(raw.name)) continue;
+    seen.add(raw.name);
+    const curated = curatedMap.get(raw.name);
+    const rawType = String(raw.type || "hyperframes:block");
+    const registryType: "block" | "component" | "example" = rawType.includes("component")
+      ? "component"
+      : rawType.includes("example")
+        ? "example"
+        : "block";
+    const typeDir =
+      registryType === "component"
+        ? "components"
+        : registryType === "example"
+          ? "examples"
+          : "blocks";
+    const width = curated?.width ?? (raw.name.includes("vertical") ? 1080 : 1920);
+    const height = curated?.height ?? (raw.name.includes("vertical") ? 1920 : 1080);
+    const durationSec = curated?.durationSec ?? (registryType === "component" ? 5 : 8);
+    const tags = curated?.tags ?? [registryType, ...raw.name.split("-").filter((w) => w.length > 1)];
+    const typeLabel =
+      registryType === "component" ? "官方动效组件" : registryType === "example" ? "官方完整示例" : "官方视频模块";
+    out.push({
+      slug: `hf-${raw.name}`,
+      title: curated?.title ?? prettifyRegistryName(raw.name),
+      category: curated?.category ?? inferCategory(raw.name, tags),
+      aspectRatio: calcAspectRatio(width, height),
+      width,
+      height,
+      durationSec,
+      tags,
+      description: curated?.description ?? `${typeLabel}（heygen-com/hyperframes · ${raw.name}），点击「套用到画布」按需拉取完整源码入库。`,
+      registryType,
+      sourceUrl: `${REGISTRY_RAW_BASE}/${typeDir}/${raw.name}/registry-item.json`,
+    });
+  }
+
+  for (const curated of OFFICIAL_REGISTRY_FALLBACK_ITEMS) {
+    if (seen.has(curated.name)) continue;
+    const typeDir = curated.registryType === "component" ? "components" : "blocks";
+    out.push({
+      slug: `hf-${curated.name}`,
+      title: curated.title,
+      category: curated.category,
+      aspectRatio: calcAspectRatio(curated.width, curated.height),
+      width: curated.width,
+      height: curated.height,
+      durationSec: curated.durationSec,
+      tags: curated.tags,
+      description: curated.description,
+      registryType: curated.registryType,
+      sourceUrl: `${REGISTRY_RAW_BASE}/${typeDir}/${curated.name}/registry-item.json`,
+    });
+  }
+  return out;
 }
 
 function calcAspectRatio(w: number, h: number): string {
@@ -166,21 +290,27 @@ export async function syncOfficialHyperframesRegistry(store: StudioStore): Promi
   source: "github-live" | "offline-fallback";
   message: string;
 }> {
+  const curatedMap = new Map(OFFICIAL_REGISTRY_FALLBACK_ITEMS.map((c) => [c.name, c]));
   try {
-    const res = await fetch(`${REGISTRY_RAW_BASE}/registry.json`, {
-      signal: AbortSignal.timeout(15_000),
-      headers: { "User-Agent": "agent-video-studio/2.3" },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const json = (await res.json()) as RawRegistryIndex | Array<{ name: string; type?: string; title?: string; description?: string; tags?: string[]; dimensions?: { width?: number; height?: number }; duration?: number }>;
+    const rawText = await fetchRegistryText("registry.json", 15_000);
+    const json = JSON.parse(rawText) as
+      | RawRegistryIndex
+      | Array<{
+          name: string;
+          type?: string;
+          title?: string;
+          description?: string;
+          tags?: string[];
+          dimensions?: { width?: number; height?: number };
+          duration?: number;
+        }>;
     const list = Array.isArray(json) ? json : (json.items ?? []);
     if (list.length === 0) throw new Error("Empty registry.json");
 
-    let count = 0;
+    const batch = [];
     for (const item of list) {
       if (!item?.name) continue;
+      const curated = curatedMap.get(item.name);
       const rawType = String(item.type || "hyperframes:block");
       const registryType: "block" | "component" | "example" = rawType.includes("component")
         ? "component"
@@ -194,54 +324,48 @@ export async function syncOfficialHyperframesRegistry(store: StudioStore): Promi
             ? "examples"
             : "blocks";
       const slug = `hf-${item.name}`;
-      const width = item.dimensions?.width || (item.name.includes("vertical") ? 1080 : 1920);
-      const height = item.dimensions?.height || (item.name.includes("vertical") ? 1920 : 1080);
-      const durationSec = item.duration || 8;
-      const tags = Array.isArray(item.tags) ? item.tags : [];
-      store.upsertRegistryIndexItem({
+      const width =
+        item.dimensions?.width || curated?.width || (item.name.includes("vertical") ? 1080 : 1920);
+      const height =
+        item.dimensions?.height || curated?.height || (item.name.includes("vertical") ? 1920 : 1080);
+      const durationSec = item.duration || curated?.durationSec || (registryType === "component" ? 5 : 8);
+      const tags =
+        Array.isArray(item.tags) && item.tags.length > 0
+          ? item.tags
+          : (curated?.tags ?? [registryType, ...item.name.split("-").filter((w) => w.length > 1)]);
+      const typeLabel =
+        registryType === "component" ? "官方动效组件" : registryType === "example" ? "官方完整示例" : "官方视频模块";
+      batch.push({
         slug,
-        title: item.title || item.name,
-        category: inferCategory(item.name, tags),
+        title: curated?.title || item.title || prettifyRegistryName(item.name),
+        category: curated?.category || inferCategory(item.name, tags),
         aspectRatio: calcAspectRatio(width, height),
         width,
         height,
         durationSec,
         tags,
-        description: item.description || `官方 HyperFrames ${registryType}: ${item.name}`,
+        description:
+          curated?.description ||
+          item.description ||
+          `${typeLabel}（heygen-com/hyperframes · ${item.name}），点击「套用到画布」按需拉取完整源码入库。`,
         registryType,
         sourceUrl: `${REGISTRY_RAW_BASE}/${typeDir}/${item.name}/registry-item.json`,
       });
-      count++;
     }
+    store.upsertRegistryIndexBatch(batch);
     return {
-      syncedCount: count,
+      syncedCount: batch.length,
       source: "github-live",
-      message: `已从 GitHub (heygen-com/hyperframes) 实时同步 ${count} 个官方模板目录到 SQLite`,
+      message: `已通过镜像 CDN 实时同步 ${batch.length} 个官方 HyperFrames 模板目录到 SQLite`,
     };
   } catch (err) {
-    // Graceful fallback: seed curated top 24 official items so gallery always works offline
-    let count = 0;
-    for (const item of OFFICIAL_REGISTRY_FALLBACK_ITEMS) {
-      const typeDir = item.registryType === "component" ? "components" : "blocks";
-      store.upsertRegistryIndexItem({
-        slug: `hf-${item.name}`,
-        title: item.title,
-        category: item.category,
-        aspectRatio: calcAspectRatio(item.width, item.height),
-        width: item.width,
-        height: item.height,
-        durationSec: item.durationSec,
-        tags: item.tags,
-        description: item.description,
-        registryType: item.registryType,
-        sourceUrl: `${REGISTRY_RAW_BASE}/${typeDir}/${item.name}/registry-item.json`,
-      });
-      count++;
-    }
+    // Graceful fallback: seed ALL 456 bundled official catalog entries offline
+    const batch = buildOfficialRegistrySeedItems();
+    store.upsertRegistryIndexBatch(batch);
     return {
-      syncedCount: count,
+      syncedCount: batch.length,
       source: "offline-fallback",
-      message: `GitHub 连接受限（${err instanceof Error ? err.message : String(err)}），已加载内置 ${count} 个精选官方 HyperFrames 模板索引`,
+      message: `在线同步受限（${err instanceof Error ? err.message : String(err)}），已自动载入内置全部 ${batch.length} 个官方模板目录索引`,
     };
   }
 }
@@ -270,35 +394,33 @@ export async function ensureTemplateCached(
       : existing.registryType === "example"
         ? "examples"
         : "blocks";
-  const manifestUrl =
-    existing.sourceUrl || `${REGISTRY_RAW_BASE}/${typeDir}/${rawName}/registry-item.json`;
 
-  const mRes = await fetch(manifestUrl, {
-    signal: AbortSignal.timeout(15_000),
-    headers: { "User-Agent": "agent-video-studio/2.3" },
-  });
-  if (!mRes.ok) {
-    throw new Error(`从 GitHub 拉取官方模板清单失败 (HTTP ${mRes.status}): ${manifestUrl}`);
-  }
-  const manifest = (await mRes.json()) as RawRegistryItemManifest;
+  // Extract relative path under /registry/ so old raw.githubusercontent.com rows also benefit from jsDelivr CDN mirrors
+  const manifestRelPath = `${typeDir}/${rawName}/registry-item.json`;
+  const manifestText = await fetchRegistryText(manifestRelPath, 15_000);
+  const manifest = JSON.parse(manifestText) as RawRegistryItemManifest;
   const htmlFile =
-    manifest.files?.find((f) => f.path.endsWith(".html")) ?? manifest.files?.[0];
+    manifest.files?.find((f) => f.path.endsWith(".html") && !f.path.endsWith("index.html")) ??
+    manifest.files?.find((f) => f.path.endsWith(".html")) ??
+    manifest.files?.[0];
   if (!htmlFile?.path) {
     throw new Error(`官方模板 "${rawName}" 清单中未包含 HTML 源码文件`);
   }
 
-  const fileUrl = htmlFile.path.startsWith("http")
-    ? htmlFile.path
-    : `${REGISTRY_RAW_BASE}/${typeDir}/${rawName}/${htmlFile.path.replace(/^\.?\//, "")}`;
-
-  const hRes = await fetch(fileUrl, {
-    signal: AbortSignal.timeout(15_000),
-    headers: { "User-Agent": "agent-video-studio/2.3" },
-  });
-  if (!hRes.ok) {
-    throw new Error(`从 GitHub 拉取模板源码失败 (HTTP ${hRes.status}): ${fileUrl}`);
+  let rawHtml: string;
+  if (htmlFile.path.startsWith("http")) {
+    const hRes = await fetch(htmlFile.path, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { "User-Agent": "agent-video-studio/2.5" },
+    });
+    if (!hRes.ok) {
+      throw new Error(`拉取模板源码失败 (HTTP ${hRes.status}): ${htmlFile.path}`);
+    }
+    rawHtml = await hRes.text();
+  } else {
+    const htmlRelPath = `${typeDir}/${rawName}/${htmlFile.path.replace(/^\.?\//, "")}`;
+    rawHtml = await fetchRegistryText(htmlRelPath, 15_000);
   }
-  const rawHtml = await hRes.text();
   const parsed = parseHyperframesHtmlToParts(rawHtml);
 
   const width = manifest.dimensions?.width || parsed.width || existing.width || 1920;
