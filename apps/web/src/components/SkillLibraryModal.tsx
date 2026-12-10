@@ -63,7 +63,6 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  // Editor draft
   const [draft, setDraft] = useState<Omit<SkillModuleItem, "isBuiltin" | "updatedAt">>({
     slug: "",
     title: "",
@@ -80,7 +79,6 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
-  // Merged preview state
   const [previewWf, setPreviewWf] = useState<WorkflowId>(
     initialWorkflowId === "freeform" ? "product-promo" : initialWorkflowId,
   );
@@ -276,56 +274,52 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
 
   const selectedItem = skills.find((s) => s.slug === selectedSlug);
   const baseUrl = (serverInfo?.publicBaseUrl || window.location.origin).replace(/\/$/, "");
-  const inputStyle = {
-    backgroundColor: "var(--studio-bg)",
-    borderColor: "var(--studio-border)",
-  };
+  const fieldCls =
+    "w-full rounded-xl px-3 py-1.5 border border-[#9FD8FF] bg-[#F4FAFF] text-xs text-[#2B3B5E]";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+    >
       <div
-        className="w-full max-w-6xl h-[88vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
-        style={{
-          backgroundColor: "var(--studio-panel)",
-          borderColor: "var(--studio-border)",
-        }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-6xl h-[88vh] rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden flex flex-col text-[#2B3B5E]"
       >
         {/* Header */}
-        <div
-          className="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
-          style={{ borderColor: "var(--studio-border)" }}
-        >
+        <div className="px-5 py-3.5 border-b border-[#9FD8FF]/70 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-white">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">
+            <div className="w-8 h-8 rounded-xl bg-[#EAF6FF] border border-[#9FD8FF] flex items-center justify-center text-[#128AFA]">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <h2 className="font-bold text-sm">
                 Skill 数据库知识库（{skills.filter((s) => s.enabled).length}/{skills.length} 已启用）
               </h2>
-              <p className="text-[11px] opacity-60">
+              <p className="text-[11px] text-[#62789B]">
                 所有高星 Skill 已去重精炼并存入服务器 SQLite，AI 通过 MCP（skill_list / skill_search / skill_get）与 /skills/*.md 实时读取
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div
-              className="flex rounded-lg border p-0.5 text-xs"
-              style={{ borderColor: "var(--studio-border)", backgroundColor: "var(--studio-bg)" }}
-            >
+            <div className="flex rounded-xl border border-[#9FD8FF] bg-[#F4FAFF] p-0.5 text-xs">
               <button
                 onClick={() => setView("modules")}
-                className={`px-3 py-1 rounded-md font-medium cursor-pointer transition ${
-                  view === "modules" ? "bg-indigo-500 text-white" : "opacity-65 hover:opacity-100"
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer transition ${
+                  view === "modules"
+                    ? "bg-[#128AFA] text-white shadow-2xs"
+                    : "text-[#62789B] hover:text-[#2B3B5E]"
                 }`}
               >
                 原子模块管理
               </button>
               <button
                 onClick={() => setView("preview")}
-                className={`px-3 py-1 rounded-md font-medium inline-flex items-center gap-1 cursor-pointer transition ${
-                  view === "preview" ? "bg-emerald-500 text-slate-950 font-bold" : "opacity-65 hover:opacity-100"
+                className={`px-3 py-1 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                  view === "preview"
+                    ? "bg-[#128AFA] text-white shadow-2xs"
+                    : "text-[#62789B] hover:text-[#2B3B5E]"
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -334,7 +328,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
             </div>
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg opacity-65 hover:opacity-100 hover:bg-white/10 cursor-pointer"
+              className="p-1.5 rounded-lg text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#EAF6FF] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -344,10 +338,10 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
         {/* Toast banner */}
         {toastMsg && (
           <div
-            className={`px-5 py-2 text-xs border-b shrink-0 ${
+            className={`px-5 py-2 text-xs font-semibold border-b shrink-0 ${
               toastMsg.tone === "ok"
-                ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
-                : "bg-rose-500/12 border-rose-500/30 text-rose-300"
+                ? "bg-[#EAF6FF] border-[#9FD8FF] text-[#128AFA]"
+                : "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
             }`}
           >
             {toastMsg.text}
@@ -358,20 +352,16 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
         {view === "modules" ? (
           <div className="flex-1 flex overflow-hidden">
             {/* Left List */}
-            <div
-              className="w-80 shrink-0 border-r flex flex-col overflow-hidden"
-              style={{ borderColor: "var(--studio-border)" }}
-            >
-              <div className="p-3 space-y-2 border-b" style={{ borderColor: "var(--studio-border)" }}>
+            <div className="w-80 shrink-0 border-r border-[#9FD8FF]/70 bg-[#F4FAFF] flex flex-col overflow-hidden">
+              <div className="p-3 space-y-2 border-b border-[#9FD8FF]/70 bg-white">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 opacity-45 absolute left-2.5 top-2" />
+                  <Search className="w-3.5 h-3.5 text-[#4FB3FF] absolute left-2.5 top-2" />
                   <input
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="搜索 Skill 名称 / 来源 / 关键词..."
-                    className="w-full pl-8 pr-2.5 py-1.5 rounded-md border text-xs"
-                    style={inputStyle}
+                    className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-[#9FD8FF] bg-[#F4FAFF] text-xs text-[#2B3B5E]"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -379,10 +369,10 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                     <button
                       key={k}
                       onClick={() => setCatFilter(k)}
-                      className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                      className={`px-2 py-0.5 rounded-md text-[10px] cursor-pointer transition ${
                         catFilter === k
-                          ? "bg-indigo-500 text-white font-semibold"
-                          : "bg-white/5 opacity-65 hover:opacity-100"
+                          ? "bg-[#128AFA] text-white font-bold"
+                          : "bg-[#F4FAFF] text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#EAF6FF]"
                       }`}
                     >
                       {label}
@@ -393,8 +383,8 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
 
               <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
                 {loading ? (
-                  <div className="py-10 text-center text-xs opacity-60 flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                  <div className="py-10 text-center text-xs text-[#62789B] flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#128AFA]" />
                     加载数据库模块...
                   </div>
                 ) : (
@@ -406,21 +396,22 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                         onClick={() => selectSkillForEdit(item)}
                         className={`p-2.5 rounded-xl border cursor-pointer transition space-y-1 ${
                           active
-                            ? "border-indigo-400/70 bg-indigo-500/12"
-                            : "hover:border-white/25 bg-white/[0.02]"
-                        } ${!item.enabled ? "opacity-50" : ""}`}
-                        style={!active ? { borderColor: "var(--studio-border)" } : undefined}
+                            ? "border-[#128AFA] bg-[#EAF6FF] ba-shadow-sm"
+                            : "border-[#9FD8FF]/70 bg-white hover:border-[#4FB3FF]"
+                        } ${!item.enabled ? "opacity-55" : ""}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="font-semibold text-xs leading-snug">{item.title}</div>
+                          <div className="font-bold text-xs text-[#2B3B5E] leading-snug">
+                            {item.title}
+                          </div>
                           <button
                             type="button"
                             onClick={(e) => void handleToggleEnabled(item, e)}
                             title={item.enabled ? "点击停用此模块" : "点击启用此模块"}
-                            className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer ${
+                            className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-bold cursor-pointer ${
                               item.enabled
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-white/10 text-slate-400"
+                                ? "bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF]"
+                                : "bg-[#F4FAFF] text-[#62789B] border border-[#9FD8FF]/50"
                             }`}
                           >
                             {item.enabled ? "已启用" : "已停用"}
@@ -428,19 +419,19 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-semibold ${
+                            className={`px-1.5 py-0.2 rounded-md text-[9px] font-bold ${
                               item.tier === "core"
-                                ? "bg-cyan-500/20 text-cyan-300"
-                                : "bg-amber-500/20 text-amber-300"
+                                ? "bg-[#EAF6FF] text-[#128AFA]"
+                                : "bg-[#FFF9E3] text-[#9C6C00]"
                             }`}
                           >
                             {item.tier === "core" ? "核心融合" : "按需深度"}
                           </span>
-                          <span className="text-[10px] font-mono opacity-45 truncate">
+                          <span className="text-[10px] font-mono text-[#62789B] truncate">
                             {item.slug}
                           </span>
                         </div>
-                        <div className="text-[10px] opacity-55 truncate">
+                        <div className="text-[10px] text-[#62789B] truncate">
                           {item.sourceAttribution}
                         </div>
                       </div>
@@ -449,21 +440,17 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                 )}
               </div>
 
-              <div
-                className="p-2.5 border-t flex items-center gap-2 shrink-0"
-                style={{ borderColor: "var(--studio-border)" }}
-              >
+              <div className="p-2.5 border-t border-[#9FD8FF]/70 bg-white flex items-center gap-2 shrink-0">
                 <button
                   onClick={startCreateNew}
-                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> 导入新 Skill
                 </button>
                 <button
                   onClick={() => void handleResetBuiltin()}
                   title="恢复/同步内置高星精炼种子库（保留自建模块）"
-                  className="py-1.5 px-2.5 rounded-lg border text-xs opacity-75 hover:opacity-100 inline-flex items-center gap-1 cursor-pointer"
-                  style={{ borderColor: "var(--studio-border)" }}
+                  className="py-1.5 px-2.5 rounded-xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] text-xs inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
@@ -471,21 +458,22 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
             </div>
 
             {/* Right Editor */}
-            <div className="flex-1 flex flex-col overflow-hidden p-5 space-y-3 text-xs">
+            <div className="flex-1 flex flex-col overflow-hidden p-5 space-y-3 text-xs bg-white">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-[10px] opacity-65 mb-1">模块标题</label>
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                    模块标题
+                  </label>
                   <input
                     type="text"
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                     placeholder="如：我的爆款口播钩子法则"
-                    className="w-full rounded-lg px-3 py-1.5 border text-xs font-semibold"
-                    style={inputStyle}
+                    className={`${fieldCls} font-bold`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] opacity-65 mb-1">
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
                     唯一标识 Slug（AI 通过 skill_get 读取）
                   </label>
                   <input
@@ -494,15 +482,14 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                     value={draft.slug}
                     onChange={(e) => setDraft({ ...draft, slug: e.target.value })}
                     placeholder="留空自动生成"
-                    className="w-full rounded-lg px-3 py-1.5 border text-xs font-mono disabled:opacity-55"
-                    style={inputStyle}
+                    className={`${fieldCls} font-mono disabled:opacity-55`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[10px] opacity-65 mb-1">分类</label>
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">分类</label>
                   <select
                     value={draft.category}
                     onChange={(e) =>
@@ -511,8 +498,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                         category: e.target.value as SkillModuleItem["category"],
                       })
                     }
-                    className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   >
                     {Object.entries(CATEGORY_LABELS)
                       .filter(([k]) => k !== "all")
@@ -524,44 +510,47 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] opacity-65 mb-1">加载层级</label>
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                    加载层级
+                  </label>
                   <select
                     value={draft.tier}
                     onChange={(e) =>
                       setDraft({ ...draft, tier: e.target.value as "core" | "deep" })
                     }
-                    className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   >
                     <option value="core">核心融合（自动拼进主手册）</option>
                     <option value="deep">按需深度（AI 调 skill_get 拉取）</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] opacity-65 mb-1">拼装顺序权重</label>
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                    拼装顺序权重
+                  </label>
                   <input
                     type="number"
                     value={draft.priority}
                     onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) || 50 })}
-                    className="w-full rounded-lg px-2.5 py-1.5 border text-xs font-mono"
-                    style={inputStyle}
+                    className={`${fieldCls} font-mono`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] opacity-65 mb-1">来源归属</label>
+                  <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                    来源归属
+                  </label>
                   <input
                     type="text"
                     value={draft.sourceAttribution}
                     onChange={(e) => setDraft({ ...draft, sourceAttribution: e.target.value })}
                     placeholder="如 GitHub 仓库或自研"
-                    className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   />
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] opacity-65">绑定工作流：</span>
+                <span className="text-[10px] text-[#62789B] font-semibold">绑定工作流：</span>
                 {WORKFLOW_BIND_OPTIONS.map((opt) => {
                   const active = draft.workflows.includes(opt.id);
                   return (
@@ -569,10 +558,10 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => toggleWorkflowBinding(opt.id)}
-                      className={`px-2 py-0.5 rounded-full text-[10px] border cursor-pointer transition ${
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] border cursor-pointer transition ${
                         active
-                          ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-semibold"
-                          : "bg-white/5 border-white/10 opacity-60 hover:opacity-100"
+                          ? "bg-[#EAF6FF] border-[#128AFA] text-[#128AFA] font-bold"
+                          : "bg-white border-[#9FD8FF]/70 text-[#62789B] hover:text-[#2B3B5E]"
                       }`}
                     >
                       {opt.label}
@@ -582,26 +571,26 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[10px] opacity-65 mb-1">一句话摘要（显示在 AI 按需目录中）</label>
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                  一句话摘要（显示在 AI 按需目录中）
+                </label>
                 <input
                   type="text"
                   value={draft.summary}
                   onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
                   placeholder="说明此模块解决什么问题、何时应读取"
-                  className="w-full rounded-lg px-3 py-1.5 border text-xs"
-                  style={inputStyle}
+                  className={fieldCls}
                 />
               </div>
 
               <div className="flex-1 flex flex-col min-h-0">
-                <label className="block text-[10px] opacity-65 mb-1">
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
                   精炼 Markdown 细则（AI 实际读取并执行的指令正文）
                 </label>
                 <textarea
                   value={draft.contentMd}
                   onChange={(e) => setDraft({ ...draft, contentMd: e.target.value })}
-                  className="flex-1 w-full rounded-xl p-3 border font-mono text-xs leading-relaxed resize-none"
-                  style={inputStyle}
+                  className="flex-1 w-full rounded-xl p-3 border border-[#9FD8FF] bg-[#F4FAFF] font-mono text-xs text-[#2B3B5E] leading-relaxed resize-none"
                 />
               </div>
 
@@ -610,7 +599,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                   {!creating && selectedItem && !selectedItem.isBuiltin && (
                     <button
                       onClick={() => void handleDelete()}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#FF8FAB] bg-[#FFF1F5] hover:bg-[#FFE3EC] text-[#D6557A] font-semibold text-xs cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> 删除自定义模块
                     </button>
@@ -619,7 +608,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                 <button
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs cursor-pointer disabled:opacity-50 shadow-xs"
                 >
                   {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                   {creating ? "创建并写入数据库" : "保存修改到数据库"}
@@ -629,28 +618,28 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
           </div>
         ) : (
           /* View 2: Live Merged Workflow Skill Preview */
-          <div className="flex-1 flex flex-col overflow-hidden p-5 space-y-3 text-xs">
+          <div className="flex-1 flex flex-col overflow-hidden p-5 space-y-3 text-xs bg-[#F4FAFF]">
             <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 {WORKFLOW_CATALOG.filter((w) => w.id !== "freeform").map((w) => (
                   <button
                     key={w.id}
                     onClick={() => setPreviewWf(w.id)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition ${
                       previewWf === w.id
-                        ? "border-emerald-400/70 bg-emerald-500/18 text-emerald-200 font-bold"
-                        : "opacity-70 hover:opacity-100"
+                        ? "border-[#128AFA] bg-[#EAF6FF] text-[#128AFA]"
+                        : "border-[#9FD8FF]/75 bg-white text-[#62789B] hover:text-[#2B3B5E]"
                     }`}
-                    style={previewWf !== w.id ? { borderColor: "var(--studio-border)" } : undefined}
                   >
                     {w.shortName}
                   </button>
                 ))}
-                <label className="ml-2 inline-flex items-center gap-1.5 text-[11px] opacity-80 cursor-pointer">
+                <label className="ml-2 inline-flex items-center gap-1.5 text-[11px] text-[#62789B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={previewFull}
                     onChange={(e) => setPreviewFull(e.target.checked)}
+                    className="accent-[#128AFA]"
                   />
                   展开并入所有深度模块（?full=1）
                 </label>
@@ -664,7 +653,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                       `${baseUrl}/skills/${previewWf}.md${previewFull ? "?full=1" : ""}`,
                     )
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 text-[11px] font-mono cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] text-[11px] font-mono font-semibold cursor-pointer"
                 >
                   {copiedKey === "url" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   复制公网 Skill URL
@@ -672,7 +661,7 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
                 {previewData && (
                   <button
                     onClick={() => void copyText("md", previewData.markdown)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white text-[11px] font-bold cursor-pointer"
                   >
                     {copiedKey === "md" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     复制完整融合 Markdown
@@ -683,27 +672,27 @@ export const SkillLibraryModal: React.FC<SkillLibraryModalProps> = ({
 
             {previewData && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] font-bold">
                   <Sparkles className="w-3 h-3" />
                   已去重融合 {previewData.coreModules.length} 个核心模块
                 </span>
-                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FFF9E3] border border-[#FFC93F] text-[#9C6C00] font-semibold">
                   挂载 {previewData.deepModules.length} 个按需深度模块（AI 调 skill_get 随时查）
                 </span>
-                <span className="px-2 py-0.5 rounded bg-white/10 font-mono opacity-75">
+                <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#9FD8FF]/70 font-mono text-[#62789B]">
                   总计 {previewData.charCount.toLocaleString()} 字符
                 </span>
               </div>
             )}
 
-            <div className="flex-1 min-h-0 rounded-xl border overflow-hidden" style={inputStyle}>
+            <div className="flex-1 min-h-0 rounded-2xl border border-[#9FD8FF] bg-white overflow-hidden ba-shadow-sm">
               {previewLoading || !previewData ? (
-                <div className="h-full flex items-center justify-center gap-2 opacity-60">
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                <div className="h-full flex items-center justify-center gap-2 text-[#62789B]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#128AFA]" />
                   正在从 SQLite 实时编译融合工作流手册...
                 </div>
               ) : (
-                <pre className="h-full overflow-y-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words opacity-90">
+                <pre className="h-full overflow-y-auto p-4 font-mono text-xs text-[#2B3B5E] leading-relaxed whitespace-pre-wrap break-words">
                   {previewData.markdown}
                 </pre>
               )}

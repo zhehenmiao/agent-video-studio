@@ -181,6 +181,7 @@ export type CaptionStylePreset = z.infer<typeof CaptionStylePresetSchema>;
 
 export const ThemeSkinPresetSchema = z.enum([
   "default",
+  "blue-archive",
   "midnight-indigo",
   "apple-light",
   "warm-paper",

@@ -38,6 +38,7 @@ interface AiDirectorDrawerProps {
   onToast: (text: string, tone?: "info" | "agent" | "error") => void;
   onClose: () => void;
   externalPrompt?: { text: string; nonce: number } | null;
+  requestedTab?: { tab: "chat" | "handoff"; nonce: number } | null;
 }
 
 const TOOL_CN: Record<string, string> = {
@@ -90,6 +91,7 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   onToast,
   onClose,
   externalPrompt,
+  requestedTab,
 }) => {
   const [subTab, setSubTab] = useState<"copilot" | "handoff">("copilot");
   const [messages, setMessages] = useState<DirectorMessageItem[]>([]);
@@ -101,7 +103,6 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   const [liveTools, setLiveTools] = useState<DirectorToolEventItem[]>([]);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
-  // Manual Handoff task input state
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDesc, setNewTaskDesc] = useState("");
   const [addingTask, setAddingTask] = useState(false);
@@ -126,12 +127,16 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   }, [project.id]);
 
   useEffect(() => {
+    if (!requestedTab) return;
+    setSubTab(requestedTab.tab === "handoff" ? "handoff" : "copilot");
+  }, [requestedTab]);
+
+  useEffect(() => {
     if (subTab === "copilot") {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages, liveTools, liveStatus, subTab]);
 
-  // Accept one-click prompts dispatched from AssetBox ("交给 AI 编进画面") or Player ("指哪改哪")
   useEffect(() => {
     if (!externalPrompt?.text) return;
     setSubTab("copilot");
@@ -284,33 +289,30 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
         {events.map((ev) => (
           <div
             key={ev.id}
-            className="px-2.5 py-1.5 rounded-lg border text-[10px] space-y-0.5"
-            style={{
-              backgroundColor: "var(--studio-bg)",
-              borderColor:
-                ev.status === "error"
-                  ? "rgba(244,63,94,0.45)"
-                  : ev.status === "done"
-                    ? "rgba(16,185,129,0.35)"
-                    : "rgba(99,102,241,0.45)",
-            }}
+            className={`px-2.5 py-1.5 rounded-lg border text-[10px] space-y-0.5 ${
+              ev.status === "error"
+                ? "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
+                : ev.status === "done"
+                  ? "bg-[#F4FAFF] border-[#9FD8FF] text-[#2B3B5E]"
+                  : "bg-[#FFF9E3] border-[#FFC93F] text-[#9C6C00]"
+            }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 font-semibold">
                 {ev.status === "running" ? (
-                  <Loader2 className="w-3 h-3 animate-spin text-indigo-400" />
+                  <Loader2 className="w-3 h-3 animate-spin text-[#128AFA]" />
                 ) : ev.status === "done" ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                  <CheckCircle2 className="w-3 h-3 text-[#128AFA]" />
                 ) : (
-                  <XCircle className="w-3 h-3 text-rose-400" />
+                  <XCircle className="w-3 h-3 text-[#D6557A]" />
                 )}
-                <Wrench className="w-2.5 h-2.5 opacity-60" />
+                <Wrench className="w-2.5 h-2.5 text-[#4FB3FF]" />
                 {TOOL_CN[ev.toolName] ?? ev.toolName}
               </span>
-              <span className="font-mono opacity-45">{ev.toolName}</span>
+              <span className="font-mono text-[#62789B]">{ev.toolName}</span>
             </div>
             {ev.resultPreview && (
-              <div className="font-mono opacity-60 truncate">{ev.resultPreview}</div>
+              <div className="font-mono text-[#62789B] truncate">{ev.resultPreview}</div>
             )}
           </div>
         ))}
@@ -319,31 +321,24 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
   };
 
   return (
-    <aside
-      className="w-88 shrink-0 border-l flex flex-col overflow-hidden"
-      style={{
-        backgroundColor: "var(--studio-panel)",
-        borderColor: "var(--studio-border)",
-      }}
-    >
-      {/* Header */}
-      <div
-        className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
-        style={{ borderColor: "var(--studio-border)" }}
-      >
+    <aside className="w-88 shrink-0 border-l border-[#9FD8FF]/70 bg-white flex flex-col overflow-hidden text-[#2B3B5E]">
+      {/* MomoTalk-style Peach-Pink Header Bar */}
+      <div className="px-3.5 py-2.5 border-b border-[#FF8FAB]/45 bg-[#FFF1F5] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-purple-500 to-cyan-500 flex items-center justify-center text-white shrink-0">
-            <Bot className="w-3.5 h-3.5" />
+          <div className="w-7 h-7 rounded-xl bg-[#FF8FAB] flex items-center justify-center text-white shadow-xs shrink-0">
+            <Bot className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold truncate flex items-center gap-1.5">
+            <div className="text-xs font-bold truncate flex items-center gap-1.5 text-[#2B3B5E]">
               AI 现场副导
-              <span className="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 text-[9px] font-mono">
-                辅助外部 Agent
+              <span className="px-1.5 py-0.2 rounded-full bg-white border border-[#FF8FAB]/60 text-[#D6557A] text-[9px] font-bold">
+                MomoTalk 协作
               </span>
             </div>
-            <div className="text-[10px] opacity-55 truncate font-mono">
-              {configured ? `副导大脑: ${modelName || "已配置"} · 微调/备料/派单` : "可配置副导 Key 或直接用交接板派单"}
+            <div className="text-[10px] text-[#62789B] truncate font-mono">
+              {configured
+                ? `副导大脑: ${modelName || "已配置"} · 微调/备料/派单`
+                : "可配置副导 Key 或直接用交接板派单"}
             </div>
           </div>
         </div>
@@ -351,38 +346,35 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
           <button
             onClick={onOpenSettings}
             title="配置副导大脑模型与思考强度"
-            className="p-1 rounded hover:bg-white/10 opacity-65 hover:opacity-100 cursor-pointer"
+            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer transition"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => void handleClear()}
             title="清空副导聊天记录"
-            className="p-1 rounded hover:bg-white/10 opacity-65 hover:opacity-100 cursor-pointer"
+            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#D6557A] cursor-pointer transition"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onClose}
             title="收起副导协作面板"
-            className="p-1 rounded hover:bg-white/10 opacity-65 hover:opacity-100 cursor-pointer"
+            className="p-1 rounded-lg hover:bg-white/80 text-[#62789B] hover:text-[#2B3B5E] cursor-pointer transition"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 2-Tab Switcher: 现场副导对话 vs 外部 Agent 交接任务板 */}
-      <div
-        className="grid grid-cols-2 border-b text-[11px] font-semibold shrink-0"
-        style={{ borderColor: "var(--studio-border)" }}
-      >
+      {/* 2-Tab Switcher */}
+      <div className="grid grid-cols-2 border-b border-[#9FD8FF]/70 bg-white text-[11px] font-bold shrink-0">
         <button
           onClick={() => setSubTab("copilot")}
-          className={`py-2 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
+          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
             subTab === "copilot"
-              ? "border-purple-400 text-purple-200 bg-purple-500/10"
-              : "border-transparent opacity-65 hover:opacity-100"
+              ? "border-[#FF8FAB] text-[#D6557A] bg-[#FFF1F5]/55"
+              : "border-transparent text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
           }`}
         >
           <MessageSquare className="w-3.5 h-3.5" />
@@ -390,41 +382,41 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
         </button>
         <button
           onClick={() => setSubTab("handoff")}
-          className={`py-2 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
+          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition cursor-pointer ${
             subTab === "handoff"
-              ? "border-cyan-400 text-cyan-200 bg-cyan-500/10"
-              : "border-transparent opacity-65 hover:opacity-100"
+              ? "border-[#128AFA] text-[#128AFA] bg-[#EAF6FF]/65"
+              : "border-transparent text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#F4FAFF]"
           }`}
         >
           <ClipboardList className="w-3.5 h-3.5" />
           交接任务板
           {openTasks.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-cyan-400 text-slate-950 text-[9px] font-extrabold">
+            <span className="px-1.5 py-0.2 rounded-full bg-[#FF8FAB] text-white text-[9px] font-extrabold">
               {openTasks.length}
             </span>
           )}
         </button>
       </div>
 
-      {/* ── Tab A: Built-in Copilot Chat ───────────────────────────────── */}
+      {/* ── Tab A: Built-in MomoTalk Copilot Chat ──────────────────────── */}
       {subTab === "copilot" && (
         <>
           {!configured && (
-            <div className="m-3 p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2 shrink-0">
-              <div className="font-semibold text-amber-200">外部 Agent 主力 + 网页现场副导</div>
-              <p className="text-[11px] opacity-80 leading-snug">
+            <div className="m-3 p-3 rounded-xl border border-[#FFC93F] bg-[#FFF9E3] text-xs space-y-2 shrink-0">
+              <div className="font-bold text-[#9C6C00]">外部 Agent 主力 + 网页现场副导</div>
+              <p className="text-[11px] text-[#62789B] leading-snug">
                 你可以直接切到「交接任务板」给外部 MCP Agent 派单，或配一个轻量大脑 Key（如 DeepSeek / GPT）让副导在网页里帮你备料、挑模板、秒改小细节！
               </p>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   onClick={onOpenSettings}
-                  className="py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                  className="py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-[11px] cursor-pointer"
                 >
                   配置副导 Key
                 </button>
                 <button
                   onClick={onOpenConnectMcp}
-                  className="py-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-semibold text-[11px] cursor-pointer"
+                  className="py-1.5 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] font-semibold text-[11px] cursor-pointer"
                 >
                   接入外部 MCP
                 </button>
@@ -432,46 +424,40 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             </div>
           )}
 
-          {/* Messages List */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs bg-[#F4FAFF]">
             {messages.length === 0 && !running && (
               <div className="space-y-3 py-1">
-                <div
-                  className="p-3 rounded-xl border space-y-1.5"
-                  style={{
-                    backgroundColor: "var(--studio-panel-2)",
-                    borderColor: "var(--studio-border)",
-                  }}
-                >
-                  <div className="font-semibold flex items-center gap-1.5 text-cyan-300">
-                    <Code2 className="w-3.5 h-3.5" />
+                <div className="p-3.5 rounded-2xl border border-[#9FD8FF]/80 bg-white space-y-2 ba-shadow-sm">
+                  <div className="font-bold flex items-center gap-1.5 text-[#2B3B5E]">
+                    <Code2 className="w-3.5 h-3.5 text-[#4FB3FF]" />
                     外部主力 Agent 的现场协作者（{wf.shortName}）
                   </div>
-                  <p className="text-[11px] opacity-70 leading-relaxed">
-                    <strong>轻活我秒改</strong>：改字换色、填模板变量、去气口、提鼓点、2× 网页抓图；
+                  <p className="text-[11px] text-[#62789B] leading-relaxed">
+                    <strong className="text-[#2B3B5E]">轻活我秒改</strong>：改字换色、填模板变量、去气口、提鼓点、2× 网页抓图；
                     <br />
-                    <strong>重活我派单</strong>：审片挑刺、整理客户意见与模板源码写入「交接任务板」，外部 Agent 连 MCP 一键认领！
+                    <strong className="text-[#2B3B5E]">重活我派单</strong>：审片挑刺、整理客户意见与模板源码写入「交接任务板」，外部 Agent 连 MCP 一键认领！
                   </p>
                   <button
                     onClick={onOpenTemplates}
-                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/35 text-indigo-200 text-[10px] font-semibold cursor-pointer"
+                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] text-[10px] font-bold cursor-pointer transition"
                   >
-                    <Sparkles className="w-3 h-3" />
+                    <Sparkles className="w-3 h-3 text-[#4FB3FF]" />
                     去模板库挑套模板（含官方 450+ 开源库）
                   </button>
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] opacity-55 font-semibold">副导高频协作指令：</div>
+                  <div className="text-[10px] text-[#62789B] font-semibold px-0.5">
+                    副导高频协作指令：
+                  </div>
                   {QUICK_PROMPTS.map((q) => (
                     <button
                       key={q}
                       disabled={!configured || running}
                       onClick={() => void handleSend(q)}
-                      className="w-full text-left p-2.5 rounded-lg border hover:border-purple-400/50 bg-white/[0.02] hover:bg-purple-500/10 text-[11px] leading-snug transition cursor-pointer disabled:opacity-45"
-                      style={{ borderColor: "var(--studio-border)" }}
+                      className="w-full text-left p-2.5 rounded-xl border border-[#9FD8FF]/70 bg-white hover:border-[#FF8FAB] hover:bg-[#FFF1F5]/55 text-[#2B3B5E] text-[11px] leading-snug transition cursor-pointer disabled:opacity-45"
                     >
-                      <Sparkles className="w-3 h-3 inline mr-1.5 text-purple-400" />
+                      <Sparkles className="w-3 h-3 inline mr-1.5 text-[#FF8FAB]" />
                       {q}
                     </button>
                   ))}
@@ -485,17 +471,11 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                 className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
               >
                 <div
-                  className={`max-w-[94%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ${
-                    m.role === "user" ? "bg-indigo-500 text-white" : "border"
+                  className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                    m.role === "user"
+                      ? "bg-[#128AFA] text-white rounded-br-sm shadow-xs"
+                      : "bg-white border border-[#9FD8FF]/80 text-[#2B3B5E] rounded-bl-sm ba-shadow-sm"
                   }`}
-                  style={
-                    m.role === "assistant"
-                      ? {
-                          backgroundColor: "var(--studio-panel-2)",
-                          borderColor: "var(--studio-border)",
-                        }
-                      : undefined
-                  }
                 >
                   {m.role === "assistant" && renderToolBadges(m.toolEvents)}
                   <div>{m.content}</div>
@@ -504,15 +484,9 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             ))}
 
             {running && (
-              <div
-                className="rounded-xl p-3 border space-y-1.5"
-                style={{
-                  backgroundColor: "var(--studio-panel-2)",
-                  borderColor: "rgba(139,92,246,0.45)",
-                }}
-              >
-                <div className="flex items-center gap-2 text-purple-300 text-[11px] font-medium">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <div className="rounded-2xl p-3 border border-[#FF8FAB]/70 bg-white ba-shadow-sm space-y-1.5">
+                <div className="flex items-center gap-2 text-[#D6557A] text-[11px] font-semibold">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#FF8FAB]" />
                   <span>{liveStatus || "现场副导正在执行..."}</span>
                 </div>
                 {renderToolBadges(liveTools)}
@@ -520,18 +494,14 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
             )}
 
             {errMsg && (
-              <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px]">
+              <div className="p-2.5 rounded-xl bg-[#FFF1F5] border border-[#FF8FAB] text-[#B8325A] text-[11px]">
                 {errMsg}
               </div>
             )}
             <div ref={bottomRef} />
           </div>
 
-          {/* Input Box */}
-          <div
-            className="p-2.5 border-t space-y-1.5 shrink-0"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
+          <div className="p-2.5 border-t border-[#9FD8FF]/70 bg-white space-y-1.5 shrink-0">
             <div className="flex gap-1.5 items-end">
               <textarea
                 rows={2}
@@ -544,16 +514,12 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                   }
                 }}
                 placeholder="小修直接改，大改说“整理派单给外部 Agent”（Enter 发送）..."
-                className="flex-1 rounded-lg px-2.5 py-2 border text-xs resize-none"
-                style={{
-                  backgroundColor: "var(--studio-bg)",
-                  borderColor: "var(--studio-border)",
-                }}
+                className="flex-1 rounded-xl px-2.5 py-2 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E] placeholder:text-[#62789B]/75 resize-none"
               />
               <button
                 disabled={running || !input.trim()}
                 onClick={() => void handleSend()}
-                className="p-2.5 rounded-lg bg-gradient-to-r from-purple-500 to-cyan-500 hover:opacity-90 text-white cursor-pointer disabled:opacity-40"
+                className="p-2.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white cursor-pointer disabled:opacity-40 transition shadow-xs"
                 title="发送给 AI 现场副导"
               >
                 {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -565,39 +531,31 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
 
       {/* ── Tab B: Shared External Agent Handoff Board ─────────────────── */}
       {subTab === "handoff" && (
-        <div className="flex-1 flex flex-col overflow-hidden text-xs">
-          {/* Top One-Click Copy External Agent Command */}
-          <div
-            className="p-3 border-b space-y-2 shrink-0 bg-cyan-500/6"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
+        <div className="flex-1 flex flex-col overflow-hidden text-xs bg-[#F4FAFF]">
+          <div className="p-3 border-b border-[#9FD8FF]/70 bg-white space-y-2 shrink-0">
             <button
               onClick={() => void handleCopyExternalAgentPrompt()}
-              className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-500 hover:opacity-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow cursor-pointer"
+              className="w-full py-2 px-3 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition"
             >
               {copiedHandoff ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               一键复制外部 Agent 接单指令（{openTasks.length} 项待办）
             </button>
-            <p className="text-[10px] opacity-65 leading-snug">
-              粘贴给 Claude Code / Antigravity / Cursor 后，它会自动调 <code className="text-cyan-300">handoff_list_tasks</code> 拉取全部任务、参考模板与坐标并实时勾掉完成项。
+            <p className="text-[10px] text-[#62789B] leading-snug">
+              粘贴给 Claude Code / Antigravity / Cursor 后，它会自动调{" "}
+              <code className="px-1 rounded bg-[#EAF6FF] text-[#128AFA] font-semibold">
+                handoff_list_tasks
+              </code>{" "}
+              拉取全部任务、参考模板与坐标并实时勾掉完成项。
             </p>
           </div>
 
-          {/* Quick manual task creation */}
-          <div
-            className="p-3 border-b space-y-1.5 shrink-0"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
+          <div className="p-3 border-b border-[#9FD8FF]/70 bg-white space-y-1.5 shrink-0">
             <input
               type="text"
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
               placeholder="新增给外部 Agent 的任务标题..."
-              className="w-full rounded-lg px-2.5 py-1.5 border text-xs"
-              style={{
-                backgroundColor: "var(--studio-bg)",
-                borderColor: "var(--studio-border)",
-              }}
+              className="w-full rounded-lg px-2.5 py-1.5 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E]"
             />
             <div className="flex gap-1.5">
               <input
@@ -608,30 +566,29 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                   if (e.key === "Enter") void handleCreateManualTask();
                 }}
                 placeholder="具体要求（如第 4 秒换成 3D 卡片墙）..."
-                className="flex-1 rounded-lg px-2.5 py-1.5 border text-xs"
-                style={{
-                  backgroundColor: "var(--studio-bg)",
-                  borderColor: "var(--studio-border)",
-                }}
+                className="flex-1 rounded-lg px-2.5 py-1.5 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-xs text-[#2B3B5E]"
               />
               <button
                 disabled={addingTask || (!newTaskTitle.trim() && !newTaskDesc.trim())}
                 onClick={() => void handleCreateManualTask()}
-                className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold text-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                className="px-2.5 py-1.5 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] font-bold text-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
               >
-                {addingTask ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                {addingTask ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
                 派单
               </button>
             </div>
           </div>
 
-          {/* Task List */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {handoffTasks.length === 0 ? (
-              <div className="py-10 text-center space-y-2 opacity-55 text-[11px]">
-                <ClipboardList className="w-7 h-7 mx-auto opacity-45" />
-                <div>交接任务板目前是空的</div>
-                <div>可在「模板库」点「派给外部 Agent」，或让「现场副导」帮你审片派单。</div>
+              <div className="py-10 text-center space-y-2 text-[#62789B] text-[11px]">
+                <ClipboardList className="w-7 h-7 mx-auto text-[#9FD8FF]" />
+                <div className="font-semibold text-[#2B3B5E]">交接任务板目前是空的</div>
+                <div>可在画布「指哪改哪」、模板库或「现场副导」里一键派单给外部 Agent。</div>
               </div>
             ) : (
               handoffTasks.map((t) => {
@@ -640,17 +597,13 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                 return (
                   <div
                     key={t.id}
-                    className={`p-2.5 rounded-xl border space-y-1.5 transition ${
-                      isDone ? "opacity-55" : ""
+                    className={`p-3 rounded-xl border bg-white space-y-1.5 transition ba-shadow-sm ${
+                      isDone
+                        ? "opacity-60 border-[#9FD8FF]/50"
+                        : isWorking
+                          ? "border-[#128AFA]"
+                          : "border-[#9FD8FF]/85"
                     }`}
-                    style={{
-                      backgroundColor: "var(--studio-panel-2)",
-                      borderColor: isWorking
-                        ? "rgba(34,211,238,0.55)"
-                        : isDone
-                          ? "rgba(16,185,129,0.3)"
-                          : "var(--studio-border)",
-                    }}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <button
@@ -661,15 +614,15 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                         <CheckCircle2
                           className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
                             isDone
-                              ? "text-emerald-400"
+                              ? "text-[#128AFA]"
                               : isWorking
-                                ? "text-cyan-400"
-                                : "opacity-40 hover:opacity-100"
+                                ? "text-[#4FB3FF]"
+                                : "text-[#9FD8FF] hover:text-[#128AFA]"
                           }`}
                         />
                         <span
-                          className={`font-semibold text-[11px] leading-snug ${
-                            isDone ? "line-through" : ""
+                          className={`font-bold text-[11px] leading-snug text-[#2B3B5E] ${
+                            isDone ? "line-through text-[#62789B]" : ""
                           }`}
                         >
                           {t.title}
@@ -677,41 +630,45 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                       </button>
                       <button
                         onClick={() => void handleDeleteTask(t.id)}
-                        className="p-0.5 opacity-40 hover:opacity-100 hover:text-rose-400 cursor-pointer shrink-0"
+                        className="p-0.5 text-[#62789B] hover:text-[#D6557A] cursor-pointer shrink-0"
                         title="删除任务"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
 
-                    <p className="text-[11px] opacity-75 whitespace-pre-wrap leading-relaxed pl-5">
+                    <p className="text-[11px] text-[#62789B] whitespace-pre-wrap leading-relaxed pl-5">
                       {t.instruction}
                     </p>
 
                     <div className="flex flex-wrap items-center gap-1 pl-5 text-[9px] font-mono">
                       <span
-                        className={`px-1.5 py-0.5 rounded ${
+                        className={`px-1.5 py-0.5 rounded-full font-semibold ${
                           t.createdBy === "copilot"
-                            ? "bg-purple-500/20 text-purple-200"
-                            : "bg-indigo-500/20 text-indigo-200"
+                            ? "bg-[#FFF1F5] text-[#D6557A] border border-[#FF8FAB]/60"
+                            : "bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF]"
                         }`}
                       >
-                        {t.createdBy === "copilot" ? "副导派单" : "手动派单"}
+                        {t.createdBy === "copilot"
+                          ? "副导派单"
+                          : t.createdBy === "client-review"
+                            ? "审片意见"
+                            : "手动派单"}
                       </span>
                       {isWorking && (
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#EAF6FF] text-[#128AFA] border border-[#4FB3FF] font-semibold">
                           外部 Agent 处理中
                         </span>
                       )}
                       {t.templateSlug && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/18 text-amber-200">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#FFF9E3] text-[#9C6C00] border border-[#FFC93F]">
                           模板: {t.templateSlug}
                         </span>
                       )}
                       {t.timeSec !== null && (
                         <button
                           onClick={() => onJumpToSec?.(t.timeSec!)}
-                          className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-cyan-300 cursor-pointer"
+                          className="px-1.5 py-0.5 rounded-full bg-[#F4FAFF] hover:bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] font-semibold cursor-pointer"
                         >
                           @{t.timeSec}s
                           {t.xPercent !== null && t.yPercent !== null
@@ -722,8 +679,9 @@ export const AiDirectorDrawer: React.FC<AiDirectorDrawerProps> = ({
                     </div>
 
                     {t.resolutionNote && (
-                      <div className="ml-5 px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-[10px]">
-                        外部 Agent 交付说明：{t.resolutionNote}
+                      <div className="ml-5 px-2.5 py-1.5 rounded-lg bg-[#EAF6FF] border border-[#9FD8FF] text-[#2B3B5E] text-[10px]">
+                        <span className="font-bold text-[#128AFA]">外部 Agent 交付说明：</span>
+                        {t.resolutionNote}
                       </div>
                     )}
                   </div>

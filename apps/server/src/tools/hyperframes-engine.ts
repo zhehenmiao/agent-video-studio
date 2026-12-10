@@ -188,6 +188,15 @@ export function buildHyperframesDocument(
       accent2: "#818cf8",
       filter: "none",
     },
+    "blue-archive": {
+      bg: "#EAF6FF",
+      surface: "rgba(255,255,255,0.92)",
+      text: "#2B3B5E",
+      muted: "#5F7599",
+      accent: "#128AFA",
+      accent2: "#4FB3FF",
+      filter: "none",
+    },
     "midnight-indigo": {
       bg: "#06081a",
       surface: "rgba(30,27,75,0.72)",
@@ -300,7 +309,10 @@ export function buildHyperframesDocument(
       filter: ${skin.filter};
     }
     ${
-      themePreset === "apple-light" || themePreset === "warm-paper"
+      themePreset === "blue-archive"
+        ? `#hf-root .stage { background: linear-gradient(135deg, #F5FBFF 0%, #EAF6FF 55%, #DFF1FF 100%) !important; color: ${skin.text} !important; }
+           #hf-root .card, #hf-root .panel, #hf-root .metric-card { background: ${skin.surface} !important; color: ${skin.text} !important; border-color: #9FD8FF !important; box-shadow: 0 12px 32px rgba(18,138,250,0.08) !important; }`
+        : themePreset === "apple-light" || themePreset === "warm-paper"
         ? `#hf-root .stage { background: ${skin.bg} !important; color: ${skin.text} !important; }
            #hf-root .card, #hf-root .panel, #hf-root .metric-card { background: ${skin.surface} !important; color: ${skin.text} !important; border-color: rgba(15,23,42,0.12) !important; }`
         : themePreset !== "default"

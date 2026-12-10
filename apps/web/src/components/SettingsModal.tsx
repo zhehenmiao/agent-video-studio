@@ -91,8 +91,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
     <span
       className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
         configured || alwaysReady
-          ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-          : "bg-white/5 opacity-55 border border-white/10"
+          ? "bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF] font-bold"
+          : "bg-[#F4FAFF] text-[#62789B] border border-[#9FD8FF]/60"
       }`}
     >
       {alwaysReady ? "免费免 Key" : configured ? "已配置" : "未配置"}
@@ -108,7 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
           type="button"
           disabled={busy}
           onClick={() => void handleTest(provider)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#9FD8FF] bg-[#EAF6FF] hover:bg-[#DFF1FF] text-[#128AFA] text-[11px] font-bold cursor-pointer disabled:opacity-50"
         >
           {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wifi className="w-3 h-3" />}
           测试连接
@@ -117,8 +117,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
           <div
             className={`text-[11px] flex items-start gap-1.5 px-2.5 py-1.5 rounded-md border ${
               result.ok
-                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                ? "bg-[#EAF6FF] border-[#9FD8FF] text-[#128AFA]"
+                : "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
             }`}
           >
             {result.ok ? (
@@ -142,13 +142,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2B3B5E]/35 backdrop-blur-xs flex items-center justify-center p-4"
+    >
       <div
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
-        style={{
-          backgroundColor: "var(--studio-panel)",
-          borderColor: "var(--studio-border)",
-        }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-[#9FD8FF] bg-white ba-shadow-md overflow-hidden text-[#2B3B5E]"
       >
         {/* Header */}
         <div
@@ -156,7 +156,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
           style={{ borderColor: "var(--studio-border)" }}
         >
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-300">
+            <div className="w-8 h-8 rounded-xl bg-[#EAF6FF] border border-[#9FD8FF] flex items-center justify-center text-[#128AFA]">
               <Settings className="w-4 h-4" />
             </div>
             <div>
@@ -168,7 +168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg opacity-65 hover:opacity-100 hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded-lg text-[#62789B] hover:text-[#2B3B5E] hover:bg-[#EAF6FF] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -192,8 +192,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
               onClick={() => setTab(id)}
               className={`px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 border-b-2 transition cursor-pointer ${
                 tab === id
-                  ? "border-indigo-500 text-indigo-300"
-                  : "border-transparent opacity-60 hover:opacity-100"
+                  ? "border-[#128AFA] text-[#128AFA] font-bold"
+                  : "border-transparent text-[#62789B] hover:text-[#2B3B5E]"
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -220,8 +220,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-xs font-bold flex items-center gap-2">
-                          <Bot className="w-4 h-4 text-purple-400" />
-                          网页内置 AI 导演大脑（OpenAI 兼容接口）
+                          <Bot className="w-4 h-4 text-[#FF8FAB]" />
+                          网页内置 AI 现场副导大脑（OpenAI 兼容接口）
                           {renderStatusBadge(data.director.configured)}
                         </div>
                         <p className="text-[11px] opacity-65 mt-1 leading-relaxed">
@@ -792,7 +792,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-xs font-bold flex items-center gap-2">
-                          <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
+                          <ImageIcon className="w-3.5 h-3.5 text-[#4FB3FF]" />
                           Google Gemini 生图 &amp; Veo 生视频
                           {renderStatusBadge(data.aiMedia.gemini.configured)}
                         </div>
@@ -1146,12 +1146,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
               )}
 
               {errMsg && (
-                <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs">
+                <div className="p-3 rounded-xl bg-[#FFF1F5] border border-[#FF8FAB] text-[#B8325A] text-xs font-medium">
                   {errMsg}
                 </div>
               )}
               {saveMsg && (
-                <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs">
+                <div className="p-3 rounded-xl bg-[#EAF6FF] border border-[#9FD8FF] text-[#128AFA] text-xs font-semibold">
                   {saveMsg}
                 </div>
               )}
@@ -1170,15 +1170,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg border text-xs hover:bg-white/5 cursor-pointer"
-              style={{ borderColor: "var(--studio-border)" }}
+              className="px-3.5 py-1.5 rounded-xl border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] font-semibold text-xs cursor-pointer"
             >
               关闭
             </button>
             <button
               disabled={saving || loading}
               onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               保存全部配置

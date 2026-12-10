@@ -39,14 +39,12 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
-  // TTS state
   const [ttsProvider, setTtsProvider] = useState<"edge" | "breezeblue" | "fish" | "openai">("edge");
   const [ttsVoice, setTtsVoice] = useState("zh-CN-XiaoxiaoNeural");
   const [ttsInstructions, setTtsInstructions] = useState("");
   const [ttsText, setTtsText] = useState("");
   const [transcribeAssetId, setTranscribeAssetId] = useState("");
 
-  // Capture state
   const [captureUrl, setCaptureUrl] = useState("");
   const [captureFullPage, setCaptureFullPage] = useState(false);
   const [captureSelectors, setCaptureSelectors] = useState("h1, button, nav");
@@ -60,7 +58,6 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
     }>
   >([]);
 
-  // Stock & SFX state
   const [stockKind, setStockKind] = useState<"video" | "image" | "sfx">("video");
   const [stockQuery, setStockQuery] = useState("");
   const [stockResults, setStockResults] = useState<
@@ -75,7 +72,6 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
   >([]);
   const [importingId, setImportingId] = useState<string | null>(null);
 
-  // AI Image / Video state
   const [aiKind, setAiKind] = useState<"image" | "video">("image");
   const [aiImageProvider, setAiImageProvider] = useState<"auto" | "gemini" | "openai">("auto");
   const [aiVideoProvider, setAiVideoProvider] = useState<"auto" | "seedance" | "kling" | "veo">(
@@ -101,10 +97,8 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
     }
   }, [tool, project.id]);
 
-  const inputStyle = {
-    backgroundColor: "var(--studio-bg)",
-    borderColor: "var(--studio-border)",
-  };
+  const fieldCls =
+    "w-full rounded-lg px-2.5 py-1.5 border border-[#9FD8FF]/85 bg-white text-xs text-[#2B3B5E] placeholder:text-[#62789B]/70";
 
   const handleSynthesize = async () => {
     if (!ttsText.trim()) return;
@@ -115,7 +109,10 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
         text: ttsText.trim(),
         provider: ttsProvider,
         voice: ttsProvider === "edge" ? ttsVoice : undefined,
-        instructions: ttsProvider === "breezeblue" && ttsInstructions.trim() ? ttsInstructions.trim() : undefined,
+        instructions:
+          ttsProvider === "breezeblue" && ttsInstructions.trim()
+            ? ttsInstructions.trim()
+            : undefined,
         startFrame: currentFrame,
         addToTimeline: true,
         updateCaptions: true,
@@ -202,7 +199,8 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
             isAudio: true,
           })),
         );
-        if (res.items.length === 0) setStatusMsg({ tone: "err", text: "未搜到相关音效，请尝试英文关键词如 whoosh / click" });
+        if (res.items.length === 0)
+          setStatusMsg({ tone: "err", text: "未搜到相关音效，请尝试英文关键词如 whoosh / click" });
       } else {
         const res = await studioApi.searchStock({
           query: stockQuery.trim(),
@@ -292,9 +290,8 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Sub-tool switcher */}
-      <div className="p-2.5 border-b space-y-2" style={{ borderColor: "var(--studio-border)" }}>
+    <div className="flex-1 flex flex-col overflow-hidden bg-[#F4FAFF] text-[#2B3B5E]">
+      <div className="p-2.5 border-b border-[#9FD8FF]/70 bg-white space-y-2">
         <div className="grid grid-cols-4 gap-1">
           {(
             [
@@ -310,13 +307,13 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                 setTool(id);
                 setStatusMsg(null);
               }}
-              className={`py-1.5 rounded-md text-[10px] font-medium flex flex-col items-center gap-0.5 cursor-pointer transition ${
+              className={`py-1.5 rounded-lg text-[10px] font-bold flex flex-col items-center gap-0.5 cursor-pointer transition border ${
                 tool === id
-                  ? "bg-indigo-500 text-white"
-                  : "bg-white/5 opacity-70 hover:opacity-100"
+                  ? "bg-[#128AFA] text-white border-[#128AFA] shadow-2xs"
+                  : "bg-[#F4FAFF] text-[#62789B] border-[#9FD8FF]/60 hover:text-[#2B3B5E] hover:bg-[#EAF6FF]"
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className={`w-3.5 h-3.5 ${tool === id ? "text-white" : "text-[#4FB3FF]"}`} />
               {label}
             </button>
           ))}
@@ -324,38 +321,34 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
 
         <button
           onClick={onOpenSettings}
-          className="w-full py-1 px-2 rounded-md border text-[10px] opacity-75 hover:opacity-100 hover:border-indigo-500/50 flex items-center justify-center gap-1.5 cursor-pointer"
-          style={{ borderColor: "var(--studio-border)" }}
+          className="w-full py-1.5 px-2 rounded-lg border border-[#9FD8FF]/80 bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[10px] font-semibold text-[#2B3B5E] flex items-center justify-center gap-1.5 cursor-pointer transition"
         >
-          <Settings className="w-3 h-3" />
+          <Settings className="w-3 h-3 text-[#4FB3FF]" />
           配置 BreezeBlue / Pexels / Veo / Kling 密钥
         </button>
       </div>
 
-      {/* Tool Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
         {statusMsg && (
           <div
-            className={`p-2 rounded-lg text-[11px] border ${
+            className={`p-2.5 rounded-xl text-[11px] border font-medium ${
               statusMsg.tone === "ok"
-                ? "bg-emerald-500/12 border-emerald-500/35 text-emerald-300"
-                : "bg-rose-500/12 border-rose-500/35 text-rose-300"
+                ? "bg-[#EAF6FF] border-[#9FD8FF] text-[#128AFA]"
+                : "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
             }`}
           >
             {statusMsg.text}
           </div>
         )}
 
-        {/* 1. TTS & Captions */}
         {tool === "tts" && (
           <div className="space-y-2.5">
             <div>
-              <label className="block text-[10px] opacity-65 mb-1">配音引擎</label>
+              <label className="block text-[10px] text-[#62789B] font-semibold mb-1">配音引擎</label>
               <select
                 value={ttsProvider}
                 onChange={(e) => setTtsProvider(e.target.value as typeof ttsProvider)}
-                className="w-full rounded-md px-2 py-1.5 border text-xs"
-                style={inputStyle}
+                className={fieldCls}
               >
                 <option value="edge">Edge-TTS（免费免 Key · 原生精准字幕）</option>
                 <option value="breezeblue">BreezeBlue（Breeze TTS 2 · 声线设计）</option>
@@ -366,12 +359,11 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
 
             {ttsProvider === "edge" && (
               <div>
-                <label className="block text-[10px] opacity-65 mb-1">音色</label>
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">音色</label>
                 <select
                   value={ttsVoice}
                   onChange={(e) => setTtsVoice(e.target.value)}
-                  className="w-full rounded-md px-2 py-1.5 border text-xs"
-                  style={inputStyle}
+                  className={fieldCls}
                 >
                   <option value="zh-CN-XiaoxiaoNeural">晓晓（女声 · 温暖自然）</option>
                   <option value="zh-CN-YunxiNeural">云希（男声 · 阳光解说）</option>
@@ -384,20 +376,21 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
 
             {ttsProvider === "breezeblue" && (
               <div>
-                <label className="block text-[10px] opacity-65 mb-1">声线描述 / 情绪指令（可选）</label>
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                  声线描述 / 情绪指令（可选）
+                </label>
                 <input
                   type="text"
                   value={ttsInstructions}
                   onChange={(e) => setTtsInstructions(e.target.value)}
                   placeholder="如：温暖自信的年轻女声，节奏明快"
-                  className="w-full rounded-md px-2 py-1.5 border text-xs"
-                  style={inputStyle}
+                  className={fieldCls}
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-[10px] opacity-65 mb-1">
+              <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
                 口播文案（自动从第 {currentFrame} 帧插入音频轨并同步字幕）
               </label>
               <textarea
@@ -405,32 +398,37 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                 value={ttsText}
                 onChange={(e) => setTtsText(e.target.value)}
                 placeholder="输入中文或英文旁白文案，点击下方一键合成配音与同步字幕..."
-                className="w-full rounded-md p-2 border text-xs resize-none"
-                style={inputStyle}
+                className={`${fieldCls} resize-none`}
               />
             </div>
 
             <button
               disabled={busy || !ttsText.trim()}
               onClick={() => void handleSynthesize()}
-              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="w-full py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
             >
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
+              {busy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Mic className="w-3.5 h-3.5" />
+              )}
               一键合成配音 + 同步字幕
             </button>
 
-            {/* Whisper Transcribe existing narration */}
-            <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--studio-border)" }}>
-              <div className="text-[11px] font-semibold opacity-80">已有成品配音？Whisper 提取字级字幕</div>
+            <div className="pt-3 border-t border-[#9FD8FF]/70 space-y-2">
+              <div className="text-[11px] font-bold text-[#2B3B5E]">
+                已有成品配音？Whisper 提取字级字幕
+              </div>
               {audioAssets.length === 0 ? (
-                <div className="text-[10px] opacity-50">请先在「素材」标签上传 MP3/WAV 配音文件</div>
+                <div className="text-[10px] text-[#62789B]">
+                  请先在「素材箱」标签上传 MP3/WAV 配音文件
+                </div>
               ) : (
                 <>
                   <select
                     value={transcribeAssetId || audioAssets[0].id}
                     onChange={(e) => setTranscribeAssetId(e.target.value)}
-                    className="w-full rounded-md px-2 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   >
                     {audioAssets.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -441,7 +439,7 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                   <button
                     disabled={busy}
                     onClick={() => void handleTranscribe()}
-                    className="w-full py-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    className="w-full py-1.5 rounded-lg border border-[#9FD8FF] bg-white hover:bg-[#EAF6FF] text-[#128AFA] text-[11px] font-bold cursor-pointer disabled:opacity-50"
                   >
                     提取精准字级字幕
                   </button>
@@ -451,23 +449,23 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
           </div>
         )}
 
-        {/* 2. Webpage 2x Capture */}
         {tool === "capture" && (
           <div className="space-y-2.5">
             <div>
-              <label className="block text-[10px] opacity-65 mb-1">目标网页地址（支持公网 HTTPS）</label>
+              <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                目标网页地址（支持公网 HTTPS）
+              </label>
               <input
                 type="url"
                 value={captureUrl}
                 onChange={(e) => setCaptureUrl(e.target.value)}
                 placeholder="https://example.com"
-                className="w-full rounded-md px-2 py-1.5 border text-xs font-mono"
-                style={inputStyle}
+                className={`${fieldCls} font-mono`}
               />
             </div>
 
             <div>
-              <label className="block text-[10px] opacity-65 mb-1">
+              <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
                 提取 DOM 坐标选择器（逗号分隔，自动换算聚光灯 X%/Y%）
               </label>
               <input
@@ -475,16 +473,16 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                 value={captureSelectors}
                 onChange={(e) => setCaptureSelectors(e.target.value)}
                 placeholder="h1, .hero-cta, nav"
-                className="w-full rounded-md px-2 py-1.5 border text-xs font-mono"
-                style={inputStyle}
+                className={`${fieldCls} font-mono`}
               />
             </div>
 
-            <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+            <label className="flex items-center gap-2 text-[11px] text-[#2B3B5E] cursor-pointer">
               <input
                 type="checkbox"
                 checked={captureFullPage}
                 onChange={(e) => setCaptureFullPage(e.target.checked)}
+                className="accent-[#128AFA]"
               />
               截取完整长图（适合「网页长图滚动导览」卡片）
             </label>
@@ -492,28 +490,33 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
             <button
               disabled={busy || !captureUrl.trim()}
               onClick={() => void handleCapture()}
-              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="w-full py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
             >
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+              {busy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Globe className="w-3.5 h-3.5" />
+              )}
               抓取 2× 高清截图并提取坐标
             </button>
 
             {capturedBoxes.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--studio-border)" }}>
-                <div className="text-[10px] font-semibold opacity-75">已提取的 DOM 百分比坐标：</div>
+              <div className="space-y-1.5 pt-2 border-t border-[#9FD8FF]/70">
+                <div className="text-[10px] font-bold text-[#2B3B5E]">
+                  已提取的 DOM 百分比坐标：
+                </div>
                 {capturedBoxes.map((b, i) => (
                   <div
                     key={i}
-                    className="p-2 rounded-md border text-[10px] font-mono space-y-0.5"
-                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                    className="p-2 rounded-lg border border-[#9FD8FF]/70 bg-white text-[10px] font-mono space-y-0.5"
                   >
-                    <div className="text-cyan-300 truncate">{b.selector}</div>
+                    <div className="text-[#128AFA] font-bold truncate">{b.selector}</div>
                     {b.found ? (
-                      <div className="opacity-80">
+                      <div className="text-[#2B3B5E]">
                         中心点: X {b.centerXPercent}% · Y {b.centerYPercent}%
                       </div>
                     ) : (
-                      <div className="text-amber-300 opacity-75">未匹配到可见元素</div>
+                      <div className="text-[#9C6C00]">未匹配到可见元素</div>
                     )}
                   </div>
                 ))}
@@ -522,7 +525,6 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
           </div>
         )}
 
-        {/* 3. Stock Media & SFX */}
         {tool === "stock" && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-1">
@@ -539,11 +541,13 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                     setStockKind(k);
                     setStockResults([]);
                   }}
-                  className={`py-1 rounded text-[11px] flex items-center justify-center gap-1 cursor-pointer ${
-                    stockKind === k ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-white/5 opacity-65"
+                  className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer border transition ${
+                    stockKind === k
+                      ? "bg-[#EAF6FF] text-[#128AFA] border-[#128AFA]"
+                      : "bg-white text-[#62789B] border-[#9FD8FF]/70 hover:bg-[#EAF6FF]/50"
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className="w-3 h-3 text-[#4FB3FF]" />
                   {label}
                 </button>
               ))}
@@ -555,14 +559,15 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                 value={stockQuery}
                 onChange={(e) => setStockQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void handleSearchStock()}
-                placeholder={stockKind === "sfx" ? "搜音效如 whoosh / click..." : "搜免版权素材如 tech city..."}
-                className="flex-1 min-w-0 rounded-md px-2 py-1.5 border text-xs"
-                style={inputStyle}
+                placeholder={
+                  stockKind === "sfx" ? "搜音效如 whoosh / click..." : "搜免版权素材如 tech city..."
+                }
+                className={`${fieldCls} flex-1 min-w-0`}
               />
               <button
                 disabled={busy || !stockQuery.trim()}
                 onClick={() => void handleSearchStock()}
-                className="px-2.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-xs cursor-pointer disabled:opacity-50"
+                className="px-3 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs cursor-pointer disabled:opacity-50"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "搜索"}
               </button>
@@ -572,8 +577,7 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
               {stockResults.map((item) => (
                 <div
                   key={item.id}
-                  className="p-2 rounded-lg border space-y-1.5"
-                  style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                  className="p-2.5 rounded-xl border border-[#9FD8FF]/75 bg-white ba-shadow-sm space-y-1.5"
                 >
                   {item.isAudio ? (
                     <audio controls src={item.previewUrl} className="w-full h-7" />
@@ -581,18 +585,20 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                     <img
                       src={item.previewUrl}
                       alt={item.title}
-                      className="w-full h-24 object-cover rounded border border-white/10"
+                      className="w-full h-24 object-cover rounded-lg border border-[#9FD8FF]/60"
                     />
                   ) : null}
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium truncate">{item.title}</div>
-                      <div className="text-[10px] opacity-55 truncate">{item.meta}</div>
+                      <div className="text-[11px] font-semibold text-[#2B3B5E] truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[10px] text-[#62789B] truncate">{item.meta}</div>
                     </div>
                     <button
                       disabled={importingId === item.id}
                       onClick={() => void handleImportStock(item)}
-                      className="shrink-0 px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      className="shrink-0 px-2.5 py-1 rounded-lg bg-[#EAF6FF] hover:bg-[#DFF1FF] border border-[#9FD8FF] text-[#128AFA] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                     >
                       {importingId === item.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -608,26 +614,25 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
           </div>
         )}
 
-        {/* 4. AI Image / Video */}
         {tool === "ai" && (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-1">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 onClick={() => setAiKind("image")}
-                className={`py-1.5 rounded text-[11px] font-medium cursor-pointer ${
+                className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
                   aiKind === "image"
-                    ? "bg-indigo-500 text-white"
-                    : "bg-white/5 opacity-70 hover:opacity-100"
+                    ? "bg-[#128AFA] text-white border-[#128AFA]"
+                    : "bg-white text-[#62789B] border-[#9FD8FF]/70 hover:bg-[#EAF6FF]"
                 }`}
               >
                 AI 生图（直接入库）
               </button>
               <button
                 onClick={() => setAiKind("video")}
-                className={`py-1.5 rounded text-[11px] font-medium cursor-pointer ${
+                className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
                   aiKind === "video"
-                    ? "bg-indigo-500 text-white"
-                    : "bg-white/5 opacity-70 hover:opacity-100"
+                    ? "bg-[#128AFA] text-white border-[#128AFA]"
+                    : "bg-white text-[#62789B] border-[#9FD8FF]/70 hover:bg-[#EAF6FF]"
                 }`}
               >
                 AI 生视频（异步）
@@ -636,13 +641,14 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[10px] opacity-65 mb-1">模型服务</label>
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                  模型服务
+                </label>
                 {aiKind === "image" ? (
                   <select
                     value={aiImageProvider}
                     onChange={(e) => setAiImageProvider(e.target.value as typeof aiImageProvider)}
-                    className="w-full rounded-md px-2 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   >
                     <option value="auto">自动选择已配置</option>
                     <option value="gemini">Google Gemini 生图</option>
@@ -652,8 +658,7 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                   <select
                     value={aiVideoProvider}
                     onChange={(e) => setAiVideoProvider(e.target.value as typeof aiVideoProvider)}
-                    className="w-full rounded-md px-2 py-1.5 border text-xs"
-                    style={inputStyle}
+                    className={fieldCls}
                   >
                     <option value="auto">自动选择已配置</option>
                     <option value="seedance">Seedance / 火山方舟</option>
@@ -663,12 +668,13 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                 )}
               </div>
               <div>
-                <label className="block text-[10px] opacity-65 mb-1">画幅比例</label>
+                <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                  画幅比例
+                </label>
                 <select
                   value={aiAspect}
                   onChange={(e) => setAiAspect(e.target.value as typeof aiAspect)}
-                  className="w-full rounded-md px-2 py-1.5 border text-xs"
-                  style={inputStyle}
+                  className={fieldCls}
                 >
                   <option value="16:9">16:9 横屏</option>
                   <option value="9:16">9:16 竖屏</option>
@@ -678,46 +684,50 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
             </div>
 
             <div>
-              <label className="block text-[10px] opacity-65 mb-1">画面提示词（Prompt）</label>
+              <label className="block text-[10px] text-[#62789B] font-semibold mb-1">
+                画面提示词（Prompt）
+              </label>
               <textarea
                 rows={3}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="描述你想要的视觉画面、光影风格与构图..."
-                className="w-full rounded-md p-2 border text-xs resize-none"
-                style={inputStyle}
+                className={`${fieldCls} resize-none`}
               />
             </div>
 
             <button
               disabled={busy || !aiPrompt.trim()}
               onClick={() => void handleGenerateAi()}
-              className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="w-full py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
             >
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {busy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
               {aiKind === "image" ? "立即生成图片" : "提交 AI 视频任务"}
             </button>
 
             {aiTasks.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--studio-border)" }}>
-                <div className="text-[10px] font-semibold opacity-70">近期 AI 生成任务</div>
+              <div className="space-y-1.5 pt-2 border-t border-[#9FD8FF]/70">
+                <div className="text-[10px] font-bold text-[#62789B]">近期 AI 生成任务</div>
                 {aiTasks.slice(0, 6).map((t) => (
                   <div
                     key={t.id}
-                    className="p-2 rounded-md border space-y-1"
-                    style={{ backgroundColor: "var(--studio-panel-2)", borderColor: "var(--studio-border)" }}
+                    className="p-2 rounded-xl border border-[#9FD8FF]/75 bg-white space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono uppercase opacity-75">
+                      <span className="text-[10px] font-mono uppercase text-[#2B3B5E] font-semibold">
                         {t.provider} · {t.kind === "image" ? "图片" : "视频"}
                       </span>
                       <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded ${
+                        className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
                           t.status === "completed"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "bg-[#EAF6FF] text-[#128AFA]"
                             : t.status === "failed"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-amber-500/20 text-amber-300"
+                              ? "bg-[#FFF1F5] text-[#D6557A]"
+                              : "bg-[#FFF9E3] text-[#9C6C00]"
                         }`}
                       >
                         {t.status === "completed"
@@ -727,17 +737,17 @@ export const MediaToolsPanel: React.FC<MediaToolsPanelProps> = ({
                             : "生成中"}
                       </span>
                     </div>
-                    <div className="text-[10px] opacity-75 truncate">{t.prompt}</div>
+                    <div className="text-[10px] text-[#62789B] truncate">{t.prompt}</div>
                     {t.status === "running" && (
                       <button
                         onClick={() => void handlePollTask(t.id)}
-                        className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[10px] text-[#128AFA] font-semibold hover:underline cursor-pointer"
                       >
                         <RefreshCw className="w-3 h-3" />
                         刷新生成进度
                       </button>
                     )}
-                    {t.error && <div className="text-[10px] text-rose-300">{t.error}</div>}
+                    {t.error && <div className="text-[10px] text-[#D6557A]">{t.error}</div>}
                   </div>
                 ))}
               </div>

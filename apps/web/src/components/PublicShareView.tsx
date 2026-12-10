@@ -31,7 +31,6 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
 
-  // Pin & comment state
   const [pinMode, setPinMode] = useState(false);
   const [pinCoords, setPinCoords] = useState<{ x: number; y: number } | null>(null);
   const [authorName, setAuthorName] = useState(() => localStorage.getItem("avs_reviewer_name") || "");
@@ -169,18 +168,20 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
 
   if (error) {
     return (
-      <div className="h-screen w-screen bg-[#070910] text-slate-100 flex flex-col items-center justify-center p-6 text-center space-y-3">
-        <Film className="w-10 h-10 text-rose-400" />
-        <div className="text-lg font-bold">无法打开审片分享链接</div>
-        <div className="text-sm text-slate-400">{error}</div>
+      <div className="h-screen w-screen ba-stage-bg text-[#2B3B5E] flex flex-col items-center justify-center p-6 text-center">
+        <div className="bg-white border border-[#9FD8FF] rounded-2xl p-6 space-y-3 ba-shadow-md max-w-md">
+          <Film className="w-10 h-10 text-[#FF8FAB] mx-auto" />
+          <div className="text-lg font-bold">无法打开审片分享链接</div>
+          <div className="text-sm text-[#62789B]">{error}</div>
+        </div>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="h-screen w-screen bg-[#070910] text-slate-200 flex items-center justify-center gap-2 text-sm">
-        <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+      <div className="h-screen w-screen ba-stage-bg text-[#2B3B5E] flex items-center justify-center gap-2 text-sm font-medium">
+        <Loader2 className="w-4 h-4 animate-spin text-[#128AFA]" />
         正在加载审片视频...
       </div>
     );
@@ -189,7 +190,7 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
   const latestMp4 = data.completedRenders[0];
 
   return (
-    <div className="h-screen w-screen bg-[#070910] text-slate-100 flex flex-col overflow-hidden">
+    <div className="h-screen w-screen bg-[#EAF6FF] text-[#2B3B5E] flex flex-col overflow-hidden">
       <div className="hidden" aria-hidden="true">
         {data.project.audioPreviewTracks.map((t) => (
           <audio
@@ -205,13 +206,13 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
       </div>
 
       {/* Header */}
-      <header className="h-12 shrink-0 px-4 border-b border-white/10 bg-[#0d111b] flex items-center justify-between gap-3">
+      <header className="h-13 shrink-0 px-4 border-b border-[#9FD8FF]/70 bg-white flex items-center justify-between gap-3 ba-shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center font-black text-xs">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#128AFA] to-[#4FB3FF] text-white flex items-center justify-center font-black text-xs shadow-xs">
             HF
           </div>
-          <div className="font-bold text-sm truncate">{data.share.title}</div>
-          <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono">
+          <div className="font-bold text-sm truncate text-[#2B3B5E]">{data.share.title}</div>
+          <span className="px-2 py-0.5 rounded-full bg-[#EAF6FF] text-[#128AFA] border border-[#9FD8FF] text-[10px] font-mono font-semibold">
             只读审片 · v{data.project.version}
           </span>
         </div>
@@ -223,7 +224,7 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
               download
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold shadow-xs"
             >
               <Download className="w-3.5 h-3.5" />
               下载成片 MP4
@@ -236,14 +237,15 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
       <div className="flex-1 flex overflow-hidden">
         {/* Video Stage */}
         <main className="flex-1 flex flex-col overflow-hidden">
-          <div className="flex-1 flex items-center justify-center p-5 overflow-hidden">
+          <div className="flex-1 flex items-center justify-center p-5 overflow-hidden ba-stage-bg">
             <div
-              className="relative rounded-2xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.7)] border border-white/10 bg-black"
+              className="relative rounded-2xl overflow-hidden ba-shadow-stage bg-[#0F1B33]"
               style={{
                 aspectRatio: `${data.project.meta.width} / ${data.project.meta.height}`,
                 maxHeight: "100%",
                 maxWidth: "100%",
-                width: data.project.meta.width >= data.project.meta.height ? "min(100%, 960px)" : "auto",
+                width:
+                  data.project.meta.width >= data.project.meta.height ? "min(100%, 960px)" : "auto",
                 height: data.project.meta.width < data.project.meta.height ? "100%" : "auto",
               }}
             >
@@ -264,9 +266,9 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                     setIsPlaying(false);
                     setPinCoords({ x, y });
                   }}
-                  className="absolute inset-0 z-20 cursor-crosshair bg-cyan-500/8 border-2 border-cyan-400/70"
+                  className="absolute inset-0 z-20 cursor-crosshair bg-[#128AFA]/10 border-2 border-[#4FB3FF]"
                 >
-                  <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-950/90 border border-cyan-400/50 text-cyan-200 text-xs">
+                  <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/95 border border-[#9FD8FF] text-[#2B3B5E] text-xs font-semibold ba-shadow-md">
                     点击画面任意位置标记需要修改的地方
                   </div>
                 </div>
@@ -275,14 +277,14 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
               {pinCoords && (
                 <div
                   style={{ left: `${pinCoords.x}%`, top: `${pinCoords.y}%` }}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 w-6 h-6 rounded-full border-2 border-cyan-300 bg-cyan-400/35 shadow-[0_0_20px_rgba(34,211,238,0.8)]"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 w-6 h-6 rounded-full border-2 border-white bg-[#128AFA]/60 shadow-[0_0_20px_rgba(18,138,250,0.85)]"
                 />
               )}
             </div>
           </div>
 
           {/* Transport */}
-          <div className="shrink-0 px-5 py-3 border-t border-white/10 bg-[#0d111b] space-y-2">
+          <div className="shrink-0 px-5 py-3 border-t border-[#9FD8FF]/70 bg-white space-y-2">
             <input
               type="range"
               min={0}
@@ -292,11 +294,12 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                 setIsPlaying(false);
                 setCurrentFrame(Number(e.target.value));
               }}
-              className="w-full accent-indigo-500 cursor-pointer h-1.5"
+              className="w-full accent-[#128AFA] cursor-pointer h-1.5"
             />
             <div className="flex items-center justify-between text-xs">
-              <span className="font-mono opacity-80">
-                {formatClock(currentFrame / fps)} / {formatClock(totalSec)}
+              <span className="font-mono font-semibold text-[#2B3B5E]">
+                {formatClock(currentFrame / fps)}{" "}
+                <span className="text-[#62789B] font-normal">/ {formatClock(totalSec)}</span>
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -304,7 +307,7 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                     setIsPlaying(false);
                     setCurrentFrame(0);
                   }}
-                  className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -313,13 +316,13 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                     setIsPlaying(false);
                     setCurrentFrame(Math.max(0, currentFrame - 1));
                   }}
-                  className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => setIsPlaying((p) => !p)}
-                  className="w-9 h-9 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#128AFA] hover:bg-[#0B78E5] text-white flex items-center justify-center shadow-sm cursor-pointer"
                 >
                   {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                 </button>
@@ -328,27 +331,31 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                     setIsPlaying(false);
                     setCurrentFrame(Math.min(totalFrames - 1, currentFrame + 1));
                   }}
-                  className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#2B3B5E] cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
               <button
                 onClick={() => setMuted((m) => !m)}
-                className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#EAF6FF] text-[#62789B] hover:text-[#128AFA] cursor-pointer"
               >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-[#D6557A]" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
               </button>
             </div>
           </div>
         </main>
 
-        {/* Timestamped Client Comments Sidebar */}
+        {/* Timestamped Client Comments Sidebar (MomoTalk Peach-Pink Accent) */}
         {data.share.allowComments && (
-          <aside className="w-84 shrink-0 border-l border-white/10 bg-[#0d111b] flex flex-col">
-            <div className="px-4 py-3 border-b border-white/10 font-bold text-xs flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <MessageSquarePlus className="w-4 h-4 text-cyan-400" />
+          <aside className="w-84 shrink-0 border-l border-[#9FD8FF]/70 bg-white flex flex-col">
+            <div className="px-4 py-3 border-b border-[#FF8FAB]/45 bg-[#FFF1F5] font-bold text-xs flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[#2B3B5E]">
+                <MessageSquarePlus className="w-4 h-4 text-[#FF8FAB]" />
                 审片修改意见 ({comments.length})
               </span>
               <button
@@ -356,10 +363,10 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                   setIsPlaying(false);
                   setPinMode((v) => !v);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-bold cursor-pointer transition ${
                   pinMode
-                    ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
-                    : "border-white/15 opacity-75 hover:opacity-100"
+                    ? "border-[#128AFA] bg-[#128AFA] text-white"
+                    : "border-[#9FD8FF] bg-white text-[#2B3B5E] hover:bg-[#EAF6FF]"
                 }`}
               >
                 <Crosshair className="w-3 h-3" />
@@ -367,38 +374,46 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
               </button>
             </div>
 
-            <div className="p-3 border-b border-white/10 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-[11px] text-cyan-300 font-mono">
+            <div className="p-3 border-b border-[#9FD8FF]/70 bg-white space-y-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] text-[#128AFA] font-mono font-semibold">
                 <span>锚定时间：{formatClock(currentFrame / fps)}</span>
-                {pinCoords && <span>坐标 ({pinCoords.x}%, {pinCoords.y}%)</span>}
+                {pinCoords && (
+                  <span>
+                    坐标 ({pinCoords.x}%, {pinCoords.y}%)
+                  </span>
+                )}
               </div>
               <input
                 type="text"
                 value={authorName}
                 onChange={(e) => setAuthorName(e.target.value)}
                 placeholder="你的称呼（选填，如：甲方/运营）"
-                className="w-full rounded-lg px-2.5 py-1.5 bg-[#070910] border border-white/10 text-xs"
+                className="w-full rounded-xl px-2.5 py-1.5 bg-[#F4FAFF] border border-[#9FD8FF] text-xs text-[#2B3B5E]"
               />
               <textarea
                 rows={2}
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder="写下这一秒的修改建议，提交后导演台会实时收到..."
-                className="w-full rounded-lg px-2.5 py-1.5 bg-[#070910] border border-white/10 text-xs resize-none"
+                className="w-full rounded-xl px-2.5 py-1.5 bg-[#F4FAFF] border border-[#9FD8FF] text-xs text-[#2B3B5E] resize-none"
               />
               <button
                 disabled={submitting || !commentText.trim()}
                 onClick={() => void handleSubmitComment()}
-                className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                className="w-full py-2 rounded-xl bg-[#128AFA] hover:bg-[#0B78E5] text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-xs"
               >
-                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                {submitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
                 提交带时间戳意见
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+            <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs bg-[#F4FAFF]">
               {comments.length === 0 ? (
-                <div className="py-8 text-center opacity-50 text-[11px]">
+                <div className="py-8 text-center text-[#62789B] text-[11px]">
                   暂无意见，暂停到任意画面即可留下精准修改建议
                 </div>
               ) : (
@@ -409,16 +424,18 @@ export const PublicShareView: React.FC<{ token: string }> = ({ token }) => {
                       setIsPlaying(false);
                       setCurrentFrame(Math.min(totalFrames - 1, Math.round(c.timeSec * fps)));
                     }}
-                    className="w-full text-left p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 space-y-1 cursor-pointer"
+                    className="w-full text-left p-2.5 rounded-xl bg-white hover:bg-[#EAF6FF]/60 border border-[#9FD8FF]/80 ba-shadow-sm space-y-1 cursor-pointer transition"
                   >
                     <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-semibold text-slate-200">{c.authorName}</span>
-                      <span className="font-mono text-cyan-300">
+                      <span className="font-bold text-[#2B3B5E]">{c.authorName}</span>
+                      <span className="font-mono text-[#128AFA] font-semibold">
                         {formatClock(c.timeSec)}
-                        {c.xPercent !== null && c.yPercent !== null ? ` · (${c.xPercent}%, ${c.yPercent}%)` : ""}
+                        {c.xPercent !== null && c.yPercent !== null
+                          ? ` · (${c.xPercent}%, ${c.yPercent}%)`
+                          : ""}
                       </span>
                     </div>
-                    <div className="text-[11px] opacity-85 leading-snug">{c.content}</div>
+                    <div className="text-[11px] text-[#2B3B5E] leading-snug">{c.content}</div>
                   </button>
                 ))
               )}

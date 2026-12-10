@@ -7,14 +7,15 @@ import {
   Download,
   Film,
   LayoutGrid,
-  Moon,
+  MonitorCheck,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Redo2,
   Settings,
   Share2,
-  Sun,
   Terminal,
   Trash2,
   Undo2,
@@ -75,7 +76,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [handoffTasks, setHandoffTasks] = useState<HandoffTaskItem[]>([]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
-  const [lightUi, setLightUi] = useState(false);
+  const [showAssetBox, setShowAssetBox] = useState(true);
   const [toast, setToast] = useState<{ text: string; tone: "info" | "agent" | "error" } | null>(
     null,
   );
@@ -94,6 +95,10 @@ const DirectorConsoleApp: React.FC = () => {
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
     null,
   );
+  const [directorTabReq, setDirectorTabReq] = useState<{
+    tab: "chat" | "handoff";
+    nonce: number;
+  } | null>(null);
   const [leftNav, setLeftNav] = useState<{
     tab?: "assets" | "tools" | "log";
     tool?: "tts" | "capture" | "stock" | "ai";
@@ -102,6 +107,18 @@ const DirectorConsoleApp: React.FC = () => {
   }>({ nonce: 0 });
 
   const importJsonRef = useRef<HTMLInputElement>(null);
+  const projectMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showProjectMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (projectMenuRef.current && !projectMenuRef.current.contains(e.target as Node)) {
+        setShowProjectMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [showProjectMenu]);
 
   const flashToast = useCallback(
     (text: string, tone: "info" | "agent" | "error" = "info") => {
@@ -115,8 +132,41 @@ const DirectorConsoleApp: React.FC = () => {
 
   const dispatchToDirector = useCallback((prompt: string) => {
     setShowAiDirector(true);
+    setDirectorTabReq({ tab: "chat", nonce: Date.now() });
     setDirectorPrompt({ text: prompt, nonce: Date.now() });
   }, []);
+
+  const handleDispatchHandoff = useCallback(
+    async (input: {
+      title: string;
+      details: string;
+      priority?: "low" | "normal" | "high";
+      timeSec?: number;
+      xPct?: number;
+      yPct?: number;
+      createdBy?: "copilot" | "human" | "client-review";
+    }) => {
+      if (!project) return;
+      try {
+        const res = await studioApi.createHandoffTask(project.id, {
+          title: input.title,
+          instruction: input.details,
+          priority: input.priority ?? "high",
+          timeSec: input.timeSec ?? null,
+          xPercent: input.xPct ?? null,
+          yPercent: input.yPct ?? null,
+          createdBy: input.createdBy ?? "human",
+        });
+        setHandoffTasks(res.tasks);
+        setShowAiDirector(true);
+        setDirectorTabReq({ tab: "handoff", nonce: Date.now() });
+        flashToast(`已直派外部 Agent 任务：「${input.title}」`, "agent");
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : "派单失败", "error");
+      }
+    },
+    [project, flashToast],
+  );
 
   const loadProject = useCallback(
     async (projectId: string) => {
@@ -335,22 +385,27 @@ const DirectorConsoleApp: React.FC = () => {
       return;
     }
     if (action === "open-capture") {
+      setShowAssetBox(true);
       setLeftNav((n) => ({ tab: "tools", tool: "capture", nonce: n.nonce + 1 }));
       return;
     }
     if (action === "open-tts") {
+      setShowAssetBox(true);
       setLeftNav((n) => ({ tab: "tools", tool: "tts", nonce: n.nonce + 1 }));
       return;
     }
     if (action === "open-stock") {
+      setShowAssetBox(true);
       setLeftNav((n) => ({ tab: "tools", tool: "stock", nonce: n.nonce + 1 }));
       return;
     }
     if (action === "open-ai-image") {
+      setShowAssetBox(true);
       setLeftNav((n) => ({ tab: "tools", tool: "ai", aiKind: "image", nonce: n.nonce + 1 }));
       return;
     }
     if (action === "open-ai-video") {
+      setShowAssetBox(true);
       setLeftNav((n) => ({ tab: "tools", tool: "ai", aiKind: "video", nonce: n.nonce + 1 }));
     }
   };
@@ -394,10 +449,13 @@ const DirectorConsoleApp: React.FC = () => {
     }
   };
 
+  const pendingHandoffCount = handoffTasks.filter((t) => t.status !== "done").length;
+  const workerOnline = Boolean(serverInfo?.worker?.online);
+  const isRemoteOnly = serverInfo?.renderMode === "remote-only";
+
   return (
     <div
-      className={`h-screen w-screen flex flex-col overflow-hidden ${lightUi ? "studio-light" : ""}`}
-      style={{ backgroundColor: "var(--studio-bg)", color: "var(--studio-text)" }}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[#EAF6FF] text-[#2B3B5E]"
     >
       <input
         ref={importJsonRef}
@@ -411,32 +469,34 @@ const DirectorConsoleApp: React.FC = () => {
         }}
       />
 
-      {/* ── Top Compact Director Console Bar (Pane 4) ──────────────────── */}
-      <header
-        className="h-12 shrink-0 px-3 border-b flex items-center justify-between gap-2"
-        style={{
-          backgroundColor: "var(--studio-panel)",
-          borderColor: "var(--studio-border)",
-        }}
-      >
+      {/* ── Top Clean Blue Archive Director Console Bar ─────────────────── */}
+      <header className="h-13 shrink-0 px-3.5 border-b border-[#9FD8FF]/70 bg-white flex items-center justify-between gap-2 ba-shadow-sm z-20">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center text-white font-black text-xs shadow">
+          <button
+            onClick={() => setShowAssetBox((v) => !v)}
+            title={showAssetBox ? "收起左侧素材箱（大屏审片）" : "展开左侧素材箱"}
+            className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-[#F4FAFF] hover:bg-[#EAF6FF] text-[#4FB3FF] hover:text-[#128AFA] transition cursor-pointer shrink-0"
+          >
+            {showAssetBox ? (
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            ) : (
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#128AFA] to-[#4FB3FF] flex items-center justify-center text-white font-black text-xs shadow-sm shrink-0">
             HF
           </div>
-          <span className="font-bold text-xs tracking-tight hidden sm:inline">
+          <span className="font-bold text-xs tracking-tight text-[#2B3B5E] hidden sm:inline shrink-0">
             Agent 视频导演台
           </span>
 
-          <span className="opacity-25">/</span>
+          <span className="text-[#9FD8FF] font-light">/</span>
 
           <select
             value={project?.id ?? ""}
             onChange={(e) => void loadProject(e.target.value)}
-            className="max-w-44 rounded-md px-2 py-1 border text-xs font-medium truncate"
-            style={{
-              backgroundColor: "var(--studio-panel-2)",
-              borderColor: "var(--studio-border)",
-            }}
+            className="max-w-44 rounded-lg px-2.5 py-1 border border-[#9FD8FF]/80 bg-[#F4FAFF] text-[#2B3B5E] text-xs font-semibold truncate cursor-pointer"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -448,50 +508,42 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowNewModal(true)}
             title="新建视频工程"
-            className="p-1.5 rounded-md border hover:border-indigo-500/60 transition cursor-pointer"
-            style={{ borderColor: "var(--studio-border)" }}
+            className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#4FB3FF] hover:text-[#128AFA] transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
 
-          {/* Compact Project Actions Menu (Rename / Clone / Export JSON / Import JSON / Delete) */}
+          {/* Compact Project Actions Menu */}
           {project && (
-            <div className="relative">
+            <div ref={projectMenuRef} className="relative">
               <button
                 onClick={() => setShowProjectMenu((v) => !v)}
                 title="工程管理（重命名 / 克隆 / 导入导出 / 删除）"
-                className="p-1.5 rounded-md border hover:border-indigo-500/60 transition cursor-pointer"
-                style={{ borderColor: "var(--studio-border)" }}
+                className="p-1.5 rounded-lg border border-[#9FD8FF]/70 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
               {showProjectMenu && (
-                <div
-                  className="absolute left-0 top-9 z-50 w-44 rounded-xl border shadow-2xl p-1.5 space-y-0.5 text-xs"
-                  style={{
-                    backgroundColor: "var(--studio-panel)",
-                    borderColor: "var(--studio-border)",
-                  }}
-                >
+                <div className="absolute left-0 top-9 z-50 w-44 rounded-xl border border-[#9FD8FF] bg-white ba-shadow-md p-1.5 space-y-0.5 text-xs text-[#2B3B5E]">
                   <button
                     onClick={() => void handleRenameProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
                   >
-                    <Pencil className="w-3.5 h-3.5 opacity-70" />
+                    <Pencil className="w-3.5 h-3.5 text-[#4FB3FF]" />
                     重命名工程
                   </button>
                   <button
                     onClick={() => void handleCloneProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5 opacity-70" />
+                    <Copy className="w-3.5 h-3.5 text-[#4FB3FF]" />
                     克隆一份副本
                   </button>
                   <button
                     onClick={handleExportJson}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5 opacity-70" />
+                    <Download className="w-3.5 h-3.5 text-[#4FB3FF]" />
                     导出工程 JSON
                   </button>
                   <button
@@ -499,15 +551,15 @@ const DirectorConsoleApp: React.FC = () => {
                       setShowProjectMenu(false);
                       importJsonRef.current?.click();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#EAF6FF] text-left cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 opacity-70" />
+                    <Upload className="w-3.5 h-3.5 text-[#4FB3FF]" />
                     导入工程 JSON
                   </button>
-                  <div className="my-1 border-t" style={{ borderColor: "var(--studio-border)" }} />
+                  <div className="my-1 border-t border-[#9FD8FF]/50" />
                   <button
                     onClick={() => void handleDeleteProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-400 text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#FFF1F5] text-[#D6557A] text-left cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     删除当前工程
@@ -518,51 +570,70 @@ const DirectorConsoleApp: React.FC = () => {
           )}
 
           {project && (
-            <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded bg-white/5 font-mono text-[10px] opacity-60 tabular-nums">
+            <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-md bg-[#EAF6FF] border border-[#9FD8FF]/60 font-mono text-[10px] text-[#62789B] tabular-nums">
               {project.meta.width}×{project.meta.height} · v{project.version}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5">
+          {/* Live WS Sync + Local 4K Worker Status Pill */}
           <div
-            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium ${
+            title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
+            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border ${
               wsConnected
-                ? "bg-emerald-500/12 text-emerald-400 border border-emerald-500/30"
-                : "bg-amber-500/12 text-amber-300 border border-amber-500/30"
+                ? "bg-[#EAF6FF] text-[#128AFA] border-[#9FD8FF]"
+                : "bg-[#FFF9E3] text-[#9C6C00] border-[#FFC93F]"
             }`}
           >
-            {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {wsConnected ? "实时同步" : "重连中"}
+            {wsConnected ? <Wifi className="w-3 h-3 text-[#4FB3FF]" /> : <WifiOff className="w-3 h-3" />}
+            {wsConnected ? "同步" : "重连"}
           </div>
 
-          <div
-            className="flex items-center rounded-md border overflow-hidden"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
+          {isRemoteOnly && (
+            <button
+              onClick={() => setShowExportModal(true)}
+              title={
+                workerOnline
+                  ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
+                  : "本机 4K Worker 离线，点击查看导出与启动命令"
+              }
+              className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+                workerOnline
+                  ? "bg-[#EAF6FF] text-[#128AFA] border-[#9FD8FF] hover:bg-[#DFF1FF]"
+                  : "bg-[#FFF9E3] text-[#9C6C00] border-[#FFC93F] hover:bg-[#FFF2C2]"
+              }`}
+            >
+              <MonitorCheck className="w-3 h-3" />
+              {workerOnline ? "4K 就绪" : "4K 待机"}
+            </button>
+          )}
+
+          {/* Undo / Redo */}
+          <div className="flex items-center rounded-lg border border-[#9FD8FF]/70 bg-white overflow-hidden">
             <button
               onClick={() => void handleUndo()}
               title="撤销 (Ctrl+Z)"
-              className="p-1.5 hover:bg-white/8 transition cursor-pointer"
+              className="p-1.5 hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => void handleRedo()}
               title="重做 (Ctrl+Shift+Z)"
-              className="p-1.5 border-l hover:bg-white/8 transition cursor-pointer"
-              style={{ borderColor: "var(--studio-border)" }}
+              className="p-1.5 border-l border-[#9FD8FF]/60 hover:bg-[#EAF6FF] text-[#2B3B5E] transition cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
 
+          {/* Unified Clean Secondary Studio Tools (White + Sky Blue Border + Bright Blue Icons) */}
           <button
             onClick={() => setShowWorkflowLobby(true)}
             title="6 大视频工作流大厅"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
           >
-            <Clapperboard className="w-3.5 h-3.5" />
+            <Clapperboard className="w-3.5 h-3.5 text-[#4FB3FF]" />
             <span className="hidden sm:inline">工作流</span>
           </button>
 
@@ -570,9 +641,9 @@ const DirectorConsoleApp: React.FC = () => {
             <button
               onClick={() => setShowTemplateLibrary(true)}
               title="视频模板库（中文精选 + 官方 450+ GitHub 开源库 + 我的模板）"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/12 text-fuchsia-200 hover:bg-fuchsia-500/22 text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <LayoutGrid className="w-3.5 h-3.5 text-[#4FB3FF]" />
               <span className="hidden sm:inline">模板库</span>
             </button>
           )}
@@ -580,28 +651,27 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowSkillLibrary(true)}
             title="SQLite Skill 数据库知识库"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5 text-[#4FB3FF]" />
             <span className="hidden lg:inline">Skill 库</span>
           </button>
 
           <button
             onClick={() => setShowSettingsModal(true)}
             title="设置中心（API 密钥与大模型）"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border hover:border-indigo-500/60 text-xs font-medium transition cursor-pointer"
-            style={{ borderColor: "var(--studio-border)" }}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-medium transition cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-3.5 h-3.5 text-[#4FB3FF]" />
             <span className="hidden md:inline">设置</span>
           </button>
 
           <button
             onClick={() => setShowConnectModal(true)}
             title="接入外部 Agent MCP"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-medium transition cursor-pointer"
           >
-            <Terminal className="w-3.5 h-3.5" />
+            <Terminal className="w-3.5 h-3.5 text-[#4FB3FF]" />
             <span className="hidden lg:inline">MCP</span>
           </button>
 
@@ -609,65 +679,60 @@ const DirectorConsoleApp: React.FC = () => {
             <button
               onClick={() => setShowShareModal(true)}
               title="生成免登录客户审片分享链接"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 text-sky-200 hover:bg-sky-500/22 text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#9FD8FF]/80 bg-white hover:bg-[#EAF6FF] text-[#2B3B5E] text-xs font-semibold transition cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5" />
+              <Share2 className="w-3.5 h-3.5 text-[#4FB3FF]" />
               <span className="hidden md:inline">分享审片</span>
             </button>
           )}
 
+          {/* MomoTalk Peach-Pink Accent: AI Copilot & Handoff Board */}
           <button
             onClick={() => setShowAiDirector((v) => !v)}
-            title="展开 / 收起右侧 AI 现场副导与外部 Agent 交接任务板"
+            title="展开 / 收起右侧 MomoTalk 风格 AI 现场副导与外部 Agent 交接任务板"
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer relative ${
               showAiDirector
-                ? "border-purple-400 bg-gradient-to-r from-purple-600 to-cyan-600 text-white shadow"
-                : "border-purple-500/45 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
+                ? "border-[#FF8FAB] bg-[#FFF1F5] text-[#2B3B5E] shadow-xs"
+                : "border-[#9FD8FF]/80 bg-white hover:bg-[#FFF1F5] hover:border-[#FF8FAB]/70 text-[#2B3B5E]"
             }`}
           >
-            <Bot className="w-3.5 h-3.5" />
+            <Bot className="w-3.5 h-3.5 text-[#FF8FAB]" />
             <span className="hidden sm:inline">AI 副导</span>
-            {handoffTasks.filter((t) => t.status !== "done").length > 0 && (
-              <span className="px-1 rounded-full bg-cyan-300 text-slate-950 text-[9px] font-extrabold">
-                {handoffTasks.filter((t) => t.status !== "done").length}
+            {pendingHandoffCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#FF8FAB] text-white text-[9px] font-extrabold leading-tight">
+                {pendingHandoffCount}
               </span>
             )}
           </button>
 
+          {/* THE Single Saturated Primary Blue CTA (#128AFA) */}
           <button
             onClick={() => setShowExportModal(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold shadow-sm transition cursor-pointer"
           >
             <Film className="w-3.5 h-3.5" />
             导出 MP4
-          </button>
-
-          <button
-            onClick={() => setLightUi((v) => !v)}
-            title="切换深色 / 浅色界面"
-            className="p-1.5 rounded-md border opacity-70 hover:opacity-100 cursor-pointer"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
-            {lightUi ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
           </button>
         </div>
       </header>
 
       {/* ── Main 3-Column Director Review Console Body ─────────────────── */}
       {!project ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm opacity-70">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-[#62789B] ba-stage-bg">
           {authNeeded ? (
-            <>
-              <div>当前服务器已开启访问鉴权，请先输入 API 令牌。</div>
+            <div className="bg-white border border-[#9FD8FF] rounded-2xl p-6 text-center space-y-3 ba-shadow-md">
+              <div className="text-[#2B3B5E] font-semibold">当前服务器已开启访问鉴权，请先输入 API 令牌。</div>
               <button
                 onClick={() => setShowConnectModal(true)}
-                className="px-4 py-2 rounded-lg bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-[#128AFA] hover:bg-[#0B78E5] text-white text-xs font-bold cursor-pointer shadow-sm"
               >
                 输入 API 令牌
               </button>
-            </>
+            </div>
           ) : (
-            <div>正在加载 HyperFrames 导演审片台...</div>
+            <div className="bg-white/85 border border-[#9FD8FF]/70 px-5 py-3 rounded-xl text-[#2B3B5E] font-medium ba-shadow-sm">
+              正在加载 HyperFrames 导演审片台...
+            </div>
           )}
         </div>
       ) : (
@@ -685,30 +750,33 @@ const DirectorConsoleApp: React.FC = () => {
           />
 
           <div className="flex-1 flex overflow-hidden">
-            {/* Pane 1: Left Asset Box, Hypit Template Variables, Reference Reverse & History/Comments */}
-            <AssetBoxPanel
-              project={project}
-              history={history}
-              comments={comments}
-              currentFrame={currentFrame}
-              onJumpToFrame={setCurrentFrame}
-              onApplyOp={handleApplyOp}
-              onProjectUpdated={setProject}
-              onHistoryRestored={(nextProject, nextHistory) => {
-                setProject(nextProject);
-                setHistory(nextHistory);
-              }}
-              onCommentsUpdated={setComments}
-              onOpenSettings={() => setShowSettingsModal(true)}
-              onSendToDirector={dispatchToDirector}
-              onToast={flashToast}
-              requestedTab={leftNav.tab}
-              requestedTool={leftNav.tool}
-              requestedAiKind={leftNav.aiKind}
-              navNonce={leftNav.nonce}
-            />
+            {/* Pane 1: Collapsible Left Asset Box */}
+            {showAssetBox && (
+              <AssetBoxPanel
+                project={project}
+                history={history}
+                comments={comments}
+                currentFrame={currentFrame}
+                onJumpToFrame={setCurrentFrame}
+                onApplyOp={handleApplyOp}
+                onProjectUpdated={setProject}
+                onHistoryRestored={(nextProject, nextHistory) => {
+                  setProject(nextProject);
+                  setHistory(nextHistory);
+                }}
+                onCommentsUpdated={setComments}
+                onOpenSettings={() => setShowSettingsModal(true)}
+                onSendToDirector={dispatchToDirector}
+                onDispatchHandoff={handleDispatchHandoff}
+                onToast={flashToast}
+                requestedTab={leftNav.tab}
+                requestedTool={leftNav.tool}
+                requestedAiKind={leftNav.aiKind}
+                navNonce={leftNav.nonce}
+              />
+            )}
 
-            {/* Pane 2: Center Large HyperFrames Review Player (Scene Strip + Click-to-Annotate + Style/Caption) */}
+            {/* Pane 2: Center Large HyperFrames Review Player */}
             <HyperframesPlayer
               project={project}
               comments={comments}
@@ -717,10 +785,11 @@ const DirectorConsoleApp: React.FC = () => {
               onApplyOp={handleApplyOp}
               onProjectUpdated={setProject}
               onAskDirector={dispatchToDirector}
+              onDispatchHandoff={handleDispatchHandoff}
               onToast={flashToast}
             />
 
-            {/* Pane 3: Right AI Copilot & Shared External Agent Handoff Board */}
+            {/* Pane 3: Right MomoTalk-Style AI Copilot & Shared External Agent Handoff Board */}
             {showAiDirector && (
               <AiDirectorDrawer
                 project={project}
@@ -734,21 +803,22 @@ const DirectorConsoleApp: React.FC = () => {
                 onToast={flashToast}
                 onClose={() => setShowAiDirector(false)}
                 externalPrompt={directorPrompt}
+                requestedTab={directorTabReq}
               />
             )}
           </div>
 
           {toast && (
             <div
-              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl flex items-center gap-2 ${
+              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl border text-xs font-semibold ba-shadow-md flex items-center gap-2 ${
                 toast.tone === "agent"
-                  ? "bg-cyan-950/92 border-cyan-500/50 text-cyan-200"
+                  ? "bg-white border-[#FF8FAB] text-[#2B3B5E]"
                   : toast.tone === "error"
-                    ? "bg-rose-950/92 border-rose-500/50 text-rose-200"
-                    : "bg-slate-900/92 border-white/15 text-slate-100"
+                    ? "bg-[#FFF1F5] border-[#FF8FAB] text-[#B8325A]"
+                    : "bg-white border-[#9FD8FF] text-[#2B3B5E]"
               }`}
             >
-              {toast.tone === "agent" && <Bot className="w-3.5 h-3.5 text-cyan-400" />}
+              {toast.tone === "agent" && <Bot className="w-3.5 h-3.5 text-[#FF8FAB]" />}
               {toast.text}
             </div>
           )}

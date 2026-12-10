@@ -107,7 +107,7 @@ const DIRECTOR_TOOLS = [
           },
           themePreset: {
             type: "string",
-            enum: ["default", "midnight-indigo", "apple-light", "warm-paper", "cyber-neon", "cinema-gold", "finance-navy"],
+            enum: ["default", "blue-archive", "midnight-indigo", "apple-light", "warm-paper", "cyber-neon", "cinema-gold", "finance-navy"],
           },
           captionStyle: {
             type: "string",
