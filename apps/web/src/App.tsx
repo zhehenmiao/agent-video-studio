@@ -517,12 +517,13 @@ const DirectorConsoleApp: React.FC = () => {
       />
 
       {/* ── Top Clean Eye-Care Blue Archive Director Console Bar ────────── */}
-      <header className="h-14 shrink-0 px-3.5 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] flex items-center justify-between gap-2 ba-shadow-sm z-20">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="h-14 shrink-0 px-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel)] flex items-center justify-between gap-2 ba-shadow-sm z-20">
+        {/* Left: Collapse + Brand + Project Picker */}
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <button
             onClick={() => setShowAssetBox((v) => !v)}
             title={showAssetBox ? "收起左侧素材箱（大屏审片）" : "展开左侧素材箱"}
-            className="p-2 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer shrink-0"
+            className="h-8.5 w-8.5 inline-flex items-center justify-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer shrink-0"
           >
             {showAssetBox ? (
               <PanelLeftClose className="w-4 h-4" />
@@ -531,19 +532,18 @@ const DirectorConsoleApp: React.FC = () => {
             )}
           </button>
 
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[var(--ba-primary)] to-[var(--ba-accent)] flex items-center justify-center text-white font-black text-sm shadow-sm shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[var(--ba-primary)] to-[var(--ba-accent)] flex items-center justify-center text-white font-black text-xs shadow-sm shrink-0">
             HF
           </div>
-          <span className="font-bold text-sm tracking-tight text-[var(--ba-text)] hidden sm:inline shrink-0">
-            Agent 视频导演台
+          <span className="font-bold text-sm tracking-tight text-[var(--ba-text)] hidden 2xl:inline whitespace-nowrap shrink-0">
+            视频导演台
           </span>
-
-          <span className="text-[var(--ba-border-strong)] font-light">/</span>
 
           <select
             value={project?.id ?? ""}
             onChange={(e) => void loadProject(e.target.value)}
-            className="max-w-48 rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-[var(--ba-text)] text-sm font-semibold truncate cursor-pointer"
+            title={project?.name || "选择工程"}
+            className="h-8.5 w-36 xl:w-44 min-w-0 rounded-lg px-2.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-[var(--ba-text)] text-[0.8125rem] font-semibold truncate cursor-pointer"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -555,40 +555,40 @@ const DirectorConsoleApp: React.FC = () => {
           <button
             onClick={() => setShowNewModal(true)}
             title="新建视频工程"
-            className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer"
+            className="h-8.5 w-8.5 inline-flex items-center justify-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-icon)] hover:text-[var(--ba-blue-text)] transition cursor-pointer shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
           </button>
 
           {/* Compact Project Actions Menu */}
           {project && (
-            <div ref={projectMenuRef} className="relative">
+            <div ref={projectMenuRef} className="relative shrink-0">
               <button
                 onClick={() => setShowProjectMenu((v) => !v)}
                 title="工程管理（重命名 / 克隆 / 导入导出 / 删除）"
-                className="p-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
+                className="h-8.5 w-8.5 inline-flex items-center justify-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
               >
-                <MoreHorizontal className="w-3.5 h-3.5" />
+                <MoreHorizontal className="w-4 h-4" />
               </button>
               {showProjectMenu && (
-                <div className="absolute left-0 top-9 z-50 w-44 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-1.5 space-y-0.5 text-sm text-[var(--ba-text)]">
+                <div className="absolute left-0 top-10 z-50 w-48 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md p-1.5 space-y-0.5 text-sm text-[var(--ba-text)]">
                   <button
                     onClick={() => void handleRenameProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
                     <Pencil className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     重命名工程
                   </button>
                   <button
                     onClick={() => void handleCloneProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
                     <Copy className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     克隆一份副本
                   </button>
                   <button
                     onClick={handleExportJson}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     导出工程 JSON
@@ -598,7 +598,7 @@ const DirectorConsoleApp: React.FC = () => {
                       setShowProjectMenu(false);
                       importJsonRef.current?.click();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
                     导入工程 JSON
@@ -606,7 +606,7 @@ const DirectorConsoleApp: React.FC = () => {
                   <div className="my-1 border-t border-[var(--ba-border)]" />
                   <button
                     onClick={() => void handleDeleteProject()}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] text-left cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     删除当前工程
@@ -615,196 +615,182 @@ const DirectorConsoleApp: React.FC = () => {
               )}
             </div>
           )}
-
-          {project && (
-            <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--ba-soft)] border border-[var(--ba-border)] font-mono text-xs text-[var(--ba-muted)] tabular-nums">
-              {project.meta.width}×{project.meta.height} · v{project.version}
-            </span>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {/* Live WS Sync + Network Channel Pill + Local 4K Worker Status Pill */}
-          <div
-            title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
-            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border ${
-              wsConnected
-                ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)]"
-                : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border-[var(--ba-yellow-border)]"
-            }`}
-          >
-            {wsConnected ? <Wifi className="w-3 h-3 text-[var(--ba-icon)]" /> : <WifiOff className="w-3 h-3" />}
-            {wsConnected ? "同步" : "重连"}
-          </div>
-
-          {channelProbe && (
-            channelProbe.currentChannel === "lan" ? (
-              <div
-                title={`当前通道：局域网直连（${channelProbe.lanBaseUrl || window.location.origin}）${channelProbe.publicBaseUrl ? ` · 断线自动降级至 ${channelProbe.publicBaseUrl}` : ""}`}
-                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)]"
-              >
-                <Wifi className="w-3 h-3 text-[var(--ba-icon)]" />
-                局域网直连
-              </div>
-            ) : channelProbe.lanBaseUrl ? (
-              <a
-                href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
-                title={
-                  channelProbe.lanReachable === "mixed-blocked"
-                    ? `当前：公网隧道（浏览器混合内容策略限制自动探测 HTTP 局域网，点此直接整站切到局域网直连：${channelProbe.lanBaseUrl}）`
-                    : `当前：公网隧道（局域网 ${channelProbe.lanBaseUrl} 暂不可达，在宿舍内可点此直连）`
-                }
-                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft)] border-[var(--ba-border)] transition"
-              >
-                <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
-                公网隧道 · 切局域网
-              </a>
-            ) : (
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                title="当前：公网隧道（点击前往设置中心配置局域网直连地址加速上传）"
-                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] border-[var(--ba-border)] transition cursor-pointer"
-              >
-                <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
-                公网隧道
-              </button>
-            )
-          )}
-
-          {isRemoteOnly && (
-            <button
-              onClick={() => setShowExportModal(true)}
-              title={
-                workerOnline
-                  ? `本机 4K 渲染 Worker 已在线（${serverInfo?.worker?.workerName}）`
-                  : "本机 4K Worker 离线，点击查看导出与启动命令"
-              }
-              className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                workerOnline
-                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)] hover:bg-[var(--ba-soft-hover)]"
-                  : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] border-[var(--ba-yellow-border)] hover:bg-[var(--ba-yellow-hover)]"
+        {/* Right: Single-Line Uniform-Height Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Unified Compact Status Capsule (WS Sync + Network Channel + 4K Worker) */}
+          <div className="hidden xl:inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden text-xs font-semibold whitespace-nowrap shrink-0">
+            <span
+              title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
+              className={`h-full px-2 inline-flex items-center gap-1 ${
+                wsConnected ? "text-[var(--ba-blue-text)]" : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)]"
               }`}
             >
-              <MonitorCheck className="w-3 h-3" />
-              {workerOnline ? "4K 就绪" : "4K 待机"}
-            </button>
-          )}
+              {wsConnected ? <Wifi className="w-3.5 h-3.5 text-[var(--ba-icon)]" /> : <WifiOff className="w-3.5 h-3.5" />}
+            </span>
 
-          {/* Eye-Care Font Scale & Light/Dark Theme Switcher */}
-          <div className="flex items-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden">
-            <button
-              onClick={() => setUiFont((f) => (f === "normal" ? "large" : "normal"))}
-              title={uiFont === "large" ? "当前：大字模式（点击恢复标准字号）" : "切换大字模式（高分屏更清晰）"}
-              className={`px-2 py-1.5 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
-                uiFont === "large"
-                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
-                  : "hover:bg-[var(--ba-soft)] text-[var(--ba-text)]"
-              }`}
-            >
-              <Type className="w-3.5 h-3.5" />
-              <span>{uiFont === "large" ? "大字" : "A+"}</span>
-            </button>
-            <button
-              onClick={() => setUiTheme((t) => (t === "light" ? "dark" : "light"))}
-              title={uiTheme === "dark" ? "切换回护眼柔光浅蓝" : "切换到深空护眼暗色模式"}
-              className="p-1.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
-            >
-              {uiTheme === "dark" ? (
-                <Sun className="w-4 h-4 text-[var(--ba-yellow-text)]" />
+            {channelProbe && (
+              channelProbe.currentChannel === "lan" ? (
+                <span
+                  title={`当前通道：局域网直连（${channelProbe.lanBaseUrl || window.location.origin}）`}
+                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                >
+                  局域网
+                </span>
+              ) : channelProbe.lanBaseUrl ? (
+                <a
+                  href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
+                  title={`当前：公网隧道（点击切至局域网直连 ${channelProbe.lanBaseUrl}）`}
+                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 text-[var(--ba-muted)] hover:bg-[var(--ba-soft)] hover:text-[var(--ba-blue-text)] transition"
+                >
+                  <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
+                  公网
+                </a>
               ) : (
-                <Moon className="w-4 h-4 text-[var(--ba-icon)]" />
-              )}
-            </button>
+                <button
+                  onClick={() => setShowSettingsModal(true)}
+                  title="当前：公网隧道（点击去设置中心配局域网加速）"
+                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 text-[var(--ba-muted)] hover:bg-[var(--ba-soft)] hover:text-[var(--ba-blue-text)] transition cursor-pointer"
+                >
+                  <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
+                  公网
+                </button>
+              )
+            )}
+
+            {isRemoteOnly && (
+              <button
+                onClick={() => setShowExportModal(true)}
+                title={
+                  workerOnline
+                    ? `本机 4K 渲染节点已在线（${serverInfo?.worker?.workerName}）`
+                    : "本机 4K 渲染节点待机，点击查看导出与启动命令"
+                }
+                className={`h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 transition cursor-pointer ${
+                  workerOnline
+                    ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft-hover)]"
+                    : "bg-[var(--ba-yellow-bg)] text-[var(--ba-yellow-text)] hover:bg-[var(--ba-yellow-hover)]"
+                }`}
+              >
+                <MonitorCheck className="w-3.5 h-3.5" />
+                <span>{workerOnline ? "4K在线" : "4K待机"}</span>
+              </button>
+            )}
           </div>
 
-          {/* Undo / Redo */}
-          <div className="flex items-center rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] overflow-hidden">
+          {/* Segmented Utility Group: Undo / Redo / Font Scale / Theme */}
+          <div className="inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden shrink-0">
             <button
               onClick={() => void handleUndo()}
               title="撤销 (Ctrl+Z)"
-              className="p-1.5 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
+              className="h-full px-2 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer inline-flex items-center"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => void handleRedo()}
               title="重做 (Ctrl+Shift+Z)"
-              className="p-1.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer"
+              className="h-full px-2 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer inline-flex items-center"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
+            <button
+              onClick={() => setUiFont((f) => (f === "normal" ? "large" : "normal"))}
+              title={uiFont === "large" ? "当前：大字模式（点击恢复标准字号）" : "切换大字模式（高分屏更清晰）"}
+              className={`h-full px-2 border-l border-[var(--ba-border)] text-xs font-bold inline-flex items-center gap-0.5 whitespace-nowrap transition cursor-pointer ${
+                uiFont === "large"
+                  ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                  : "hover:bg-[var(--ba-soft)] text-[var(--ba-text)]"
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>{uiFont === "large" ? "大" : "A+"}</span>
+            </button>
+            <button
+              onClick={() => setUiTheme((t) => (t === "light" ? "dark" : "light"))}
+              title={uiTheme === "dark" ? "切换回护眼柔光浅蓝" : "切换到深空护眼暗色模式"}
+              className="h-full px-2 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] transition cursor-pointer inline-flex items-center"
+            >
+              {uiTheme === "dark" ? (
+                <Sun className="w-3.5 h-3.5 text-[var(--ba-yellow-text)]" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
+              )}
+            </button>
           </div>
 
-          {/* Unified Clean Secondary Studio Tools (White + Sky Blue Border + Bright Blue Icons) */}
+          {/* Primary Studio Tools (Strict Single-Line whitespace-nowrap) */}
           <button
             onClick={() => setShowWorkflowLobby(true)}
             title="6 大视频工作流大厅"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
+            className="h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer"
           >
-            <Clapperboard className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
-            <span className="hidden sm:inline">工作流</span>
+            <Clapperboard className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+            <span className="hidden md:inline">工作流</span>
           </button>
 
           {project && (
             <button
               onClick={() => setShowTemplateLibrary(true)}
-              title="视频模板库（中文精选 + 官方 450+ GitHub 开源库 + 我的模板）"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
+              title="视频模板库（中文精选 + 官方 456 开源库 + 我的模板）"
+              className="h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer"
             >
-              <LayoutGrid className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
-              <span className="hidden sm:inline">模板库</span>
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+              <span className="hidden md:inline">模板库</span>
             </button>
           )}
 
           <button
             onClick={() => setShowSkillLibrary(true)}
             title="SQLite Skill 数据库知识库"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
+            className="h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer"
           >
-            <BookOpen className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
+            <BookOpen className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
             <span className="hidden lg:inline">Skill 库</span>
           </button>
 
-          <button
-            onClick={() => setShowSettingsModal(true)}
-            title="设置中心（API 密钥与大模型）"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-medium transition cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
-            <span className="hidden md:inline">设置</span>
-          </button>
-
-          <button
-            onClick={() => setShowConnectModal(true)}
-            title="接入外部 Agent MCP"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-medium transition cursor-pointer"
-          >
-            <Terminal className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
-            <span className="hidden lg:inline">MCP</span>
-          </button>
-
-          {project && (
+          {/* Settings + MCP + Share compact group */}
+          <div className="inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden shrink-0">
             <button
-              onClick={() => setShowShareModal(true)}
-              title="生成免登录客户审片分享链接"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-sm font-semibold transition cursor-pointer"
+              onClick={() => setShowSettingsModal(true)}
+              title="设置中心（API 密钥 / 局域网加速通道）"
+              className="h-full px-2.5 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-medium inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
-              <span className="hidden md:inline">分享审片</span>
+              <Settings className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+              <span className="hidden 2xl:inline">设置</span>
             </button>
-          )}
+            <button
+              onClick={() => setShowConnectModal(true)}
+              title="接入外部 Agent MCP"
+              className="h-full px-2.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-medium inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+              <span className="hidden 2xl:inline">MCP</span>
+            </button>
+            {project && (
+              <button
+                onClick={() => setShowShareModal(true)}
+                title="生成免登录客户审片分享链接"
+                className="h-full px-2.5 border-l border-[var(--ba-border)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-medium inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+                <span className="hidden xl:inline">分享</span>
+              </button>
+            )}
+          </div>
 
           {/* MomoTalk Peach-Pink Accent: AI Copilot & Handoff Board */}
           <button
             onClick={() => setShowAiDirector((v) => !v)}
             title="展开 / 收起右侧 MomoTalk 风格 AI 现场副导与外部 Agent 交接任务板"
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-sm font-semibold transition cursor-pointer relative ${
+            className={`h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[0.8125rem] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer relative ${
               showAiDirector
                 ? "border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] text-[var(--ba-text)] shadow-xs"
-                : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-pink-bg)] hover:border-[var(--ba-pink-border)] text-[var(--ba-text)]"
+                : "border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-pink-bg)] hover:border-[var(--ba-pink-border)] text-[var(--ba-text)]"
             }`}
           >
-            <Bot className="w-3.5 h-3.5 text-[var(--ba-pink-text)]" />
+            <Bot className="w-3.5 h-3.5 text-[var(--ba-pink-text)] shrink-0" />
             <span className="hidden sm:inline">AI 副导</span>
             {pendingHandoffCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-[var(--ba-pink-solid)] text-white text-xs font-extrabold leading-tight">
@@ -816,9 +802,9 @@ const DirectorConsoleApp: React.FC = () => {
           {/* THE Single Saturated Primary Blue CTA (#128AFA) */}
           <button
             onClick={() => setShowExportModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-sm font-bold shadow-sm transition cursor-pointer"
+            className="h-8.5 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-[0.8125rem] font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer"
           >
-            <Film className="w-3.5 h-3.5" />
+            <Film className="w-3.5 h-3.5 shrink-0" />
             导出 MP4
           </button>
         </div>
