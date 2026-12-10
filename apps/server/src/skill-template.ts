@@ -59,7 +59,7 @@ ${workflowsTable}
 - **Independent FFmpeg Audio & Beat Sync (Guardrail #2)**: \`audio_upsert\`, \`audio_delete\`, \`audio_extract_beats\`, \`audio_trim_silences\` (smart dead-air removal with 0.18s breathing margin)
 - **Projects & Subtitles**: \`project_list\`, \`project_create\`, \`project_get\`, \`project_update_meta\`, \`captions_set\`, \`markers_set\`
 - **History**: \`history_list\`, \`history_undo\`, \`history_redo\`
-- **Assets**: \`asset_list\`, \`asset_import_url\`
+- **Assets**: \`asset_list\`, \`asset_import_url\`, \`asset_upload_local_file\` (when connected via local \`@studio/mcp-stdio\` bridge — streams local disk files directly via \`multipart/form-data\` or 10MB chunks with zero LLM context overhead)
 - **TTS & Captions**: \`tts_synthesize\` (Edge-TTS free default / BreezeBlue Breeze TTS 2 / Fish Audio / OpenAI TTS + word-level captions + auto FFmpeg voice track), \`caption_transcribe_asset\` (Whisper word timestamps)
 - **Web Capture & Stock**: \`capture_webpage\` (2x Chromium screenshot + exact CSS selector % bounding boxes), \`stock_search_media\` (Pexels / Pixabay), \`sfx_search\` (Freesound)
 - **AI Generation**: \`ai_generate_image\` (Gemini / OpenAI Image), \`ai_generate_video\` (Veo / Kling / Seedance async + Webhook), \`ai_media_task_status\`

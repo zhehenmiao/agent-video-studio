@@ -87,6 +87,10 @@ export const ConnectAgentModal: React.FC<{
             <pre className="p-3.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] font-mono text-[0.8125rem] text-[var(--ba-text)] overflow-x-auto leading-relaxed">
               {mcpConfigJson}
             </pre>
+            <div className="p-2.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-soft)]/70 text-xs text-[var(--ba-muted)] leading-relaxed">
+              <strong className="text-[var(--ba-text)]">需要本机素材零上下文直传（<code className="font-mono">asset_upload_local_file</code>）？</strong>
+              用仓库自带的本地桥接 <code className="font-mono text-[var(--ba-blue-text)]">node packages/mcp-stdio/dist/index.js</code> 接入 MCP（或加 <code className="font-mono">--local-only</code> 单独挂载），本地进程直接读盘走 <code className="font-mono">multipart/form-data</code> / 10MB 分片上传，大文件完全不经过大模型上下文。
+            </div>
           </div>
 
           <div className="space-y-2">
