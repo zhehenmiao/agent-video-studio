@@ -615,6 +615,8 @@ window.__timelines["main"] = tl;`,
           "emissiveIntensity": 0.22,
           "metalness": 0.55,
           "roughness": 0.22,
+          "hideWhenNonEmpty": "{{modelAsset}}",
+          "hideWhenLoaded": "custom-glb-slot",
           "animation": [
             { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" },
             { "type": "float", "amplitude": 0.14, "speed": 1.8 }
@@ -630,6 +632,8 @@ window.__timelines["main"] = tl;`,
           "color": "#EAF6FF",
           "metalness": 0.85,
           "roughness": 0.15,
+          "hideWhenNonEmpty": "{{modelAsset}}",
+          "hideWhenLoaded": "custom-glb-slot",
           "animation": { "type": "spin", "axis": "z", "speed": 1.3 }
         },
         {
@@ -637,11 +641,11 @@ window.__timelines["main"] = tl;`,
           "type": "gltf",
           "src": "{{modelAsset}}",
           "autoFit": true,
-          "fitSize": 2.2,
-          "position": [0, 0.18, 0],
+          "fitSize": 2.45,
+          "fitAlign": "ground",
+          "position": [0, -1.12, 0],
           "animation": [
-            { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" },
-            { "type": "float", "amplitude": 0.1, "speed": 1.6 }
+            { "type": "spin", "axis": "y", "speed": "{{spinSpeed}}" }
           ]
         }
       ]

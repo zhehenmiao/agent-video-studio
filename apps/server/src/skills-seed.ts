@@ -608,7 +608,8 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
 - **确定性 3D 粒子星空 (\`particles\`)**：\`count\`（上限建议 ≤12000）、\`spread\`、\`shape\`（\`sphere / box / ring\`）、\`color\`、\`color2\`、\`seed\`。
 - **外部 glTF/GLB 模型 (\`gltf\`)**：
   - 必须先用 \`asset_import_url\` 或网页上传导入 \`.glb/.gltf\`，再用 \`"src": "asset://<assetId>"\` 引用，**严禁写死外网 URL**。
-  - 默认 \`"autoFit": true\` 会自动居中并归一化缩放到 \`fitSize\`（默认 \`2.2\`），避免原始模型过大飞出镜头或小到看不见。若 GLB 自带骨骼动画，系统自动按 \`localT\` 确定性驱动。
+  - 默认 \`"autoFit": true\` 会自动按包围盒归一化缩放到 \`fitSize\`（默认 \`2.2\`）并居中，设置 \`"fitAlign": "ground"\` 时会自动把模型底部精确落到 \`position[1]\`（如底座顶面）；若 GLB 自带骨骼动画，系统会先按 \`t=0\` 姿态算包围盒再按 \`localT\` 确定性驱动。
+  - 若模板里有默认占位几何体（如产品展示球体），给占位对象加 \`"hideWhenNonEmpty": "{{modelAsset}}"\` 和 \`"hideWhenLoaded": "<gltf对象id>"\`，传入 GLB 时会自动隐藏占位体，绝不遮挡模型。
 
 ### 4. 动画、变量与 2D 透明合成
 - **声明式循环动画 (\`animation\`)**：支持单对象或数组，\`spin\`（自转）、\`float\`（上下漂浮）、\`orbit\`（公转）、\`pulse\`（呼吸缩放）；也可配 \`keyframes: [{ t, position, rotationDeg, scale, ease }]\`。

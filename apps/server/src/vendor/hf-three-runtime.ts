@@ -105,7 +105,11 @@ interface SceneObjectSpec {
   src?: string;
   autoFit?: boolean;
   fitSize?: number | string;
+  fitAlign?: "center" | "ground" | "bottom";
   overrideColor?: string;
+  // Conditional visibility (e.g. hide placeholder geometry when custom GLB model is provided/loaded)
+  hideWhenNonEmpty?: string;
+  hideWhenLoaded?: string;
   // Motion
   animation?: LoopAnimationSpec | LoopAnimationSpec[];
   keyframes?: ObjectKeyframe[];
@@ -767,15 +771,32 @@ class HyperframesThreeController {
     const managedObjects: ManagedObject[] = [];
     const loadPromises: Promise<void>[] = [];
     const errors: string[] = [];
+    const hideTargetsBySourceId = new Map<string, THREE.Object3D[]>();
 
     for (const objSpec of spec.objects ?? []) {
       const holder = new THREE.Group();
+      if (objSpec.id) holder.name = objSpec.id;
       const basePos = vec3(objSpec.position, [0, 0, 0]);
       const baseRot = eulerFromSpec(objSpec.rotation, objSpec.rotationDeg);
       const baseScale = scaleVec3(objSpec.scale);
       holder.position.copy(basePos);
       holder.rotation.copy(baseRot);
       holder.scale.copy(baseScale);
+
+      // Instant conditional hide when a template variable (e.g. "{{modelAsset}}") is non-empty
+      if (typeof objSpec.hideWhenNonEmpty === "string") {
+        const condVal = objSpec.hideWhenNonEmpty.trim();
+        if (condVal.length > 0 && !condVal.includes("{{")) {
+          holder.visible = false;
+        }
+      }
+      if (typeof objSpec.hideWhenLoaded === "string" && objSpec.hideWhenLoaded.trim()) {
+        const key = objSpec.hideWhenLoaded.trim();
+        const arr = hideTargetsBySourceId.get(key) ?? [];
+        arr.push(holder);
+        hideTargetsBySourceId.set(key, arr);
+      }
+
       scene.add(holder);
 
       const animList = Array.isArray(objSpec.animation)
@@ -815,8 +836,26 @@ class HyperframesThreeController {
                 });
               }
 
+              if (gltf.animations && gltf.animations.length > 0) {
+                const mixer = new THREE.AnimationMixer(model);
+                const clip = gltf.animations[0];
+                const action = mixer.clipAction(clip);
+                action.play();
+                // Evaluate frame 0 before measuring bounds so rigged/skinned models get posed Box3
+                mixer.setTime(0);
+                managed.mixer = mixer;
+                managed.clipDuration = Math.max(0.1, clip.duration || 1);
+              }
+
               if (objSpec.autoFit !== false) {
                 model.updateMatrixWorld(true);
+                model.traverse((child) => {
+                  const sm = child as THREE.SkinnedMesh;
+                  if (sm.isSkinnedMesh && sm.skeleton) {
+                    sm.skeleton.update();
+                    sm.computeBoundingBox();
+                  }
+                });
                 const box = new THREE.Box3().setFromObject(model);
                 if (!box.isEmpty()) {
                   const size = new THREE.Vector3();
@@ -826,9 +865,20 @@ class HyperframesThreeController {
                   const maxDim = Math.max(size.x, size.y, size.z, 0.0001);
                   const targetSize = num(objSpec.fitSize, 2.2);
                   const normScale = targetSize / maxDim;
+                  const alignGround =
+                    objSpec.fitAlign === "ground" || objSpec.fitAlign === "bottom";
+
+                  // Wrap inside inner -> wrapper so root transforms/scales on gltf.scene never skew centering or grounding
+                  const inner = new THREE.Group();
+                  inner.add(model);
+                  inner.position.set(
+                    -center.x,
+                    alignGround ? -box.min.y : -center.y,
+                    -center.z,
+                  );
+
                   const wrapper = new THREE.Group();
-                  model.position.sub(center);
-                  wrapper.add(model);
+                  wrapper.add(inner);
                   wrapper.scale.setScalar(normScale);
                   holder.add(wrapper);
                 } else {
@@ -838,14 +888,14 @@ class HyperframesThreeController {
                 holder.add(model);
               }
 
-              if (gltf.animations && gltf.animations.length > 0) {
-                const mixer = new THREE.AnimationMixer(model);
-                const clip = gltf.animations[0];
-                const action = mixer.clipAction(clip);
-                action.play();
-                managed.mixer = mixer;
-                managed.clipDuration = Math.max(0.1, clip.duration || 1);
+              // Hide any placeholder objects linked via hideWhenLoaded to this GLB object id
+              if (objSpec.id) {
+                const toHide = hideTargetsBySourceId.get(objSpec.id);
+                if (toHide) {
+                  for (const h of toHide) h.visible = false;
+                }
               }
+
               resolve();
             },
             undefined,
