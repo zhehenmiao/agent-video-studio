@@ -448,11 +448,11 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       ];
       if (hasAudio) ffArgs.push("-i", mixedWav);
       if (isAlpha) {
-        ffArgs.push("-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
+        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
       } else if (videoCodec === "h265") {
-        ffArgs.push("-c:v", "libx265", "-pix_fmt", "yuv420p", "-crf", String(crf), "-tag:v", "hvc1", "-preset", "medium");
+        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx265", "-pix_fmt", "yuv420p", "-crf", String(crf), "-tag:v", "hvc1", "-preset", "medium");
       } else {
-        ffArgs.push("-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "medium", "-movflags", "+faststart");
+        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "medium", "-movflags", "+faststart");
       }
       if (hasAudio) ffArgs.push("-c:a", isAlpha ? "libopus" : "aac", "-b:a", "192k", "-shortest");
       else ffArgs.push("-an");

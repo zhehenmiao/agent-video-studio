@@ -42,11 +42,22 @@ interface HyperframesPlayerProps {
 }
 
 const RES_PRESETS = [
-  { label: "1080p 横屏", width: 1920, height: 1080 },
-  { label: "2K 横屏", width: 2560, height: 1440 },
-  { label: "4K 超清", width: 3840, height: 2160 },
-  { label: "竖屏 9:16", width: 1080, height: 1920 },
+  { label: "16:9 · 1080p 横屏", width: 1920, height: 1080 },
+  { label: "16:9 · 2K 横屏", width: 2560, height: 1440 },
+  { label: "16:9 · 4K 超清", width: 3840, height: 2160 },
+  { label: "9:16 · 1080p 竖屏", width: 1080, height: 1920 },
+  { label: "9:16 · 4K 竖屏", width: 2160, height: 3840 },
+  { label: "3:4 · 小红书竖屏", width: 1080, height: 1440 },
+  { label: "1:1 · 社交方屏", width: 1080, height: 1080 },
+  { label: "4:3 · 经典横屏", width: 1440, height: 1080 },
+  { label: "21:9 · 电影宽屏", width: 2560, height: 1080 },
 ];
+
+function clampEvenDim(v: number, fallback: number): number {
+  const n = Math.round(Number.isFinite(v) ? v : fallback);
+  const clamped = Math.max(320, Math.min(4096, n));
+  return clamped % 2 === 0 ? clamped : clamped - 1;
+}
 
 const THEME_OPTIONS: Array<{ id: ThemeSkinPreset; name: string; swatch: string }> = [
   { id: "default", name: "默认原片", swatch: "#1e293b" },
@@ -133,6 +144,9 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   const [showSafeGrid, setShowSafeGrid] = useState(false);
   const [showLintPopover, setShowLintPopover] = useState(false);
   const [showStylePopover, setShowStylePopover] = useState(false);
+  const [showCustomResPopover, setShowCustomResPopover] = useState(false);
+  const [customW, setCustomW] = useState(project.meta.width || 1920);
+  const [customH, setCustomH] = useState(project.meta.height || 1080);
   const [auditing, setAuditing] = useState(false);
   const [runtimeScriptError, setRuntimeScriptError] = useState<string | null>(null);
   const [showSourceModal, setShowSourceModal] = useState(false);
@@ -227,7 +241,13 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     setIsPlaying(false);
     setPinDraft(null);
     setAnnotateMode(false);
+    setShowCustomResPopover(false);
   }, [project.id]);
+
+  useEffect(() => {
+    setCustomW(project.meta.width || 1920);
+    setCustomH(project.meta.height || 1080);
+  }, [project.meta.width, project.meta.height]);
 
   useEffect(() => {
     const onMsg = (evt: MessageEvent) => {
@@ -902,10 +922,16 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 relative">
             <select
               value={`${project.meta.width}x${project.meta.height}`}
               onChange={(e) => {
+                if (e.target.value === "__custom__") {
+                  setCustomW(project.meta.width);
+                  setCustomH(project.meta.height);
+                  setShowCustomResPopover(true);
+                  return;
+                }
                 const [w, h] = e.target.value.split("x").map(Number);
                 if (w && h) {
                   void onApplyOp(
@@ -914,7 +940,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                   );
                 }
               }}
-              title="快速切换画布分辨率"
+              title="快速切换画布比例与分辨率"
               className="rounded-md px-2 py-1 border text-[11px] font-medium cursor-pointer"
               style={{
                 backgroundColor: "var(--studio-panel-2)",
@@ -930,10 +956,115 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
                 (p) => p.width === project.meta.width && p.height === project.meta.height,
               ) && (
                 <option value={`${project.meta.width}x${project.meta.height}`}>
-                  {project.meta.width}×{project.meta.height}
+                  自定义 {project.meta.width}×{project.meta.height}
                 </option>
               )}
+              <option value="__custom__">＋ 自定义宽×高…</option>
             </select>
+
+            <button
+              onClick={() => {
+                setCustomW(project.meta.width);
+                setCustomH(project.meta.height);
+                setShowCustomResPopover((v) => !v);
+              }}
+              title="手动自定义视频比例与宽高像素"
+              className={`px-1.5 py-1 rounded-md border text-[10px] font-mono cursor-pointer transition ${
+                showCustomResPopover
+                  ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                  : "opacity-70 hover:opacity-100 hover:bg-white/8"
+              }`}
+              style={!showCustomResPopover ? { borderColor: "var(--studio-border)" } : undefined}
+            >
+              自定义
+            </button>
+
+            {showCustomResPopover && (
+              <div
+                className="absolute right-0 bottom-9 z-40 w-64 p-3 rounded-xl border shadow-2xl space-y-2.5 text-[11px]"
+                style={{
+                  backgroundColor: "var(--studio-panel)",
+                  borderColor: "var(--studio-border)",
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">自定义画布尺寸</span>
+                  <button
+                    onClick={() => setShowCustomResPopover(false)}
+                    className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] opacity-60">宽 (px)</span>
+                    <input
+                      type="number"
+                      min={320}
+                      max={4096}
+                      step={2}
+                      value={customW}
+                      onChange={(e) => setCustomW(Number(e.target.value))}
+                      className="w-full rounded-md px-2 py-1 border font-mono text-xs"
+                      style={{
+                        backgroundColor: "var(--studio-bg)",
+                        borderColor: "var(--studio-border)",
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    title="横竖互换"
+                    onClick={() => {
+                      const prevW = customW;
+                      setCustomW(customH);
+                      setCustomH(prevW);
+                    }}
+                    className="mt-4 px-1.5 py-1 rounded border text-[11px] hover:bg-white/10 cursor-pointer"
+                    style={{ borderColor: "var(--studio-border)" }}
+                  >
+                    ⇄
+                  </button>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] opacity-60">高 (px)</span>
+                    <input
+                      type="number"
+                      min={320}
+                      max={4096}
+                      step={2}
+                      value={customH}
+                      onChange={(e) => setCustomH(Number(e.target.value))}
+                      className="w-full rounded-md px-2 py-1 border font-mono text-xs"
+                      style={{
+                        backgroundColor: "var(--studio-bg)",
+                        borderColor: "var(--studio-border)",
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="text-[10px] opacity-55">
+                  范围 320–4096，自动偶数对齐防编码报错
+                </div>
+                <button
+                  onClick={() => {
+                    const w = clampEvenDim(customW, 1920);
+                    const h = clampEvenDim(customH, 1080);
+                    setCustomW(w);
+                    setCustomH(h);
+                    setShowCustomResPopover(false);
+                    void onApplyOp(
+                      { type: "project.updateMeta", meta: { width: w, height: h } },
+                      "ui_resolution_custom",
+                    );
+                    onToast(`已切换画布为 ${w}×${h}`, "info");
+                  }}
+                  className="w-full py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs cursor-pointer"
+                >
+                  应用尺寸
+                </button>
+              </div>
+            )}
 
             <button
               onClick={() => setMutedPreview((m) => !m)}

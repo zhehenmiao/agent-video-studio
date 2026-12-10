@@ -12,7 +12,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import type { RenderJob } from "@studio/schema";
+import type { RenderJob, WorkflowId } from "@studio/schema";
 import { getSavedToken, setSavedToken, type ServerInfo } from "../api";
 
 export const ConnectAgentModal: React.FC<{
@@ -206,6 +206,8 @@ export const ExportAndQaModal: React.FC<{
     { label: "2K 超清", sub: "2560×1440", w: 2560, h: 1440 },
     { label: "4K 母带", sub: "3840×2160", w: 3840, h: 2160 },
     { label: "竖屏 9:16", sub: "1080×1920", w: 1080, h: 1920 },
+    { label: "小红书 3:4", sub: "1080×1440", w: 1080, h: 1440 },
+    { label: "方屏 1:1", sub: "1080×1080", w: 1080, h: 1080 },
   ];
 
   const isRemoteOnly = serverInfo?.renderMode === "remote-only";
@@ -532,28 +534,37 @@ export const NewProjectModal: React.FC<{
   onCreate: (opts: {
     name: string;
     template?: "blank" | "demo";
-    workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
+    workflowId?: WorkflowId;
     width: number;
     height: number;
   }) => void;
   onClose: () => void;
 }> = ({ onCreate, onClose }) => {
   const [name, setName] = useState("新建视频工程");
-  const [workflowId, setWorkflowId] = useState<
-    "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform"
-  >("product-promo");
-  const [aspect, setAspect] = useState<"1080p-16:9" | "4k-16:9" | "1080p-9:16" | "4k-9:16">(
-    "1080p-16:9",
-  );
+  const [workflowId, setWorkflowId] = useState<WorkflowId>("product-promo");
+  const [aspect, setAspect] = useState<
+    "1080p-16:9" | "4k-16:9" | "1080p-9:16" | "3:4" | "1:1" | "custom"
+  >("1080p-16:9");
+  const [customW, setCustomW] = useState(1080);
+  const [customH, setCustomH] = useState(1440);
+
+  const clampEven = (v: number, fb: number) => {
+    const c = Math.max(320, Math.min(4096, Math.round(Number.isFinite(v) ? v : fb)));
+    return c % 2 === 0 ? c : c - 1;
+  };
 
   const dims =
     aspect === "4k-16:9"
       ? { width: 3840, height: 2160 }
-      : aspect === "4k-9:16"
-        ? { width: 2160, height: 3840 }
-        : aspect === "1080p-9:16"
-          ? { width: 1080, height: 1920 }
-          : { width: 1920, height: 1080 };
+      : aspect === "1080p-9:16"
+        ? { width: 1080, height: 1920 }
+        : aspect === "3:4"
+          ? { width: 1080, height: 1440 }
+          : aspect === "1:1"
+            ? { width: 1080, height: 1080 }
+            : aspect === "custom"
+              ? { width: clampEven(customW, 1920), height: clampEven(customH, 1080) }
+              : { width: 1920, height: 1080 };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -597,12 +608,17 @@ export const NewProjectModal: React.FC<{
                   ["talking-head", "口播 / 知识科普"],
                   ["data-story", "数据故事 / 硬核科普"],
                   ["ai-drama", "AI 剧情短片 / 漫剧"],
+                  ["short-viral", "竖屏爆款 / 电商带货"],
+                  ["video-recap", "影视解说 / 混剪二创"],
                   ["freeform", "自由画布（空白）"],
                 ] as const
               ).map(([id, label]) => (
                 <button
                   key={id}
-                  onClick={() => setWorkflowId(id)}
+                  onClick={() => {
+                    setWorkflowId(id);
+                    if (id === "short-viral") setAspect("1080p-9:16");
+                  }}
                   className={`py-2 px-2.5 rounded-lg border font-medium text-left text-[11px] cursor-pointer ${
                     workflowId === id
                       ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
@@ -621,10 +637,12 @@ export const NewProjectModal: React.FC<{
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  ["1080p-16:9", "1080p 横屏 (16:9)"],
-                  ["4k-16:9", "4K 横屏 (3840×2160)"],
-                  ["1080p-9:16", "1080p 竖屏 (9:16)"],
-                  ["4k-9:16", "4K 竖屏 (2160×3840)"],
+                  ["1080p-16:9", "16:9 横屏 (1920×1080)"],
+                  ["4k-16:9", "16:9 4K (3840×2160)"],
+                  ["1080p-9:16", "9:16 竖屏 (1080×1920)"],
+                  ["3:4", "3:4 小红书 (1080×1440)"],
+                  ["1:1", "1:1 方屏 (1080×1080)"],
+                  ["custom", "自定义宽 × 高"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -641,6 +659,39 @@ export const NewProjectModal: React.FC<{
                 </button>
               ))}
             </div>
+            {aspect === "custom" && (
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-1">
+                <input
+                  type="number"
+                  min={320}
+                  max={4096}
+                  step={2}
+                  value={customW}
+                  onChange={(e) => setCustomW(Number(e.target.value))}
+                  placeholder="宽 (px)"
+                  className="rounded-lg px-3 py-1.5 border text-xs font-mono"
+                  style={{
+                    backgroundColor: "var(--studio-bg)",
+                    borderColor: "var(--studio-border)",
+                  }}
+                />
+                <span className="opacity-60">×</span>
+                <input
+                  type="number"
+                  min={320}
+                  max={4096}
+                  step={2}
+                  value={customH}
+                  onChange={(e) => setCustomH(Number(e.target.value))}
+                  placeholder="高 (px)"
+                  className="rounded-lg px-3 py-1.5 border text-xs font-mono"
+                  style={{
+                    backgroundColor: "var(--studio-bg)",
+                    borderColor: "var(--studio-border)",
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

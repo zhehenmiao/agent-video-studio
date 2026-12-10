@@ -33,11 +33,21 @@ interface WorkflowLobbyModalProps {
 }
 
 const RES_PRESETS = [
-  { label: "1080p 横屏 (1920×1080)", width: 1920, height: 1080 },
-  { label: "4K 横屏 (3840×2160)", width: 3840, height: 2160 },
-  { label: "1080p 竖屏 (1080×1920)", width: 1080, height: 1920 },
-  { label: "4K 竖屏 (2160×3840)", width: 2160, height: 3840 },
+  { label: "16:9 横屏 1080p (1920×1080)", width: 1920, height: 1080 },
+  { label: "16:9 横屏 4K (3840×2160)", width: 3840, height: 2160 },
+  { label: "9:16 竖屏 1080p (1080×1920)", width: 1080, height: 1920 },
+  { label: "9:16 竖屏 4K (2160×3840)", width: 2160, height: 3840 },
+  { label: "3:4 小红书竖屏 (1080×1440)", width: 1080, height: 1440 },
+  { label: "1:1 社交方屏 (1080×1080)", width: 1080, height: 1080 },
+  { label: "4:3 经典横屏 (1440×1080)", width: 1440, height: 1080 },
+  { label: "21:9 电影宽屏 (2560×1080)", width: 2560, height: 1080 },
 ];
+
+function clampEvenDim(v: number, fallback: number): number {
+  const n = Math.round(Number.isFinite(v) ? v : fallback);
+  const clamped = Math.max(320, Math.min(4096, n));
+  return clamped % 2 === 0 ? clamped : clamped - 1;
+}
 
 export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
   currentWorkflowId,
@@ -52,7 +62,9 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
   );
   const [projectName, setProjectName] = useState("");
   const [brief, setBrief] = useState("");
-  const [resIndex, setResIndex] = useState(0);
+  const [resIndex, setResIndex] = useState(0); // -1 means custom WxH
+  const [customWidth, setCustomWidth] = useState(1080);
+  const [customHeight, setCustomHeight] = useState(1440);
   const [busy, setBusy] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -70,13 +82,19 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
   const handleCreate = async () => {
     setBusy(true);
     try {
-      const preset = RES_PRESETS[resIndex];
+      const dims =
+        resIndex === -1
+          ? {
+              width: clampEvenDim(customWidth, 1920),
+              height: clampEvenDim(customHeight, 1080),
+            }
+          : RES_PRESETS[resIndex] ?? RES_PRESETS[0];
       await onCreateFromWorkflow({
         workflowId: selected.id,
         name: projectName.trim() || `${selected.shortName} · 新工程`,
         brief: brief.trim(),
-        width: preset.width,
-        height: preset.height,
+        width: dims.width,
+        height: dims.height,
       });
       onClose();
     } finally {
@@ -393,8 +411,42 @@ export const WorkflowLobbyModal: React.FC<WorkflowLobbyModalProps> = ({
                       {r.label}
                     </option>
                   ))}
+                  <option value={-1}>自定义宽 × 高…</option>
                 </select>
               </div>
+              {resIndex === -1 && (
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                  <input
+                    type="number"
+                    min={320}
+                    max={4096}
+                    step={2}
+                    value={customWidth}
+                    onChange={(e) => setCustomWidth(Number(e.target.value))}
+                    placeholder="宽 (px)"
+                    className="rounded-lg px-3 py-1.5 border text-xs font-mono"
+                    style={{
+                      backgroundColor: "var(--studio-bg)",
+                      borderColor: "var(--studio-border)",
+                    }}
+                  />
+                  <span className="text-[11px] opacity-60">×</span>
+                  <input
+                    type="number"
+                    min={320}
+                    max={4096}
+                    step={2}
+                    value={customHeight}
+                    onChange={(e) => setCustomHeight(Number(e.target.value))}
+                    placeholder="高 (px)"
+                    className="rounded-lg px-3 py-1.5 border text-xs font-mono"
+                    style={{
+                      backgroundColor: "var(--studio-bg)",
+                      borderColor: "var(--studio-border)",
+                    }}
+                  />
+                </div>
+              )}
               <input
                 type="text"
                 value={brief}

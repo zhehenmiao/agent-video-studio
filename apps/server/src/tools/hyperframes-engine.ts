@@ -755,9 +755,11 @@ export async function renderHyperframesJob(params: {
     }
 
     if (isAlpha) {
-      ffArgs.push("-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
+      ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
     } else if (videoCodec === "h265") {
       ffArgs.push(
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
         "-c:v",
         "libx265",
         "-pix_fmt",
@@ -771,6 +773,8 @@ export async function renderHyperframesJob(params: {
       );
     } else {
       ffArgs.push(
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
         "-c:v",
         "libx264",
         "-pix_fmt",
