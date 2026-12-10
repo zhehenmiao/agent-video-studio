@@ -106,6 +106,7 @@ export const studioApi = {
       history: HistoryEntry[];
       renderJobs: RenderJob[];
       comments: ReviewCommentItem[];
+      handoffTasks: HandoffTaskItem[];
     }>(`/api/v1/projects/${encodeURIComponent(id)}`),
 
   deleteProject: (id: string) =>
@@ -257,6 +258,84 @@ export const studioApi = {
   revokeShareLink: (projectId: string, token: string) =>
     apiFetch<{ ok: boolean }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/shares/${encodeURIComponent(token)}`,
+      { method: "DELETE" },
+    ),
+
+  // ── Video Templates Library ─────────────────────────────────────────────
+  listTemplates: (params?: { source?: string; category?: string; query?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.source) qs.set("source", params.source);
+    if (params?.category) qs.set("category", params.category);
+    if (params?.query) qs.set("query", params.query);
+    return apiFetch<{ templates: VideoTemplateItem[] }>(
+      `/api/v1/templates${qs.toString() ? `?${qs.toString()}` : ""}`,
+    );
+  },
+
+  syncOfficialTemplates: () =>
+    apiFetch<{ syncedCount: number; source: string; message: string }>(
+      "/api/v1/templates/sync-official",
+      { method: "POST" },
+    ),
+
+  applyTemplate: (projectId: string, slug: string, resizeCanvas = true) =>
+    apiFetch<{ template: VideoTemplateItem; project: TimelineProject; entry: HistoryEntry }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/templates/apply`,
+      { method: "POST", body: JSON.stringify({ slug, resizeCanvas }) },
+    ),
+
+  saveProjectAsTemplate: (
+    projectId: string,
+    body: { title: string; category?: string; description?: string; tags?: string[] },
+  ) =>
+    apiFetch<{ template: VideoTemplateItem }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/templates/save`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  deleteCustomTemplate: (slug: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/templates/${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    }),
+
+  // ── Shared Copilot <-> External MCP Agent Handoff Board ─────────────────
+  listHandoffTasks: (projectId: string) =>
+    apiFetch<{ tasks: HandoffTaskItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/handoff`,
+    ),
+
+  createHandoffTask: (
+    projectId: string,
+    body: {
+      title: string;
+      instruction: string;
+      priority?: "high" | "normal" | "low";
+      createdBy?: "copilot" | "human" | "client-review";
+      timeSec?: number | null;
+      xPercent?: number | null;
+      yPercent?: number | null;
+      templateSlug?: string | null;
+      assetIds?: string[];
+    },
+  ) =>
+    apiFetch<{ task: HandoffTaskItem; tasks: HandoffTaskItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/handoff`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  updateHandoffTask: (
+    projectId: string,
+    taskId: string,
+    patch: { status?: "open" | "in_progress" | "done"; resolutionNote?: string | null },
+  ) =>
+    apiFetch<{ task: HandoffTaskItem; tasks: HandoffTaskItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/handoff/${encodeURIComponent(taskId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+
+  deleteHandoffTask: (projectId: string, taskId: string) =>
+    apiFetch<{ ok: boolean; tasks: HandoffTaskItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/handoff/${encodeURIComponent(taskId)}`,
       { method: "DELETE" },
     ),
 
@@ -915,12 +994,49 @@ export interface PublicSharePayload {
   comments: ReviewCommentItem[];
 }
 
+export interface VideoTemplateItem {
+  slug: string;
+  title: string;
+  source: "builtin-cn" | "hyperframes-registry" | "custom";
+  category: string;
+  aspectRatio: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  tags: string[];
+  description: string;
+  variables?: Array<{ key: string; label: string; type: string; value: string }>;
+  registryType: "block" | "component" | "example" | null;
+  cachedAt: string | null;
+  sourceUrl: string | null;
+}
+
+export interface HandoffTaskItem {
+  id: string;
+  projectId: string;
+  title: string;
+  instruction: string;
+  priority: "high" | "normal" | "low";
+  status: "open" | "in_progress" | "done";
+  createdBy: "copilot" | "human" | "client-review";
+  claimedBy: string | null;
+  timeSec: number | null;
+  xPercent: number | null;
+  yPercent: number | null;
+  templateSlug: string | null;
+  assetIds: string[];
+  resolutionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export function createStudioWebSocket(
   projectId: string,
   handlers: {
     onProject: (project: TimelineProject, entry?: HistoryEntry) => void;
     onRenderJob: (job: RenderJob) => void;
     onComment?: (comment: ReviewCommentItem) => void;
+    onHandoff?: (tasks: HandoffTaskItem[]) => void;
     onStatusChange: (connected: boolean) => void;
   },
 ): () => void {
@@ -955,6 +1071,8 @@ export function createStudioWebSocket(
           handlers.onRenderJob(msg.job);
         } else if (msg.type === "comment.added" && msg.comment) {
           handlers.onComment?.(msg.comment);
+        } else if (msg.type === "handoff.updated" && Array.isArray(msg.tasks)) {
+          handlers.onHandoff?.(msg.tasks);
         }
       } catch {
         // ignore non-json

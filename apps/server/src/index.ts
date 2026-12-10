@@ -55,6 +55,11 @@ import {
 } from "./tools/hyperframes-engine.js";
 import { extractAudioBeats, trimAssetSilences } from "./tools/ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./tools/reference-video.js";
+import {
+  ensureTemplateCached,
+  syncOfficialHyperframesRegistry,
+} from "./tools/hyperframes-registry.js";
+import type { TemplateCategory, TemplateSource } from "./templates-seed.js";
 
 function inferAssetKind(mimeType: string, filename: string): MediaAsset["kind"] {
   const lower = `${mimeType} ${filename}`.toLowerCase();
@@ -540,7 +545,195 @@ async function main() {
       history: store.listHistory(id, 40),
       renderJobs: store.listRenderJobs(id, 15),
       comments: store.listReviewComments(id),
+      handoffTasks: store.listHandoffTasks(id),
     };
+  });
+
+  // ── Video Templates Library API (Chinese Curated + 450+ GitHub Official Registry + Custom) ──
+  app.get("/api/v1/templates", async (request) => {
+    const q = request.query as {
+      source?: TemplateSource | "all";
+      category?: TemplateCategory | "all";
+      query?: string;
+    };
+    const templates = store.listVideoTemplates({
+      source: q.source || "all",
+      category: q.category || "all",
+      query: q.query,
+      includeCode: false,
+    });
+    return { templates };
+  });
+
+  app.post("/api/v1/templates/sync-official", async () => {
+    return syncOfficialHyperframesRegistry(store);
+  });
+
+  app.get("/api/v1/templates/:slug", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    try {
+      const template = await ensureTemplateCached(store, slug);
+      return { template };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/v1/templates/:slug", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    const deleted = store.deleteCustomVideoTemplate(slug);
+    if (!deleted) return reply.code(404).send({ error: "仅可删除你自定义保存的模板" });
+    return { ok: true };
+  });
+
+  app.post("/api/v1/projects/:id/templates/apply", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as { slug?: string; resizeCanvas?: boolean };
+    if (!body.slug?.trim()) return reply.code(400).send({ error: "缺少模板 slug" });
+    try {
+      const tpl = await ensureTemplateCached(store, body.slug.trim());
+      const ops: Array<import("@studio/schema").TimelineOperation> = [];
+      if (body.resizeCanvas !== false) {
+        const fps = project.meta.fps || 30;
+        ops.push({
+          type: "project.updateMeta",
+          meta: {
+            width: tpl.width,
+            height: tpl.height,
+            durationInFrames: Math.max(30, Math.round(tpl.durationSec * fps)),
+          },
+        });
+      }
+      ops.push({
+        type: "composition.set",
+        compositionId: "main",
+        html: tpl.html,
+        css: tpl.css,
+        script: tpl.script,
+        variables: tpl.variables,
+        themePreset: tpl.themePreset,
+        captionStyle: tpl.captionStyle,
+        lastLint: lintHyperframesComposition({
+          html: tpl.html,
+          css: tpl.css,
+          script: tpl.script,
+        }),
+      });
+      const applied = store.applyOperation(id, { type: "batch", operations: ops }, "human", "template_apply");
+      hub.broadcastProject(applied.project, applied.entry);
+      return { template: tpl, project: applied.project, entry: applied.entry };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/templates/save", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      title?: string;
+      category?: TemplateCategory;
+      description?: string;
+      tags?: string[];
+    };
+    const comp =
+      project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+    const w = project.meta.width || 1920;
+    const h = project.meta.height || 1080;
+    const durationSec = Number(
+      (project.meta.durationInFrames / Math.max(1, project.meta.fps || 30)).toFixed(1),
+    );
+    const saved = store.saveCustomVideoTemplate({
+      title: body.title?.trim() || `${project.name} 模板`,
+      category: body.category || "custom",
+      aspectRatio: w === h ? "1:1" : Math.abs(w / h - 16 / 9) < 0.08 ? "16:9" : Math.abs(w / h - 9 / 16) < 0.08 ? "9:16" : Math.abs(w / h - 3 / 4) < 0.06 ? "3:4" : `${w}:${h}`,
+      width: w,
+      height: h,
+      durationSec,
+      tags: body.tags ?? ["我的模板"],
+      description: body.description || project.description || "",
+      html: comp.html,
+      css: comp.css,
+      script: comp.script,
+      variables: comp.variables ?? [],
+      themePreset: comp.themePreset ?? "default",
+      captionStyle: comp.captionStyle ?? "glass-pill",
+    });
+    return reply.code(201).send({ template: saved });
+  });
+
+  // ── Shared Copilot <-> External Agent Handoff Board API ─────────────────
+  app.get("/api/v1/projects/:id/handoff", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    return { tasks: store.listHandoffTasks(id) };
+  });
+
+  app.post("/api/v1/projects/:id/handoff", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      title?: string;
+      instruction?: string;
+      priority?: "high" | "normal" | "low";
+      createdBy?: "copilot" | "human" | "client-review";
+      timeSec?: number | null;
+      xPercent?: number | null;
+      yPercent?: number | null;
+      templateSlug?: string | null;
+      assetIds?: string[];
+    };
+    if (!body.title?.trim() && !body.instruction?.trim()) {
+      return reply.code(400).send({ error: "请填写任务标题或修改要求" });
+    }
+    if (body.templateSlug?.trim()) {
+      try {
+        await ensureTemplateCached(store, body.templateSlug.trim());
+      } catch {
+        // non-fatal if offline
+      }
+    }
+    const task = store.createHandoffTask({
+      projectId: id,
+      title: body.title?.trim() || body.instruction!.trim().slice(0, 32),
+      instruction: body.instruction?.trim() || body.title!.trim(),
+      priority: body.priority || "normal",
+      createdBy: body.createdBy || "human",
+      timeSec: typeof body.timeSec === "number" ? body.timeSec : null,
+      xPercent: typeof body.xPercent === "number" ? body.xPercent : null,
+      yPercent: typeof body.yPercent === "number" ? body.yPercent : null,
+      templateSlug: body.templateSlug?.trim() || null,
+      assetIds: Array.isArray(body.assetIds) ? body.assetIds : [],
+    });
+    const tasks = store.listHandoffTasks(id);
+    hub.broadcastHandoff(id, tasks);
+    return reply.code(201).send({ task, tasks });
+  });
+
+  app.patch("/api/v1/projects/:id/handoff/:taskId", async (request, reply) => {
+    const { id, taskId } = request.params as { id: string; taskId: string };
+    const body = (request.body ?? {}) as {
+      status?: "open" | "in_progress" | "done";
+      resolutionNote?: string | null;
+      priority?: "high" | "normal" | "low";
+    };
+    const updated = store.updateHandoffTask(id, taskId, body);
+    if (!updated) return reply.code(404).send({ error: "任务不存在" });
+    const tasks = store.listHandoffTasks(id);
+    hub.broadcastHandoff(id, tasks);
+    return { task: updated, tasks };
+  });
+
+  app.delete("/api/v1/projects/:id/handoff/:taskId", async (request, reply) => {
+    const { id, taskId } = request.params as { id: string; taskId: string };
+    const deleted = store.deleteHandoffTask(id, taskId);
+    if (!deleted) return reply.code(404).send({ error: "任务不存在" });
+    const tasks = store.listHandoffTasks(id);
+    hub.broadcastHandoff(id, tasks);
+    return { ok: true, tasks };
   });
 
   // ── HyperFrames Live Preview, Composition Guardrail Lint & Audio Routes ─

@@ -21,6 +21,13 @@ import {
   type SkillModuleRecord,
   type SkillModuleTier,
 } from "./skills-seed.js";
+import {
+  BUILTIN_CN_TEMPLATES,
+  type TemplateCategory,
+  type TemplateSource,
+  type VideoTemplateRecord,
+} from "./templates-seed.js";
+import { OFFICIAL_REGISTRY_FALLBACK_ITEMS } from "./tools/hyperframes-registry.js";
 
 export class StudioStore {
   private readonly db: DatabaseSync;
@@ -161,9 +168,130 @@ export class StudioStore {
 
       CREATE INDEX IF NOT EXISTS idx_review_comments_project
         ON review_comments(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS video_templates (
+        slug TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        source TEXT NOT NULL,
+        category TEXT NOT NULL,
+        aspect_ratio TEXT NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        duration_sec REAL NOT NULL,
+        tags_json TEXT NOT NULL,
+        description TEXT NOT NULL,
+        html TEXT NOT NULL,
+        css TEXT NOT NULL,
+        script TEXT NOT NULL,
+        variables_json TEXT NOT NULL,
+        theme_preset TEXT NOT NULL,
+        caption_style TEXT NOT NULL,
+        registry_type TEXT,
+        cached_at TEXT,
+        source_url TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS handoff_tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        instruction TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'normal',
+        status TEXT NOT NULL DEFAULT 'open',
+        created_by TEXT NOT NULL DEFAULT 'copilot',
+        claimed_by TEXT,
+        time_sec REAL,
+        x_percent REAL,
+        y_percent REAL,
+        template_slug TEXT,
+        asset_ids_json TEXT NOT NULL DEFAULT '[]',
+        resolution_note TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_handoff_tasks_project
+        ON handoff_tasks(project_id, status, created_at DESC);
     `);
     this.seedBuiltinSkillsIfMissing();
     this.autoUpgradeSkillsForV2();
+    this.seedBuiltinTemplatesIfMissing();
+  }
+
+  private seedBuiltinTemplatesIfMissing() {
+    const now = new Date().toISOString();
+    for (const tpl of BUILTIN_CN_TEMPLATES) {
+      this.db
+        .prepare(
+          `INSERT INTO video_templates
+           (slug, title, source, category, aspect_ratio, width, height, duration_sec, tags_json, description,
+            html, css, script, variables_json, theme_preset, caption_style, registry_type, cached_at, source_url, created_at, updated_at)
+           VALUES (?, ?, 'builtin-cn', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)
+           ON CONFLICT(slug) DO UPDATE SET
+             title = excluded.title,
+             category = excluded.category,
+             aspect_ratio = excluded.aspect_ratio,
+             width = excluded.width,
+             height = excluded.height,
+             duration_sec = excluded.duration_sec,
+             tags_json = excluded.tags_json,
+             description = excluded.description,
+             html = excluded.html,
+             css = excluded.css,
+             script = excluded.script,
+             variables_json = excluded.variables_json,
+             theme_preset = excluded.theme_preset,
+             caption_style = excluded.caption_style,
+             cached_at = excluded.cached_at,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          tpl.slug,
+          tpl.title,
+          tpl.category,
+          tpl.aspectRatio,
+          tpl.width,
+          tpl.height,
+          tpl.durationSec,
+          JSON.stringify(tpl.tags),
+          tpl.description,
+          tpl.html,
+          tpl.css,
+          tpl.script,
+          JSON.stringify(tpl.variables),
+          tpl.themePreset,
+          tpl.captionStyle,
+          now,
+          now,
+          now,
+        );
+    }
+
+    // Seed starter official HyperFrames registry index items if none exist yet
+    const regCountRow = this.db
+      .prepare("SELECT COUNT(*) as cnt FROM video_templates WHERE source = 'hyperframes-registry'")
+      .get() as { cnt: number };
+    if ((regCountRow?.cnt ?? 0) === 0) {
+      for (const item of OFFICIAL_REGISTRY_FALLBACK_ITEMS) {
+        const typeDir = item.registryType === "component" ? "components" : "blocks";
+        this.upsertRegistryIndexItem({
+          slug: `hf-${item.name}`,
+          title: item.title,
+          category: item.category,
+          aspectRatio: item.width === item.height ? "1:1" : item.width > item.height ? "16:9" : "9:16",
+          width: item.width,
+          height: item.height,
+          durationSec: item.durationSec,
+          tags: item.tags,
+          description: item.description,
+          registryType: item.registryType,
+          sourceUrl: `https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry/${typeDir}/${item.name}/registry-item.json`,
+        });
+      }
+    }
   }
 
   private autoUpgradeSkillsForV2() {
@@ -1201,6 +1329,396 @@ export class StudioStore {
       .run(projectId, commentId);
     return Number(res.changes ?? 0) > 0;
   }
+
+  // ── Video Templates Library (Chinese Curated + 450+ Official GitHub Registry + Custom) ──
+
+  private mapTemplateRow(r: Record<string, unknown>): VideoTemplateRecord {
+    return {
+      slug: String(r.slug),
+      title: String(r.title),
+      source: String(r.source) as TemplateSource,
+      category: String(r.category) as TemplateCategory,
+      aspectRatio: String(r.aspect_ratio),
+      width: Number(r.width),
+      height: Number(r.height),
+      durationSec: Number(r.duration_sec),
+      tags: JSON.parse(String(r.tags_json || "[]")) as string[],
+      description: String(r.description || ""),
+      html: String(r.html || ""),
+      css: String(r.css || ""),
+      script: String(r.script || ""),
+      variables: JSON.parse(String(r.variables_json || "[]")),
+      themePreset: String(r.theme_preset || "default") as VideoTemplateRecord["themePreset"],
+      captionStyle: String(r.caption_style || "glass-pill") as VideoTemplateRecord["captionStyle"],
+      registryType: r.registry_type ? (String(r.registry_type) as VideoTemplateRecord["registryType"]) : null,
+      cachedAt: r.cached_at ? String(r.cached_at) : null,
+      sourceUrl: r.source_url ? String(r.source_url) : null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  listVideoTemplates(filter?: {
+    source?: TemplateSource | "all";
+    category?: TemplateCategory | "all";
+    query?: string;
+    includeCode?: boolean;
+  }): VideoTemplateRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM video_templates ORDER BY CASE source WHEN 'custom' THEN 0 WHEN 'builtin-cn' THEN 1 ELSE 2 END, CASE WHEN cached_at IS NOT NULL THEN 0 ELSE 1 END, updated_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    let items = rows.map((r) => this.mapTemplateRow(r));
+    if (filter?.source && filter.source !== "all") {
+      items = items.filter((t) => t.source === filter.source);
+    }
+    if (filter?.category && filter.category !== "all") {
+      items = items.filter((t) => t.category === filter.category);
+    }
+    if (filter?.query?.trim()) {
+      const q = filter.query.trim().toLowerCase();
+      items = items.filter(
+        (t) =>
+          t.slug.toLowerCase().includes(q) ||
+          t.title.toLowerCase().includes(q) ||
+          t.description.toLowerCase().includes(q) ||
+          t.aspectRatio.toLowerCase().includes(q) ||
+          t.tags.some((tag) => tag.toLowerCase().includes(q)),
+      );
+    }
+    if (filter?.includeCode === false) {
+      return items.map((t) => ({ ...t, html: "", css: "", script: "" }));
+    }
+    return items;
+  }
+
+  getVideoTemplate(slug: string): VideoTemplateRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM video_templates WHERE slug = ?")
+      .get(slug) as Record<string, unknown> | undefined;
+    return row ? this.mapTemplateRow(row) : null;
+  }
+
+  upsertRegistryIndexItem(input: {
+    slug: string;
+    title: string;
+    category: TemplateCategory;
+    aspectRatio: string;
+    width: number;
+    height: number;
+    durationSec: number;
+    tags: string[];
+    description: string;
+    registryType: "block" | "component" | "example";
+    sourceUrl: string;
+  }) {
+    const now = new Date().toISOString();
+    // Preserve already-cached html/css/script/cached_at when refreshing index metadata!
+    this.db
+      .prepare(
+        `INSERT INTO video_templates
+         (slug, title, source, category, aspect_ratio, width, height, duration_sec, tags_json, description,
+          html, css, script, variables_json, theme_preset, caption_style, registry_type, cached_at, source_url, created_at, updated_at)
+         VALUES (?, ?, 'hyperframes-registry', ?, ?, ?, ?, ?, ?, ?, '', '', '', '[]', 'default', 'glass-pill', ?, NULL, ?, ?, ?)
+         ON CONFLICT(slug) DO UPDATE SET
+           title = excluded.title,
+           category = excluded.category,
+           aspect_ratio = excluded.aspect_ratio,
+           width = excluded.width,
+           height = excluded.height,
+           duration_sec = excluded.duration_sec,
+           tags_json = excluded.tags_json,
+           description = excluded.description,
+           registry_type = excluded.registry_type,
+           source_url = excluded.source_url,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.slug,
+        input.title,
+        input.category,
+        input.aspectRatio,
+        input.width,
+        input.height,
+        input.durationSec,
+        JSON.stringify(input.tags),
+        input.description,
+        input.registryType,
+        input.sourceUrl,
+        now,
+        now,
+      );
+  }
+
+  cacheRegistryTemplateSource(
+    slug: string,
+    payload: {
+      title: string;
+      description: string;
+      tags: string[];
+      width: number;
+      height: number;
+      aspectRatio: string;
+      durationSec: number;
+      html: string;
+      css: string;
+      script: string;
+    },
+  ): VideoTemplateRecord {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE video_templates
+         SET title = ?, description = ?, tags_json = ?, width = ?, height = ?, aspect_ratio = ?,
+             duration_sec = ?, html = ?, css = ?, script = ?, cached_at = ?, updated_at = ?
+         WHERE slug = ?`,
+      )
+      .run(
+        payload.title,
+        payload.description,
+        JSON.stringify(payload.tags),
+        payload.width,
+        payload.height,
+        payload.aspectRatio,
+        payload.durationSec,
+        payload.html,
+        payload.css,
+        payload.script,
+        now,
+        now,
+        slug,
+      );
+    return this.getVideoTemplate(slug)!;
+  }
+
+  saveCustomVideoTemplate(input: {
+    slug?: string;
+    title: string;
+    category: TemplateCategory;
+    aspectRatio: string;
+    width: number;
+    height: number;
+    durationSec: number;
+    tags?: string[];
+    description?: string;
+    html: string;
+    css: string;
+    script: string;
+    variables?: VideoTemplateRecord["variables"];
+    themePreset?: VideoTemplateRecord["themePreset"];
+    captionStyle?: VideoTemplateRecord["captionStyle"];
+  }): VideoTemplateRecord {
+    const now = new Date().toISOString();
+    const baseSlug = (input.slug || `my-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    const slug = baseSlug || `my-${Date.now().toString(36)}`;
+    this.db
+      .prepare(
+        `INSERT INTO video_templates
+         (slug, title, source, category, aspect_ratio, width, height, duration_sec, tags_json, description,
+          html, css, script, variables_json, theme_preset, caption_style, registry_type, cached_at, source_url, created_at, updated_at)
+         VALUES (?, ?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)
+         ON CONFLICT(slug) DO UPDATE SET
+           title = excluded.title,
+           category = excluded.category,
+           aspect_ratio = excluded.aspect_ratio,
+           width = excluded.width,
+           height = excluded.height,
+           duration_sec = excluded.duration_sec,
+           tags_json = excluded.tags_json,
+           description = excluded.description,
+           html = excluded.html,
+           css = excluded.css,
+           script = excluded.script,
+           variables_json = excluded.variables_json,
+           theme_preset = excluded.theme_preset,
+           caption_style = excluded.caption_style,
+           cached_at = excluded.cached_at,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        slug,
+        input.title.trim().slice(0, 80) || "我的自定义模板",
+        input.category || "custom",
+        input.aspectRatio || "16:9",
+        input.width || 1920,
+        input.height || 1080,
+        input.durationSec || 12,
+        JSON.stringify(input.tags ?? ["我的模板"]),
+        (input.description || "").trim().slice(0, 300),
+        input.html,
+        input.css,
+        input.script,
+        JSON.stringify(input.variables ?? []),
+        input.themePreset ?? "default",
+        input.captionStyle ?? "glass-pill",
+        now,
+        now,
+        now,
+      );
+    return this.getVideoTemplate(slug)!;
+  }
+
+  deleteCustomVideoTemplate(slug: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM video_templates WHERE slug = ? AND source = 'custom'")
+      .run(slug);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  // ── Shared Copilot <-> External MCP Agent Handoff Task Board ─────────────
+
+  private mapHandoffRow(r: Record<string, unknown>): HandoffTaskRecord {
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      title: String(r.title),
+      instruction: String(r.instruction),
+      priority: String(r.priority || "normal") as HandoffTaskRecord["priority"],
+      status: String(r.status || "open") as HandoffTaskRecord["status"],
+      createdBy: String(r.created_by || "copilot") as HandoffTaskRecord["createdBy"],
+      claimedBy: r.claimed_by ? String(r.claimed_by) : null,
+      timeSec: r.time_sec === null || r.time_sec === undefined ? null : Number(r.time_sec),
+      xPercent: r.x_percent === null || r.x_percent === undefined ? null : Number(r.x_percent),
+      yPercent: r.y_percent === null || r.y_percent === undefined ? null : Number(r.y_percent),
+      templateSlug: r.template_slug ? String(r.template_slug) : null,
+      assetIds: JSON.parse(String(r.asset_ids_json || "[]")) as string[],
+      resolutionNote: r.resolution_note ? String(r.resolution_note) : null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  listHandoffTasks(
+    projectId: string,
+    status?: "open" | "in_progress" | "done" | "all",
+  ): HandoffTaskRecord[] {
+    const rows = (
+      status && status !== "all"
+        ? this.db
+            .prepare(
+              `SELECT * FROM handoff_tasks WHERE project_id = ? AND status = ?
+               ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, created_at DESC`,
+            )
+            .all(projectId, status)
+        : this.db
+            .prepare(
+              `SELECT * FROM handoff_tasks WHERE project_id = ?
+               ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+                        CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+                        created_at DESC`,
+            )
+            .all(projectId)
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapHandoffRow(r));
+  }
+
+  createHandoffTask(input: {
+    projectId: string;
+    title: string;
+    instruction: string;
+    priority?: "high" | "normal" | "low";
+    createdBy?: "copilot" | "human" | "client-review";
+    timeSec?: number | null;
+    xPercent?: number | null;
+    yPercent?: number | null;
+    templateSlug?: string | null;
+    assetIds?: string[];
+  }): HandoffTaskRecord {
+    const id = `ht_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO handoff_tasks
+         (id, project_id, title, instruction, priority, status, created_by, claimed_by, time_sec, x_percent, y_percent, template_slug, asset_ids_json, resolution_note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      )
+      .run(
+        id,
+        input.projectId,
+        input.title.trim().slice(0, 100) || "待处理视频修改任务",
+        input.instruction.trim().slice(0, 4000),
+        input.priority ?? "normal",
+        input.createdBy ?? "copilot",
+        typeof input.timeSec === "number" ? Number(input.timeSec.toFixed(2)) : null,
+        typeof input.xPercent === "number" ? Number(input.xPercent.toFixed(1)) : null,
+        typeof input.yPercent === "number" ? Number(input.yPercent.toFixed(1)) : null,
+        input.templateSlug?.trim() || null,
+        JSON.stringify(input.assetIds ?? []),
+        now,
+        now,
+      );
+    const row = this.db.prepare("SELECT * FROM handoff_tasks WHERE id = ?").get(id) as Record<
+      string,
+      unknown
+    >;
+    return this.mapHandoffRow(row);
+  }
+
+  updateHandoffTask(
+    projectId: string,
+    taskId: string,
+    patch: {
+      status?: "open" | "in_progress" | "done";
+      claimedBy?: string | null;
+      resolutionNote?: string | null;
+      priority?: "high" | "normal" | "low";
+    },
+  ): HandoffTaskRecord | null {
+    const existing = this.db
+      .prepare("SELECT * FROM handoff_tasks WHERE project_id = ? AND id = ?")
+      .get(projectId, taskId) as Record<string, unknown> | undefined;
+    if (!existing) return null;
+    const cur = this.mapHandoffRow(existing);
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE handoff_tasks
+         SET status = ?, claimed_by = ?, resolution_note = ?, priority = ?, updated_at = ?
+         WHERE project_id = ? AND id = ?`,
+      )
+      .run(
+        patch.status ?? cur.status,
+        patch.claimedBy !== undefined ? patch.claimedBy : cur.claimedBy,
+        patch.resolutionNote !== undefined ? patch.resolutionNote : cur.resolutionNote,
+        patch.priority ?? cur.priority,
+        now,
+        projectId,
+        taskId,
+      );
+    const updated = this.db
+      .prepare("SELECT * FROM handoff_tasks WHERE project_id = ? AND id = ?")
+      .get(projectId, taskId) as Record<string, unknown>;
+    return this.mapHandoffRow(updated);
+  }
+
+  deleteHandoffTask(projectId: string, taskId: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM handoff_tasks WHERE project_id = ? AND id = ?")
+      .run(projectId, taskId);
+    return Number(res.changes ?? 0) > 0;
+  }
+}
+
+export interface HandoffTaskRecord {
+  id: string;
+  projectId: string;
+  title: string;
+  instruction: string;
+  priority: "high" | "normal" | "low";
+  status: "open" | "in_progress" | "done";
+  createdBy: "copilot" | "human" | "client-review";
+  claimedBy: string | null;
+  timeSec: number | null;
+  xPercent: number | null;
+  yPercent: number | null;
+  templateSlug: string | null;
+  assetIds: string[];
+  resolutionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ShareLinkRecord {

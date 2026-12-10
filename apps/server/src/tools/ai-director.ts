@@ -27,6 +27,7 @@ import {
 } from "./hyperframes-engine.js";
 import { extractAudioBeats, trimAssetSilences } from "./ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./reference-video.js";
+import { ensureTemplateCached } from "./hyperframes-registry.js";
 import crypto from "node:crypto";
 
 export interface DirectorDeps {
@@ -412,6 +413,70 @@ const DIRECTOR_TOOLS = [
           mode: { type: "string", enum: ["zip", "local-worker"] },
           draftName: { type: "string" },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "template_list",
+      description: "Search the Studio Video Template Library (Chinese curated templates, 450+ official GitHub HyperFrames templates, and user custom templates).",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", enum: ["all", "builtin-cn", "hyperframes-registry", "custom"] },
+          category: { type: "string" },
+          query: { type: "string" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "template_apply",
+      description: "Apply a video template by slug directly to the current project canvas (auto-fetches & caches GitHub official templates into SQLite if needed).",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string" },
+          resizeCanvas: { type: "boolean", description: "Default true: also match canvas width/height/duration to template" },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "handoff_list_tasks",
+      description: "List all shared Handoff Tasks for the External MCP Agent (Claude Code / Antigravity / Cursor) plus unresolved client review comments on this project.",
+      parameters: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["all", "open", "in_progress", "done"] },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "handoff_create_task",
+      description: "Create a structured Handoff Task on the shared External Agent Task Board (with optional templateSlug, timestamp, canvas X%/Y% coordinates, and linked asset IDs) so the External MCP Agent can pick it up and execute heavy multi-scene edits.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short clear task title in Chinese" },
+          instruction: { type: "string", description: "Actionable structured spec for the external Agent (scenes, copy, visual rules, asset refs)" },
+          priority: { type: "string", enum: ["high", "normal", "low"] },
+          timeSec: { type: "number" },
+          xPercent: { type: "number" },
+          yPercent: { type: "number" },
+          templateSlug: { type: "string", description: "Optional template slug (auto-cached in SQLite for the external Agent to inspect via template_get)" },
+          assetIds: { type: "array", items: { type: "string" } },
+        },
+        required: ["title", "instruction"],
       },
     },
   },
@@ -871,6 +936,105 @@ async function executeDirectorTool(
         typeof rawArgs.draftName === "string" ? rawArgs.draftName : undefined,
       );
     }
+    case "template_list": {
+      const list = deps.store.listVideoTemplates({
+        source: (rawArgs.source as "all" | "builtin-cn" | "hyperframes-registry" | "custom") || "all",
+        category: (rawArgs.category as "all" | "promo") || "all",
+        query: typeof rawArgs.query === "string" ? rawArgs.query : undefined,
+        includeCode: false,
+      });
+      return {
+        total: list.length,
+        templates: list.slice(0, 30).map((t) => ({
+          slug: t.slug,
+          title: t.title,
+          source: t.source,
+          category: t.category,
+          aspectRatio: t.aspectRatio,
+          width: t.width,
+          height: t.height,
+          durationSec: t.durationSec,
+          cached: Boolean(t.cachedAt),
+          description: t.description,
+        })),
+      };
+    }
+    case "template_apply": {
+      const slug = String(rawArgs.slug ?? "").trim();
+      const tpl = await ensureTemplateCached(deps.store, slug);
+      const resizeCanvas = rawArgs.resizeCanvas !== false;
+      const ops: TimelineOperation[] = [];
+      if (resizeCanvas) {
+        const cur = deps.store.getProject(projectId);
+        const fps = cur?.meta.fps || 30;
+        ops.push({
+          type: "project.updateMeta",
+          meta: {
+            width: tpl.width,
+            height: tpl.height,
+            durationInFrames: Math.max(30, Math.round(tpl.durationSec * fps)),
+          },
+        });
+      }
+      ops.push({
+        type: "composition.set",
+        compositionId: "main",
+        html: tpl.html,
+        css: tpl.css,
+        script: tpl.script,
+        variables: tpl.variables,
+        themePreset: tpl.themePreset,
+        captionStyle: tpl.captionStyle,
+        lastLint: lintHyperframesComposition({
+          html: tpl.html,
+          css: tpl.css,
+          script: tpl.script,
+        }),
+      });
+      const res = applyOp({ type: "batch", operations: ops }, "template_apply");
+      return {
+        appliedSlug: tpl.slug,
+        title: tpl.title,
+        version: res.version,
+        variableCount: tpl.variables.length,
+      };
+    }
+    case "handoff_list_tasks": {
+      const status = (rawArgs.status as "all" | "open" | "in_progress" | "done") || "all";
+      const tasks = deps.store.listHandoffTasks(projectId, status);
+      const openComments = deps.store
+        .listReviewComments(projectId)
+        .filter((c) => !c.resolved);
+      return {
+        openTaskCount: tasks.filter((t) => t.status !== "done").length,
+        tasks,
+        unresolvedReviewComments: openComments,
+      };
+    }
+    case "handoff_create_task": {
+      const templateSlug = typeof rawArgs.templateSlug === "string" ? rawArgs.templateSlug.trim() : null;
+      if (templateSlug) {
+        try {
+          await ensureTemplateCached(deps.store, templateSlug);
+        } catch {
+          // non-fatal if offline
+        }
+      }
+      const created = deps.store.createHandoffTask({
+        projectId,
+        title: String(rawArgs.title ?? "外部 Agent 修改任务"),
+        instruction: String(rawArgs.instruction ?? ""),
+        priority: (rawArgs.priority as "high" | "normal" | "low") || "normal",
+        createdBy: "copilot",
+        timeSec: typeof rawArgs.timeSec === "number" ? rawArgs.timeSec : null,
+        xPercent: typeof rawArgs.xPercent === "number" ? rawArgs.xPercent : null,
+        yPercent: typeof rawArgs.yPercent === "number" ? rawArgs.yPercent : null,
+        templateSlug,
+        assetIds: Array.isArray(rawArgs.assetIds) ? rawArgs.assetIds.map(String) : [],
+      });
+      deps.hub.broadcastHandoff(projectId, deps.store.listHandoffTasks(projectId));
+      return { ok: true, task: created };
+    }
     default:
       throw new Error(`未知工具: ${toolName}`);
   }
@@ -906,14 +1070,19 @@ export async function runBuiltInDirectorChat(
   const baseUrl = (params.publicBaseUrl || config.publicBaseUrl).replace(/\/$/, "");
   const fusedSkill = compileMergedWorkflowSkill(deps.store, wfId, baseUrl, false);
 
+  const openTasks = deps.store.listHandoffTasks(params.projectId).filter((t) => t.status !== "done");
+  const openComments = deps.store.listReviewComments(params.projectId).filter((c) => !c.resolved);
+
   const systemPrompt = [
-    `你是「Agent 视频导演台 v2.0」的网页内置全自动 AI 视频导演与 HyperFrames 动效工程师。用户不懂剪辑也不懂代码，请始终用通俗、简洁的简体中文回复，绝不让用户手改代码！`,
-    `你的底座是纯 HyperFrames（HTML + CSS + 暂停态 GSAP Timeline），写完即预览、原生 1080p/2K/4K 渲染，且内置三大「防翻车护栏」：`,
-    `1. 【护栏 #1 自动质检 + 睁眼看片闭环】：修改画面前先调用 composition_get 查看当前源码与素材引用（asset://<id>），再用 composition_set 提交完整 HTML/CSS/GSAP（支持定义 Hypit 风格的 variables 数组与 {{varKey}} 变量槽方便用户换词出变体）。提交后系统自动跑规范校验 + 无头浏览器 3 帧审计；**只要 ok: false 必须立即自修重提**！完成大幅改版后，务必调用一次 \`qa_visual_inspect\` 亲眼查看 4×2 抽帧拼图，发现文字遮挡/裁切/难看立即修复后再汇报！`,
-    `2. 【护栏 #2 独立 FFmpeg 混音与鼓点】：配音（tts_synthesize 会自动入轨）、BGM、音效统一用 audio_upsert 管时间点与音量，BGM 上传后可调 audio_extract_beats 提取鼓点到 window.__beats 供 GSAP 精准卡点；严禁在网页里用 Audio() 硬播音频。`,
-    `3. 【Hypit 参考视频复刻】：当用户提供参考视频素材 ID 要求复刻时，先调 \`reference_analyze_video\` 拆镜看图，再把文案/主色/图片抽成 \`variables\` 变量槽复刻成可复用模板。`,
-    `4. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画必须挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
-    `5. 推进工作流每一步时调用 workflow_update_step 更新顶部进度条。`,
+    `你是「Agent 视频工作台」的网页内置【AI 现场副导 · 外部 Agent 协作助手】。用户主力使用外部 MCP Agent（如 Claude Code / Antigravity / Cursor）制作整片视频，而你驻守在网页审片台，负责「辅助外部 Agent 干活 + 现场快速微调」。用户不懂剪辑也不懂代码，请始终用通俗、简洁的简体中文回复，绝不让用户手改代码！`,
+    `你的核心分工（牢记两条边界）：`,
+    `A. 【你直接动手秒做的轻活】：① 挑模板并套用（template_list / template_apply）；② 素材预处理（2× 网页抓图 capture_webpage、去气口 audio_trim_silences、提鼓点 audio_extract_beats、配音 tts_synthesize、参考视频拆镜 reference_analyze_video、搜素材/音效）；③ 现场小微调（改字、换主色/字幕样式、更新 {{变量槽}}、调音轨音量）；④ 睁眼审片挑刺（qa_visual_inspect 查看 4×2 拼图找遮挡/排版问题）；⑤ 触发导出（render_mp4 / export_jianying_draft）。`,
+    `B. 【主动派单给外部主力 Agent 的重活】：当用户提出复杂多幕重构、大改剧本动效、要求“整理需求/审片意见/模板交给外部 Agent”时，调用 \`handoff_create_task\` 把需求拆成结构化交接任务单（带上精确时间点、画面 X%/Y% 坐标、关联素材 ID、参考模板 slug）存进共享「交接任务板」，并告知用户可点右上角「复制外部 Agent 接单指令」直接发给外部 Agent 一键执行！`,
+    `技术护栏铁律：`,
+    `1. 【护栏 #1 自动质检】：如果你直接改动了画面（composition_set），先调 composition_get 再提交完整 HTML/CSS/GSAP；只要返回 ok: false 必须立即自修重提直至通过！`,
+    `2. 【护栏 #2 独立 FFmpeg 混音】：所有音频走 audio_upsert / tts_synthesize，严禁在 HTML 里用 Audio() 硬播。`,
+    `3. 【严格确定性】：严禁 setTimeout / setInterval / requestAnimationFrame / Date.now() / Math.random()（改用 window.__hfRand(seed)）/ CSS @keyframes / transition / GSAP repeat: -1；所有动画挂到 gsap.timeline({ paused: true }) 并赋给 window.__timelines["main"] = tl。`,
+    `\n===== 当前工程待外部 Agent 交接任务（${openTasks.length} 条）与未解决审片意见（${openComments.length} 条） =====\n${JSON.stringify({ openTasks, openComments })}`,
     `\n===== 当前工作流融合导演手册（来自 SQLite Skill 知识库） =====\n${fusedSkill.markdown}`,
     `\n===== 当前工程实时状态 =====\n${summarizeProjectForDirector(project)}`,
   ].join("\n");

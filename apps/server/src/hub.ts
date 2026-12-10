@@ -75,6 +75,14 @@ export class RealtimeHub {
     });
   }
 
+  broadcastHandoff(projectId: string, tasks: unknown[]) {
+    this.sendToProject(projectId, {
+      type: "handoff.updated",
+      projectId,
+      tasks,
+    });
+  }
+
   private sendToProject(projectId: string, payload: unknown) {
     const text = JSON.stringify(payload);
     for (const client of this.clients) {

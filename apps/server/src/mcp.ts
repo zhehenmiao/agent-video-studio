@@ -34,6 +34,11 @@ import {
 } from "./tools/hyperframes-engine.js";
 import { extractAudioBeats, trimAssetSilences } from "./tools/ffmpeg-audio.js";
 import { analyzeReferenceVideo } from "./tools/reference-video.js";
+import {
+  ensureTemplateCached,
+  syncOfficialHyperframesRegistry,
+} from "./tools/hyperframes-registry.js";
+import type { TemplateCategory, TemplateSource } from "./templates-seed.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -80,12 +85,13 @@ export function createStudioMcpServer(deps: {
       instructions: [
         "You are connected to Agent Video Studio v2.0 — a pure HyperFrames (HTML + CSS + paused GSAP Timeline) video production studio with Independent FFmpeg Multi-Track Audio and 3 Anti-Breakage Guardrails.",
         "ALWAYS follow this workflow when creating or editing videos for the user:",
-        "1. Pick the best matching workflow (product-promo | talking-head | data-story | ai-drama | short-viral | video-recap | freeform) and call `workflow_get_guide` FIRST to load the live SQLite-fused Director Skill (also use `skill_search` / `skill_get` for deep modules such as `deep-hyperframes-recipes`, `deep-ffmpeg-local-edit`, `deep-cn-talking-head-polish`, `deep-platform-safe-zones`, `deep-hypit-viral-clone`, `deep-style-sampling`, `deep-reverse-any-video`, `deep-model-seedance`, `deep-model-kling`, `deep-model-veo`).",
-        "2. Create or inspect a project via `workflow_create_project` or `composition_get`, and update stage progress via `workflow_update_step`.",
-        "3. Prepare real media & audio before visuals: `capture_webpage` (2x screenshot + DOM % coords), `tts_synthesize` (auto-adds FFmpeg voice track + word captions), `audio_trim_silences` (auto-cuts dead-air pauses with 0.18s breathing margin), `stock_search_media`, `sfx_search`, `ai_generate_image`, `ai_generate_video`, `audio_upsert` (independent FFmpeg voice/bgm/sfx tracks with -14 LUFS mix), and `audio_extract_beats` (extracts BGM beat timestamps into `window.__beats`).",
-        "4. Write deterministic visuals via `composition_set({ projectId, html, css, script, runRuntimeAudit: true })` using `.clip[data-start][data-duration]`, `asset://<assetId>`, and `const tl = gsap.timeline({ paused: true }); window.__timelines['main'] = tl;`. NEVER use setTimeout/setInterval/requestAnimationFrame/Date.now()/Math.random()/CSS @keyframes/transition/animation/repeat:-1.",
-        "5. Guardrail #1 Auto-Repair: if `composition_set` returns `ok: false`, read every error and `Fix:` hint, repair your code immediately, and re-submit until `ok: true` before replying to the user.",
-        "6. Before final delivery, call `qa_render_contact_sheet` to visually verify layout, then deliver via `render_mp4` (1080p/2K/4K H.264/H.265/VP9-Alpha) or `export_jianying_draft`.",
+        "1. First check if the user or the built-in Web Copilot left pending briefs, template picks, canvas coordinates, or client comments by calling `handoff_list_tasks` on the target project! When you finish a task, mark it done with `handoff_update_task`.",
+        "2. Pick the best matching workflow (product-promo | talking-head | data-story | ai-drama | short-viral | video-recap | freeform) and call `workflow_get_guide` to load the live SQLite-fused Director Skill (also use `skill_search` / `skill_get` for deep modules, and `template_list` / `template_get` to inspect & reuse Chinese curated templates, 450+ official GitHub HyperFrames templates, or the user's saved templates).",
+        "3. Create or inspect a project via `workflow_create_project` or `composition_get`, and update stage progress via `workflow_update_step`.",
+        "4. Prepare real media & audio before visuals: `capture_webpage` (2x screenshot + DOM % coords), `tts_synthesize` (auto-adds FFmpeg voice track + word captions), `audio_trim_silences` (auto-cuts dead-air pauses with 0.18s breathing margin), `stock_search_media`, `sfx_search`, `ai_generate_image`, `ai_generate_video`, `audio_upsert` (independent FFmpeg voice/bgm/sfx tracks with -14 LUFS mix), and `audio_extract_beats` (extracts BGM beat timestamps into `window.__beats`).",
+        "5. Write deterministic visuals via `composition_set({ projectId, html, css, script, runRuntimeAudit: true })` using `.clip[data-start][data-duration]`, `asset://<assetId>`, and `const tl = gsap.timeline({ paused: true }); window.__timelines['main'] = tl;`. NEVER use setTimeout/setInterval/requestAnimationFrame/Date.now()/Math.random()/CSS @keyframes/transition/animation/repeat:-1.",
+        "6. Guardrail #1 Auto-Repair: if `composition_set` returns `ok: false`, read every error and `Fix:` hint, repair your code immediately, and re-submit until `ok: true` before replying to the user.",
+        "7. Before final delivery, call `qa_render_contact_sheet` to visually verify layout, then deliver via `render_mp4` (1080p/2K/4K H.264/H.265/VP9-Alpha) or `export_jianying_draft`.",
       ].join("\n"),
     },
   );
@@ -1121,6 +1127,219 @@ export function createStudioMcpServer(deps: {
         job,
         absoluteOutputUrl: job.outputUrl ? `${config.publicBaseUrl}${job.outputUrl}` : null,
       });
+    },
+  );
+
+  // ── Shared Copilot <-> External Agent Handoff Board ─────────────────────
+  server.tool(
+    "handoff_list_tasks",
+    "Pull all pending Handoff Tasks queued by the user or built-in Web Copilot (including linked template slugs, canvas coordinates, asset IDs, and unresolved client review comments) for a project.",
+    {
+      projectId: z.string().min(1),
+      status: z.enum(["all", "open", "in_progress", "done"]).optional(),
+    },
+    async ({ projectId, status }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const tasks = store.listHandoffTasks(projectId, status ?? "all");
+        const unresolvedComments = store
+          .listReviewComments(projectId)
+          .filter((c) => !c.resolved);
+        return ok({
+          projectId,
+          projectName: project.name,
+          openTaskCount: tasks.filter((t) => t.status !== "done").length,
+          tasks,
+          unresolvedComments,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "handoff_update_task",
+    "Claim (in_progress) or complete (done) a Handoff Task on the shared board so the web UI updates in real time.",
+    {
+      projectId: z.string().min(1),
+      taskId: z.string().min(1),
+      status: z.enum(["open", "in_progress", "done"]),
+      resolutionNote: z.string().optional(),
+    },
+    async ({ projectId, taskId, status, resolutionNote }) => {
+      try {
+        const updated = store.updateHandoffTask(projectId, taskId, {
+          status,
+          claimedBy: status === "open" ? null : "agent",
+          ...(resolutionNote !== undefined ? { resolutionNote } : {}),
+        });
+        if (!updated) return fail(new Error(`Handoff task "${taskId}" not found.`));
+        hub.broadcastHandoff(projectId, store.listHandoffTasks(projectId));
+        return ok({ task: updated });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  // ── Video Template Library (Chinese Curated + 450+ Official HyperFrames Registry + Custom) ──
+  server.tool(
+    "template_list",
+    "Browse or search the Studio Video Template Library (builtin-cn curated Chinese templates, 450+ official heygen-com/hyperframes GitHub registry templates, and user custom templates).",
+    {
+      source: z.enum(["all", "builtin-cn", "hyperframes-registry", "custom"]).optional(),
+      category: z.string().optional(),
+      query: z.string().optional(),
+    },
+    async ({ source, category, query }) => {
+      const list = store.listVideoTemplates({
+        source: (source as TemplateSource | "all") ?? "all",
+        category: (category as TemplateCategory | "all") ?? "all",
+        query,
+        includeCode: false,
+      });
+      return ok({
+        total: list.length,
+        templates: list.slice(0, 60).map((t) => ({
+          slug: t.slug,
+          title: t.title,
+          source: t.source,
+          category: t.category,
+          aspectRatio: t.aspectRatio,
+          width: t.width,
+          height: t.height,
+          durationSec: t.durationSec,
+          cachedInSqlite: Boolean(t.cachedAt),
+          tags: t.tags,
+          description: t.description,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "template_get",
+    "Fetch full HTML/CSS/GSAP source & {{variables}} of any template by slug (auto-downloads and caches official GitHub HyperFrames registry templates into SQLite on first access).",
+    { slug: z.string().min(1) },
+    async ({ slug }) => {
+      try {
+        const tpl = await ensureTemplateCached(store, slug);
+        return ok({ template: tpl });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "template_apply",
+    "Apply a video template directly to a project's HyperFrames canvas (optionally matching width/height/duration).",
+    {
+      projectId: z.string().min(1),
+      slug: z.string().min(1),
+      resizeCanvas: z.boolean().optional(),
+    },
+    async ({ projectId, slug, resizeCanvas }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const tpl = await ensureTemplateCached(store, slug);
+        const ops: TimelineOperation[] = [];
+        if (resizeCanvas !== false) {
+          const fps = project.meta.fps || 30;
+          ops.push({
+            type: "project.updateMeta",
+            meta: {
+              width: tpl.width,
+              height: tpl.height,
+              durationInFrames: Math.max(30, Math.round(tpl.durationSec * fps)),
+            },
+          });
+        }
+        ops.push({
+          type: "composition.set",
+          compositionId: "main",
+          html: tpl.html,
+          css: tpl.css,
+          script: tpl.script,
+          variables: tpl.variables,
+          themePreset: tpl.themePreset,
+          captionStyle: tpl.captionStyle,
+          lastLint: lintHyperframesComposition({
+            html: tpl.html,
+            css: tpl.css,
+            script: tpl.script,
+          }),
+        });
+        const applied = applyAgentOp(projectId, { type: "batch", operations: ops }, "template_apply");
+        return ok({
+          version: applied.project.version,
+          appliedSlug: tpl.slug,
+          title: tpl.title,
+          variableCount: tpl.variables.length,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "template_save_from_project",
+    "Save the current project's HyperFrames composition as a reusable custom template in the SQLite Template Library.",
+    {
+      projectId: z.string().min(1),
+      title: z.string().min(1),
+      category: z.enum(["promo", "short-viral", "talking-head", "data-viz", "cinema", "code", "social", "transition", "custom"]).optional(),
+      description: z.string().optional(),
+    },
+    async ({ projectId, title, category, description }) => {
+      try {
+        const project = store.getProject(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+        const comp =
+          project.composition ??
+          createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
+        const w = project.meta.width || 1920;
+        const h = project.meta.height || 1080;
+        const durationSec = Number(
+          (project.meta.durationInFrames / Math.max(1, project.meta.fps || 30)).toFixed(1),
+        );
+        const saved = store.saveCustomVideoTemplate({
+          title,
+          category: category ?? "custom",
+          aspectRatio: w === h ? "1:1" : Math.abs(w / h - 16 / 9) < 0.08 ? "16:9" : Math.abs(w / h - 9 / 16) < 0.08 ? "9:16" : Math.abs(w / h - 3 / 4) < 0.06 ? "3:4" : `${w}:${h}`,
+          width: w,
+          height: h,
+          durationSec,
+          description: description || project.description || "",
+          html: comp.html,
+          css: comp.css,
+          script: comp.script,
+          variables: comp.variables ?? [],
+          themePreset: comp.themePreset ?? "default",
+          captionStyle: comp.captionStyle ?? "glass-pill",
+        });
+        return ok({ template: saved });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "template_sync_official_registry",
+    "Refresh the official 450+ heygen-com/hyperframes GitHub template directory index into local SQLite.",
+    {},
+    async () => {
+      try {
+        const res = await syncOfficialHyperframesRegistry(store);
+        return ok(res);
+      } catch (err) {
+        return fail(err);
+      }
     },
   );
 

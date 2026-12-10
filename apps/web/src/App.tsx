@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Film,
+  LayoutGrid,
   Moon,
   MoreHorizontal,
   Pencil,
@@ -33,6 +34,7 @@ import type {
 import {
   createStudioWebSocket,
   studioApi,
+  type HandoffTaskItem,
   type ProjectSummary,
   type ReviewCommentItem,
   type ServerInfo,
@@ -44,6 +46,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { WorkflowLobbyModal } from "./components/WorkflowLobbyModal";
 import { WorkflowGuideBar } from "./components/WorkflowGuideBar";
 import { SkillLibraryModal } from "./components/SkillLibraryModal";
+import { TemplateLibraryModal } from "./components/TemplateLibraryModal";
 import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
@@ -69,6 +72,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [renderJobs, setRenderJobs] = useState<RenderJob[]>([]);
   const [comments, setComments] = useState<ReviewCommentItem[]>([]);
+  const [handoffTasks, setHandoffTasks] = useState<HandoffTaskItem[]>([]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
   const [lightUi, setLightUi] = useState(false);
@@ -83,6 +87,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showWorkflowLobby, setShowWorkflowLobby] = useState(false);
   const [showSkillLibrary, setShowSkillLibrary] = useState(false);
+  const [showTemplateLibrary, setShowTemplateLibrary] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
@@ -121,6 +126,7 @@ const DirectorConsoleApp: React.FC = () => {
         setHistory(data.history);
         setRenderJobs(data.renderJobs);
         setComments(data.comments ?? []);
+        setHandoffTasks(data.handoffTasks ?? []);
         setCurrentFrame(0);
         setAuthNeeded(false);
         const url = new URL(window.location.href);
@@ -194,6 +200,9 @@ const DirectorConsoleApp: React.FC = () => {
       onComment: (comment) => {
         setComments((prev) => [comment, ...prev.filter((c) => c.id !== comment.id)]);
         flashToast(`收到「${comment.authorName}」的新审片意见（${comment.timeSec}s）`, "agent");
+      },
+      onHandoff: (tasks) => {
+        setHandoffTasks(tasks);
       },
       onStatusChange: setWsConnected,
     });
@@ -557,6 +566,17 @@ const DirectorConsoleApp: React.FC = () => {
             <span className="hidden sm:inline">工作流</span>
           </button>
 
+          {project && (
+            <button
+              onClick={() => setShowTemplateLibrary(true)}
+              title="视频模板库（中文精选 + 官方 450+ GitHub 开源库 + 我的模板）"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/12 text-fuchsia-200 hover:bg-fuchsia-500/22 text-xs font-semibold transition cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">模板库</span>
+            </button>
+          )}
+
           <button
             onClick={() => setShowSkillLibrary(true)}
             title="SQLite Skill 数据库知识库"
@@ -598,15 +618,20 @@ const DirectorConsoleApp: React.FC = () => {
 
           <button
             onClick={() => setShowAiDirector((v) => !v)}
-            title="展开 / 收起右侧 AI 导演对话"
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+            title="展开 / 收起右侧 AI 现场副导与外部 Agent 交接任务板"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer relative ${
               showAiDirector
-                ? "border-purple-400 bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow"
+                ? "border-purple-400 bg-gradient-to-r from-purple-600 to-cyan-600 text-white shadow"
                 : "border-purple-500/45 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
             }`}
           >
             <Bot className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">AI 导演</span>
+            <span className="hidden sm:inline">AI 副导</span>
+            {handoffTasks.filter((t) => t.status !== "done").length > 0 && (
+              <span className="px-1 rounded-full bg-cyan-300 text-slate-950 text-[9px] font-extrabold">
+                {handoffTasks.filter((t) => t.status !== "done").length}
+              </span>
+            )}
           </button>
 
           <button
@@ -695,12 +720,18 @@ const DirectorConsoleApp: React.FC = () => {
               onToast={flashToast}
             />
 
-            {/* Pane 3: Right AI Director Chat / MCP Entry */}
+            {/* Pane 3: Right AI Copilot & Shared External Agent Handoff Board */}
             {showAiDirector && (
               <AiDirectorDrawer
                 project={project}
+                serverInfo={serverInfo}
+                handoffTasks={handoffTasks}
+                onHandoffUpdated={setHandoffTasks}
+                onJumpToSec={(sec) => setCurrentFrame(Math.round(sec * (project.meta.fps || 30)))}
+                onOpenTemplates={() => setShowTemplateLibrary(true)}
                 onOpenSettings={() => setShowSettingsModal(true)}
                 onOpenConnectMcp={() => setShowConnectModal(true)}
+                onToast={flashToast}
                 onClose={() => setShowAiDirector(false)}
                 externalPrompt={directorPrompt}
               />
@@ -806,6 +837,19 @@ const DirectorConsoleApp: React.FC = () => {
           initialWorkflowId={project?.workflow?.workflowId ?? "product-promo"}
           serverInfo={serverInfo}
           onClose={() => setShowSkillLibrary(false)}
+        />
+      )}
+
+      {showTemplateLibrary && project && (
+        <TemplateLibraryModal
+          project={project}
+          onProjectUpdated={setProject}
+          onHandoffUpdated={(tasks) => {
+            setHandoffTasks(tasks);
+            setShowAiDirector(true);
+          }}
+          onToast={flashToast}
+          onClose={() => setShowTemplateLibrary(false)}
         />
       )}
     </div>
