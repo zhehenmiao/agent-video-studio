@@ -1,7 +1,5 @@
 import type { MediaAsset, TimelineProject } from "@studio/schema";
-import { getSavedToken, type ServerInfo } from "./api";
-
-export type UploadChannelKind = "lan" | "public" | "degraded-cf";
+import { getSavedToken } from "./api";
 
 export type UploadItemStatus =
   | "queued"
@@ -23,39 +21,19 @@ export interface UploadProgressEvent {
   totalChunks?: number;
   retryAttempt?: number;
   maxRetries?: number;
-  channel: UploadChannelKind;
   detail: string;
   error?: string;
 }
 
-export interface BatchChannelContext {
-  activeBaseUrl: string; // "" means same-origin
-  channel: UploadChannelKind;
-  fallbackPublicUrl: string | null;
-  consecutiveLanErrors: number;
-}
-
 const RESUME_STORAGE_KEY = "studio_resumable_uploads_v1";
-const PROBE_CACHE_KEY = "studio_lan_probe_v1";
-const FALLBACK_PUBLIC_KEY = "studio_fallback_public_url_v1";
-const PROBE_TTL_MS = 5 * 60_000; // 5 minutes per session
 const RESUME_TTL_MS = 6 * 60 * 60_000; // 6 hours
 
 export const CHUNK_THRESHOLD_BYTES = 2 * 1024 * 1024; // > 2 MB uses resumable chunked upload
-export const CHUNK_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB per chunk (within 2-5 MB spec)
+export const CHUNK_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB per chunk (2-5 MB)
 export const MAX_RETRIES = 5;
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
 const STALL_WARN_MS = 4500; // < 5s guaranteed UI feedback
 const STALL_ABORT_MS = 28_000; // abort completely stalled socket so retry kicks in
-
-export function isPrivateLanHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (h === "localhost" || h === "127.0.0.1" || h === "::1" || h.endsWith(".local")) return true;
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  return false;
-}
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -78,196 +56,6 @@ export function formatEta(sec: number | null): string {
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
   return `剩余 ${m}m ${s}s`;
-}
-
-export interface ChannelProbeResult {
-  currentChannel: "lan" | "public";
-  lanBaseUrl: string | null;
-  publicBaseUrl: string | null;
-  lanReachable: "yes" | "no" | "mixed-blocked" | "unconfigured";
-  probedAt: number;
-  redirecting?: boolean;
-}
-
-export function getSavedFallbackPublicUrl(serverInfo: ServerInfo | null): string | null {
-  try {
-    const hash = window.location.hash || "";
-    const m = hash.match(/via_cf=([^&]+)/);
-    if (m?.[1]) {
-      const decoded = decodeURIComponent(m[1]).replace(/\/+$/, "");
-      if (/^https?:\/\//i.test(decoded)) {
-        localStorage.setItem(FALLBACK_PUBLIC_KEY, decoded);
-      }
-      // Remove hash fragment cleanly without reload
-      const cleanUrl = `${window.location.pathname}${window.location.search}`;
-      window.history.replaceState(null, "", cleanUrl);
-    }
-  } catch {}
-
-  const serverPub = serverInfo?.publicBaseUrl?.replace(/\/+$/, "") || "";
-  if (serverPub && !isPrivateLanHost(safeHostname(serverPub))) {
-    try {
-      localStorage.setItem(FALLBACK_PUBLIC_KEY, serverPub);
-    } catch {}
-    return serverPub;
-  }
-
-  try {
-    const stored = localStorage.getItem(FALLBACK_PUBLIC_KEY);
-    if (stored && /^https?:\/\//i.test(stored)) return stored.replace(/\/+$/, "");
-  } catch {}
-  return null;
-}
-
-function safeHostname(urlStr: string): string {
-  try {
-    return new URL(urlStr).hostname;
-  } catch {
-    return "";
-  }
-}
-
-export function buildLanSwitchUrl(lanBaseUrl: string): string {
-  const cleanLan = lanBaseUrl.replace(/\/+$/, "");
-  const suffix = `${window.location.pathname}${window.location.search}`;
-  const via = !isPrivateLanHost(window.location.hostname)
-    ? `#via_cf=${encodeURIComponent(window.location.origin)}`
-    : "";
-  return `${cleanLan}${suffix}${via}`;
-}
-
-/**
- * Dual-channel probe:
- * - On LAN host: immediately reports currentChannel="lan".
- * - On Public CF host with lanBaseUrl + preferLan:
- *   Checks 5-min sessionStorage cache; if stale, probes `${lanBaseUrl}/health` with 800ms timeout.
- *   If reachable -> top-level redirect to LAN entrance (zero mixed-content issues for uploads/APIs).
- *   If blocked by browser Mixed Content (HTTPS -> HTTP <120ms fail) -> marks "mixed-blocked" so UI offers 1-click LAN switch.
- *   If unreachable (timeout / outside dorm) -> caches 5 min and stays on CF tunnel seamlessly.
- */
-export async function probeDualChannel(
-  serverInfo: ServerInfo | null,
-  options?: { forceReprobe?: boolean; autoRedirect?: boolean },
-): Promise<ChannelProbeResult> {
-  const fallbackPublic = getSavedFallbackPublicUrl(serverInfo);
-  const lanBaseUrl = serverInfo?.lanBaseUrl?.replace(/\/+$/, "") || null;
-  const preferLan = serverInfo?.preferLan !== false;
-  const onLanNow = isPrivateLanHost(window.location.hostname);
-
-  if (onLanNow) {
-    return {
-      currentChannel: "lan",
-      lanBaseUrl: lanBaseUrl || window.location.origin,
-      publicBaseUrl: fallbackPublic,
-      lanReachable: "yes",
-      probedAt: Date.now(),
-    };
-  }
-
-  if (!lanBaseUrl) {
-    return {
-      currentChannel: "public",
-      lanBaseUrl: null,
-      publicBaseUrl: window.location.origin,
-      lanReachable: "unconfigured",
-      probedAt: Date.now(),
-    };
-  }
-
-  // Respect 5-min session cache unless forced
-  if (!options?.forceReprobe) {
-    try {
-      const raw = sessionStorage.getItem(PROBE_CACHE_KEY);
-      if (raw) {
-        const cached = JSON.parse(raw) as {
-          lanBaseUrl: string;
-          lanReachable: "yes" | "no" | "mixed-blocked";
-          probedAt: number;
-        };
-        if (
-          cached.lanBaseUrl === lanBaseUrl &&
-          Date.now() - cached.probedAt < PROBE_TTL_MS
-        ) {
-          return {
-            currentChannel: "public",
-            lanBaseUrl,
-            publicBaseUrl: window.location.origin,
-            lanReachable: cached.lanReachable,
-            probedAt: cached.probedAt,
-          };
-        }
-      }
-    } catch {}
-  }
-
-  const start = performance.now();
-  let lanReachable: "yes" | "no" | "mixed-blocked" = "no";
-  try {
-    const res = await fetch(`${lanBaseUrl}/health`, {
-      method: "GET",
-      mode: "cors",
-      cache: "no-store",
-      signal: AbortSignal.timeout(850),
-    });
-    if (res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
-      if (data.ok) {
-        lanReachable = "yes";
-      }
-    }
-  } catch {
-    const elapsed = performance.now() - start;
-    // Instant (<120ms) failure on HTTPS -> HTTP is typically browser Mixed Content / PNA block
-    if (
-      window.location.protocol === "https:" &&
-      lanBaseUrl.toLowerCase().startsWith("http://") &&
-      elapsed < 120
-    ) {
-      lanReachable = "mixed-blocked";
-    } else {
-      lanReachable = "no";
-    }
-  }
-
-  const now = Date.now();
-  try {
-    sessionStorage.setItem(
-      PROBE_CACHE_KEY,
-      JSON.stringify({ lanBaseUrl, lanReachable, probedAt: now }),
-    );
-  } catch {}
-
-  if (lanReachable === "yes" && preferLan && options?.autoRedirect !== false) {
-    const target = buildLanSwitchUrl(lanBaseUrl);
-    window.location.assign(target);
-    return {
-      currentChannel: "public",
-      lanBaseUrl,
-      publicBaseUrl: window.location.origin,
-      lanReachable: "yes",
-      probedAt: now,
-      redirecting: true,
-    };
-  }
-
-  return {
-    currentChannel: "public",
-    lanBaseUrl,
-    publicBaseUrl: window.location.origin,
-    lanReachable,
-    probedAt: now,
-  };
-}
-
-export function createBatchChannelContext(serverInfo: ServerInfo | null): BatchChannelContext {
-  const onLan = isPrivateLanHost(window.location.hostname);
-  const fallbackPublicUrl = onLan ? getSavedFallbackPublicUrl(serverInfo) : null;
-  return {
-    activeBaseUrl: "",
-    channel: onLan ? "lan" : "public",
-    fallbackPublicUrl,
-    consecutiveLanErrors: 0,
-  };
 }
 
 interface ResumableRecord {
@@ -314,7 +102,6 @@ function clearResumeRecord(fingerprint: string) {
 }
 
 async function computeFileSha256(file: File): Promise<string | undefined> {
-  // crypto.subtle is unavailable on plain HTTP non-localhost LAN origins; gracefully skip >100MB too
   if (typeof crypto === "undefined" || !crypto.subtle || file.size > 100 * 1024 * 1024) {
     return undefined;
   }
@@ -440,7 +227,6 @@ function xhrSendWithWatchdog(opts: {
 }
 
 async function fetchJsonWithAuth<T>(
-  baseUrl: string,
   pathStr: string,
   init: RequestInit = {},
   timeoutMs = 30_000,
@@ -451,7 +237,7 @@ async function fetchJsonWithAuth<T>(
   if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const res = await fetch(`${baseUrl}${pathStr}`, {
+  const res = await fetch(pathStr, {
     ...init,
     headers,
     signal: AbortSignal.timeout(timeoutMs),
@@ -492,20 +278,16 @@ function sleepWithCountdown(
 }
 
 /**
- * Resumable, byte-progress, exponential-backoff auto-retrying asset uploader
- * with LAN -> CF Tunnel mid-batch auto-degrade.
+ * Resumable, byte-progress, exponential-backoff auto-retrying asset uploader.
  */
 export async function uploadFileResumable(opts: {
   projectId: string;
   file: File;
-  channelCtx: BatchChannelContext;
   onUpdate: (ev: UploadProgressEvent) => void;
-  onChannelDegraded?: (fallbackUrl: string) => void;
 }): Promise<{ asset: MediaAsset; project: TimelineProject }> {
-  const { projectId, file, channelCtx, onUpdate, onChannelDegraded } = opts;
+  const { projectId, file, onUpdate } = opts;
   const totalBytes = Math.max(1, file.size);
 
-  // Rolling speed window
   let speedStartAt = Date.now();
   let speedStartBytes = 0;
   let smoothedSpeedBps = 0;
@@ -525,23 +307,7 @@ export async function uploadFileResumable(opts: {
     return { speedBps: smoothedSpeedBps, etaSec };
   };
 
-  const maybeDegradeLanToPublic = (err: unknown): boolean => {
-    if (channelCtx.channel !== "lan" || !channelCtx.fallbackPublicUrl) return false;
-    const isNetworkErr =
-      !(err instanceof NetworkUploadError) || err.retryable || err.status === 0;
-    if (!isNetworkErr) return false;
-
-    channelCtx.consecutiveLanErrors += 1;
-    if (channelCtx.consecutiveLanErrors >= 2) {
-      channelCtx.activeBaseUrl = channelCtx.fallbackPublicUrl;
-      channelCtx.channel = "degraded-cf";
-      onChannelDegraded?.(channelCtx.fallbackPublicUrl);
-      return true;
-    }
-    return false;
-  };
-
-  // ── Path A: Small file (<= 2 MB) -> Single XHR Multipart with real progress + 5x retry ─
+  // Path A: Small file (<= 2 MB) -> Single XHR Multipart with real progress + 5x retry
   if (file.size <= CHUNK_THRESHOLD_BYTES) {
     let lastErr: Error | null = null;
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -555,7 +321,6 @@ export async function uploadFileResumable(opts: {
           totalBytes,
           speedBps: smoothedSpeedBps,
           etaSec: null,
-          channel: channelCtx.channel,
           detail: attempt > 1 ? `第 ${attempt} 次重连上传中...` : "正在建立连接...",
         });
 
@@ -563,7 +328,7 @@ export async function uploadFileResumable(opts: {
         form.append("file", file);
         const res = await xhrSendWithWatchdog({
           method: "POST",
-          url: `${channelCtx.activeBaseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
+          url: `/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
           body: form,
           headers: { "X-Studio-Actor": "human" },
           onBytesLoaded: (loaded) => {
@@ -578,7 +343,6 @@ export async function uploadFileResumable(opts: {
               totalBytes,
               speedBps,
               etaSec,
-              channel: channelCtx.channel,
               detail: `${pct}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""}`,
             });
           },
@@ -590,13 +354,11 @@ export async function uploadFileResumable(opts: {
               totalBytes,
               speedBps: 0,
               etaSec: null,
-              channel: channelCtx.channel,
               detail: `网络较慢，等待服务器响应（已等待 ${stalledSec}s）...`,
             });
           },
         });
 
-        channelCtx.consecutiveLanErrors = 0;
         const parsed = JSON.parse(res.text) as { asset: MediaAsset; project: TimelineProject };
         onUpdate({
           status: "done",
@@ -605,7 +367,6 @@ export async function uploadFileResumable(opts: {
           totalBytes,
           speedBps: smoothedSpeedBps,
           etaSec: 0,
-          channel: channelCtx.channel,
           detail: `已完成 · ${formatBytes(file.size)}`,
         });
         return parsed;
@@ -613,7 +374,6 @@ export async function uploadFileResumable(opts: {
         const e = err instanceof Error ? err : new Error(String(err));
         lastErr = e;
         const retryable = err instanceof NetworkUploadError ? err.retryable : true;
-        const degraded = maybeDegradeLanToPublic(err);
         if (!retryable || attempt === MAX_RETRIES) {
           onUpdate({
             status: "failed",
@@ -622,13 +382,12 @@ export async function uploadFileResumable(opts: {
             totalBytes,
             speedBps: 0,
             etaSec: null,
-            channel: channelCtx.channel,
             detail: `上传失败：${e.message}`,
             error: e.message,
           });
           throw e;
         }
-        const delayMs = degraded ? 800 : RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
+        const delayMs = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
         await sleepWithCountdown(delayMs, (rem) => {
           onUpdate({
             status: "retrying",
@@ -639,10 +398,7 @@ export async function uploadFileResumable(opts: {
             etaSec: null,
             retryAttempt: attempt,
             maxRetries: MAX_RETRIES,
-            channel: channelCtx.channel,
-            detail: degraded
-              ? `局域网断开，已切公网隧道，${rem}s 后继续（第 ${attempt}/${MAX_RETRIES} 次）`
-              : `连接中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）: ${e.message}`,
+            detail: `连接中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）: ${e.message}`,
           });
         });
       }
@@ -650,7 +406,7 @@ export async function uploadFileResumable(opts: {
     throw lastErr ?? new Error("上传失败");
   }
 
-  // ── Path B: Large file (> 2 MB) -> 3 MB Resumable Chunked Upload ─────────
+  // Path B: Large file (> 2 MB) -> 3 MB Resumable Chunked Upload
   const fingerprint = getFileFingerprint(projectId, file);
   const existing = readResumeStore()[fingerprint];
   const chunkSize = existing?.chunkSize || CHUNK_SIZE_BYTES;
@@ -667,7 +423,6 @@ export async function uploadFileResumable(opts: {
     createdAt: Date.now(),
   });
 
-  // 1. Check already-uploaded chunks on server (supports disconnect + page-refresh resume)
   onUpdate({
     status: "checking",
     percent: 0,
@@ -676,35 +431,26 @@ export async function uploadFileResumable(opts: {
     speedBps: 0,
     etaSec: null,
     totalChunks,
-    channel: channelCtx.channel,
     detail: "检查断点续传进度...",
   });
 
   const uploadedSet = new Set<number>();
-  const queryServerStatus = async () => {
-    try {
-      const status = await fetchJsonWithAuth<{
-        uploadedIndices: number[];
-        chunkSizes: Record<number, number>;
-      }>(
-        channelCtx.activeBaseUrl,
-        `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/status?uploadId=${encodeURIComponent(uploadId)}`,
-        { method: "GET" },
-        15_000,
-      );
-      uploadedSet.clear();
-      for (const idx of status.uploadedIndices || []) {
-        const expectedLen = Math.min(chunkSize, file.size - idx * chunkSize);
-        if (status.chunkSizes?.[idx] === expectedLen) {
-          uploadedSet.add(idx);
-        }
+  try {
+    const status = await fetchJsonWithAuth<{
+      uploadedIndices: number[];
+      chunkSizes: Record<number, number>;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/status?uploadId=${encodeURIComponent(uploadId)}`,
+      { method: "GET" },
+      15_000,
+    );
+    for (const idx of status.uploadedIndices || []) {
+      const expectedLen = Math.min(chunkSize, file.size - idx * chunkSize);
+      if (status.chunkSizes?.[idx] === expectedLen) {
+        uploadedSet.add(idx);
       }
-    } catch {
-      // If status check fails transiently, we'll still upload chunks with retry
     }
-  };
-
-  await queryServerStatus();
+  } catch {}
 
   const calcCommittedBytes = () => {
     let bytes = 0;
@@ -729,12 +475,10 @@ export async function uploadFileResumable(opts: {
       etaSec: null,
       chunkIndex: uploadedSet.size,
       totalChunks,
-      channel: channelCtx.channel,
       detail: `断点续传已跳过 ${uploadedSet.size}/${totalChunks} 个已完成分片 (${pct}%)`,
     });
   }
 
-  // 2. Upload each missing chunk with real byte progress + stall watchdog + 5x exponential backoff
   for (let i = 0; i < totalChunks; i++) {
     if (uploadedSet.has(i)) continue;
     const startByte = i * chunkSize;
@@ -747,7 +491,7 @@ export async function uploadFileResumable(opts: {
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
         const chunkUrl =
-          `${channelCtx.activeBaseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk` +
+          `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk` +
           `?uploadId=${encodeURIComponent(uploadId)}&index=${i}&totalChunks=${totalChunks}&totalSize=${file.size}&filename=${encodeURIComponent(file.name)}`;
 
         await xhrSendWithWatchdog({
@@ -769,7 +513,6 @@ export async function uploadFileResumable(opts: {
               etaSec,
               chunkIndex: i + 1,
               totalChunks,
-              channel: channelCtx.channel,
               detail: `${pct}% · ${formatSpeed(speedBps)}${etaText ? ` · ${etaText}` : ""} · 分片 ${i + 1}/${totalChunks}`,
             });
           },
@@ -784,13 +527,11 @@ export async function uploadFileResumable(opts: {
               etaSec: null,
               chunkIndex: i + 1,
               totalChunks,
-              channel: channelCtx.channel,
               detail: `分片 ${i + 1}/${totalChunks} 等待响应（已等待 ${stalledSec}s）...`,
             });
           },
         });
 
-        channelCtx.consecutiveLanErrors = 0;
         uploadedSet.add(i);
         committedBytes = calcCommittedBytes();
         chunkUploaded = true;
@@ -799,16 +540,6 @@ export async function uploadFileResumable(opts: {
         const e = err instanceof Error ? err : new Error(String(err));
         lastErr = e;
         const retryable = err instanceof NetworkUploadError ? err.retryable : true;
-        const degraded = maybeDegradeLanToPublic(err);
-        if (degraded) {
-          // Re-check server chunk status over CF tunnel in case the chunk actually landed before LAN dropped
-          await queryServerStatus();
-          if (uploadedSet.has(i)) {
-            committedBytes = calcCommittedBytes();
-            chunkUploaded = true;
-            break;
-          }
-        }
         if (!retryable || attempt === MAX_RETRIES) {
           const pct = Math.min(98, Math.round((committedBytes / totalBytes) * 100));
           onUpdate({
@@ -820,13 +551,12 @@ export async function uploadFileResumable(opts: {
             etaSec: null,
             chunkIndex: i + 1,
             totalChunks,
-            channel: channelCtx.channel,
             detail: `分片 ${i + 1}/${totalChunks} 失败：${e.message}`,
             error: e.message,
           });
           throw e;
         }
-        const delayMs = degraded ? 800 : RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
+        const delayMs = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
         const pct = Math.min(98, Math.round((committedBytes / totalBytes) * 100));
         await sleepWithCountdown(delayMs, (rem) => {
           onUpdate({
@@ -840,10 +570,7 @@ export async function uploadFileResumable(opts: {
             totalChunks,
             retryAttempt: attempt,
             maxRetries: MAX_RETRIES,
-            channel: channelCtx.channel,
-            detail: degraded
-              ? `局域网断开，已切公网隧道继续分片 ${i + 1}/${totalChunks}（${rem}s 后）`
-              : `分片 ${i + 1}/${totalChunks} 中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）`,
+            detail: `分片 ${i + 1}/${totalChunks} 中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）`,
           });
         });
       }
@@ -854,7 +581,6 @@ export async function uploadFileResumable(opts: {
     }
   }
 
-  // 3. Finalize & verify total size (+ optional SHA-256)
   onUpdate({
     status: "verifying",
     percent: 99,
@@ -864,7 +590,6 @@ export async function uploadFileResumable(opts: {
     etaSec: 1,
     chunkIndex: totalChunks,
     totalChunks,
-    channel: channelCtx.channel,
     detail: "服务端正在合并分片并校验完整性...",
   });
 
@@ -876,7 +601,6 @@ export async function uploadFileResumable(opts: {
         asset: MediaAsset;
         project: TimelineProject;
       }>(
-        channelCtx.activeBaseUrl,
         `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/complete`,
         {
           method: "POST",
@@ -902,7 +626,6 @@ export async function uploadFileResumable(opts: {
         etaSec: 0,
         chunkIndex: totalChunks,
         totalChunks,
-        channel: channelCtx.channel,
         detail: `已完成并校验通过 · ${formatBytes(file.size)}`,
       });
       return res;
@@ -910,7 +633,6 @@ export async function uploadFileResumable(opts: {
       const e = err instanceof Error ? err : new Error(String(err));
       finalizeErr = e;
       const retryable = err instanceof NetworkUploadError ? err.retryable : true;
-      maybeDegradeLanToPublic(err);
       if (!retryable || attempt === 3) {
         onUpdate({
           status: "failed",
@@ -921,7 +643,6 @@ export async function uploadFileResumable(opts: {
           etaSec: null,
           chunkIndex: totalChunks,
           totalChunks,
-          channel: channelCtx.channel,
           detail: `合并校验失败：${e.message}`,
           error: e.message,
         });
@@ -937,7 +658,6 @@ export async function uploadFileResumable(opts: {
           etaSec: null,
           retryAttempt: attempt,
           maxRetries: 3,
-          channel: channelCtx.channel,
           detail: `合并请求中断，第 ${attempt}/3 次重试（${rem}s 后）...`,
         });
       });

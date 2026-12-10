@@ -13,19 +13,13 @@ export type SettingsTestProviderId =
   | "gemini"
   | "kling"
   | "seedance"
-  | "director"
-  | "lan";
+  | "director";
 
 export type ReasoningEffortLevel = "" | "off" | "low" | "medium" | "high" | "max";
 
 const VALID_REASONING_EFFORTS = new Set<string>(["", "off", "low", "medium", "high", "max"]);
 
 export interface StudioProviderSettings {
-  network: {
-    lanBaseUrl: string;
-    publicBaseUrl: string;
-    preferLan: boolean;
-  };
   director: {
     apiBase: string;
     apiKey: string;
@@ -106,11 +100,6 @@ function envStr(name: string, fallback = ""): string {
 
 export function getEnvDefaultSettings(): StudioProviderSettings {
   return {
-    network: {
-      lanBaseUrl: envStr("LAN_BASE_URL").replace(/\/+$/, ""),
-      publicBaseUrl: envStr("PUBLIC_BASE_URL").replace(/\/+$/, ""),
-      preferLan: envStr("PREFER_LAN", "true").toLowerCase() !== "false",
-    },
     director: {
       apiBase: envStr("DIRECTOR_LLM_API_BASE", envStr("OPENAI_API_BASE", "https://api.openai.com/v1")),
       apiKey: envStr("DIRECTOR_LLM_API_KEY", envStr("OPENAI_API_KEY")),
@@ -218,13 +207,6 @@ function deepMergeSettings(
   if (!patch || typeof patch !== "object") return structuredClone(base);
   const next = structuredClone(base);
 
-  const pNet = (patch.network ?? {}) as Record<string, unknown>;
-  next.network.lanBaseUrl = mergeLeafString(next.network.lanBaseUrl, pNet.lanBaseUrl).replace(/\/+$/, "");
-  next.network.publicBaseUrl = mergeLeafString(next.network.publicBaseUrl, pNet.publicBaseUrl).replace(/\/+$/, "");
-  if (typeof pNet.preferLan === "boolean") {
-    next.network.preferLan = pNet.preferLan;
-  }
-
   const pDir = (patch.director ?? {}) as Record<string, unknown>;
   next.director.apiBase = mergeLeafString(next.director.apiBase, pDir.apiBase);
   next.director.apiKey = mergeLeafString(next.director.apiKey, pDir.apiKey, true);
@@ -323,12 +305,6 @@ export class SettingsManager {
   getSanitizedForClient() {
     const s = this.getEffective();
     return {
-      network: {
-        lanBaseUrl: s.network.lanBaseUrl,
-        publicBaseUrl: s.network.publicBaseUrl,
-        preferLan: s.network.preferLan,
-        configured: Boolean(s.network.lanBaseUrl),
-      },
       director: {
         apiBase: s.director.apiBase,
         apiKey: maskSecret(s.director.apiKey),
@@ -436,16 +412,6 @@ export class SettingsManager {
       const timer = setTimeout(() => controller.abort(), 12_000);
       try {
         switch (provider) {
-          case "lan": {
-            const lanUrl = s.network.lanBaseUrl.replace(/\/+$/, "");
-            if (!lanUrl) return fail("请先填写局域网直连地址（例如 http://192.168.1.103:3000）");
-            if (!/^https?:\/\//i.test(lanUrl)) return fail("局域网地址必须以 http:// 或 https:// 开头");
-            const res = await fetch(`${lanUrl}/health`, { signal: controller.signal });
-            if (!res.ok) return fail(`局域网 /health 返回 HTTP ${res.status}`);
-            const j = (await res.json().catch(() => ({}))) as { ok?: boolean; service?: string };
-            if (!j.ok) return fail("目标地址响应不是 Agent Video Studio 服务");
-            return pass(`局域网地址连通正常（${lanUrl}）`);
-          }
           case "edge": {
             const { listEdgeVoicesCount } = await import("./tools/edge-tts-client.js");
             const count = await listEdgeVoicesCount();

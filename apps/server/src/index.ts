@@ -81,27 +81,7 @@ async function main() {
     bodyLimit: 50 * 1024 * 1024, // 50 MB per request (large uploads use chunked endpoint for CF)
   });
 
-  await app.register(cors, {
-    origin: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: [
-      "Authorization",
-      "Content-Type",
-      "X-Studio-Actor",
-      "X-Worker-Name",
-      "Mcp-Session-Id",
-    ],
-  });
-  app.addHook("onSend", async (request, reply, payload) => {
-    if (
-      request.headers["access-control-request-private-network"] === "true" ||
-      request.url.startsWith("/health") ||
-      request.url.startsWith("/api/")
-    ) {
-      reply.header("Access-Control-Allow-Private-Network", "true");
-    }
-    return payload;
-  });
+  await app.register(cors, { origin: true });
   await app.register(multipart, { limits: { fileSize: 95 * 1024 * 1024 } });
   await app.register(websocket);
 
@@ -481,15 +461,10 @@ async function main() {
       (request.headers["x-forwarded-host"] as string) || request.headers.host;
     const publicBaseUrl =
       process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
-    const net = settings.getEffective().network;
-    const effectivePublic = (net.publicBaseUrl || publicBaseUrl).replace(/\/$/, "");
     return {
-      publicBaseUrl: effectivePublic,
-      lanBaseUrl: net.lanBaseUrl || null,
-      preferLan: net.preferLan,
-      clientIp: request.ip,
-      mcpUrl: `${effectivePublic}/mcp`,
-      skillUrl: `${effectivePublic}/skill.md`,
+      publicBaseUrl: publicBaseUrl.replace(/\/$/, ""),
+      mcpUrl: `${publicBaseUrl.replace(/\/$/, "")}/mcp`,
+      skillUrl: `${publicBaseUrl.replace(/\/$/, "")}/skill.md`,
       authEnabled: Boolean(config.apiToken),
       renderConcurrency: config.renderConcurrency,
       renderMode: config.renderMode,

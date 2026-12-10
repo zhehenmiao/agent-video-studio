@@ -12,7 +12,6 @@ import {
   FileImage,
   FileVideo,
   FolderUp,
-  Globe,
   History,
   Loader2,
   MessageSquare,
@@ -29,7 +28,6 @@ import {
   User,
   Volume2,
   VolumeX,
-  Wifi,
   XCircle,
 } from "lucide-react";
 import type {
@@ -43,17 +41,11 @@ import {
   studioApi,
   type ReferenceAnalysisResult,
   type ReviewCommentItem,
-  type ServerInfo,
 } from "../api";
 import {
-  buildLanSwitchUrl,
-  createBatchChannelContext,
   formatBytes,
   formatSpeed,
   uploadFileResumable,
-  type BatchChannelContext,
-  type ChannelProbeResult,
-  type UploadChannelKind,
   type UploadItemStatus,
 } from "../upload-manager";
 import { MediaToolsPanel } from "./MediaToolsPanel";
@@ -67,14 +59,11 @@ interface UploadQueueRow {
   percent: number;
   speedBps: number;
   detail: string;
-  channel: UploadChannelKind;
   error?: string;
 }
 
 interface AssetBoxPanelProps {
   project: TimelineProject;
-  serverInfo?: ServerInfo | null;
-  channelProbe?: ChannelProbeResult | null;
   history: HistoryEntry[];
   comments: ReviewCommentItem[];
   currentFrame: number;
@@ -109,8 +98,6 @@ const KIND_LABELS: Record<AudioTrackItem["kind"], { text: string; color: string 
 
 export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   project,
-  serverInfo,
-  channelProbe,
   history,
   comments,
   currentFrame,
@@ -130,9 +117,6 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
 }) => {
   const [tab, setTab] = useState<"assets" | "tools" | "log">("assets");
   const [uploadQueue, setUploadQueue] = useState<UploadQueueRow[]>([]);
-  const [activeChannelKind, setActiveChannelKind] = useState<UploadChannelKind>(() =>
-    channelProbe?.currentChannel === "lan" ? "lan" : "public",
-  );
   const [extractingAssetId, setExtractingAssetId] = useState<string | null>(null);
   const [trimmingSilenceId, setTrimmingSilenceId] = useState<string | null>(null);
   const [analyzingRefId, setAnalyzingRefId] = useState<string | null>(null);
@@ -163,38 +147,25 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const unresolvedCount = comments.filter((c) => !c.resolved).length;
   const fps = Math.max(1, project.meta.fps || 30);
 
-  useEffect(() => {
-    if (channelProbe?.currentChannel) {
-      setActiveChannelKind(channelProbe.currentChannel);
-    }
-  }, [channelProbe?.currentChannel]);
-
   const updateQueueRow = (rowId: string, patch: Partial<UploadQueueRow>) => {
     setUploadQueue((prev) =>
       prev.map((row) => (row.id === rowId ? { ...row, ...patch } : row)),
     );
   };
 
-  const runSingleQueueUpload = async (row: UploadQueueRow, channelCtx: BatchChannelContext) => {
+  const runSingleQueueUpload = async (row: UploadQueueRow) => {
     try {
       const res = await uploadFileResumable({
         projectId: project.id,
         file: row.file,
-        channelCtx,
         onUpdate: (ev) => {
-          setActiveChannelKind(ev.channel);
           updateQueueRow(row.id, {
             status: ev.status,
             percent: ev.percent,
             speedBps: ev.speedBps,
             detail: ev.detail,
-            channel: ev.channel,
             error: ev.error,
           });
-        },
-        onChannelDegraded: (fallbackUrl) => {
-          setActiveChannelKind("degraded-cf");
-          onToast(`局域网连接中断，已自动降级到公网隧道 (${fallbackUrl}) 继续上传`, "info");
         },
       });
       onProjectUpdated(res.project);
@@ -205,7 +176,6 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
         status: "failed",
         detail: `失败：${msg}`,
         error: msg,
-        channel: channelCtx.channel,
       });
       onToast(`「${row.name}」上传失败：${msg}`, "error");
     }
@@ -214,9 +184,6 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const handleUploadFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) return;
-
-    const channelCtx = createBatchChannelContext(serverInfo ?? null);
-    setActiveChannelKind(channelCtx.channel);
 
     const newRows: UploadQueueRow[] = arr.map((file, idx) => ({
       id: `uq_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
@@ -227,26 +194,23 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
       percent: 0,
       speedBps: 0,
       detail: "排队等待上传...",
-      channel: channelCtx.channel,
     }));
 
     setUploadQueue((prev) => [...newRows, ...prev].slice(0, 30));
 
     // Process each file independently so 1 failed file never blocks the rest of the batch
     for (const row of newRows) {
-      await runSingleQueueUpload(row, channelCtx);
+      await runSingleQueueUpload(row);
     }
   };
 
   const handleRetryQueueItem = async (row: UploadQueueRow) => {
-    const channelCtx = createBatchChannelContext(serverInfo ?? null);
     updateQueueRow(row.id, {
       status: "checking",
       error: undefined,
       detail: "正在重新检查断点续传进度...",
-      channel: channelCtx.channel,
     });
-    await runSingleQueueUpload(row, channelCtx);
+    await runSingleQueueUpload(row);
   };
 
   const handleAddAudioToFfmpeg = async (asset: MediaAsset, kind: AudioTrackItem["kind"]) => {
@@ -521,14 +485,9 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
               }}
             />
             {uploadQueue.some((r) => r.status === "uploading" || r.status === "retrying" || r.status === "checking" || r.status === "verifying") ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-center gap-2 text-[var(--ba-blue-text)] font-bold">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  上传队列进行中（可继续拖入更多文件）
-                </div>
-                <div className="text-xs text-[var(--ba-muted)]">
-                  当前通道：{activeChannelKind === "lan" ? "局域网直连" : activeChannelKind === "degraded-cf" ? "公网隧道（已降级）" : "公网隧道"}
-                </div>
+              <div className="flex items-center justify-center gap-2 text-[var(--ba-blue-text)] font-bold">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                上传队列进行中（可继续拖入更多文件）
               </div>
             ) : (
               <>
@@ -538,41 +497,6 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                   支持 3MB 分片断点续传 · 截图、MP4、BGM、配音、3D (.glb/.gltf)
                 </div>
               </>
-            )}
-          </div>
-
-          {/* Current Upload Channel Strip */}
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] text-xs">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {activeChannelKind === "lan" ? (
-                <Wifi className="w-3.5 h-3.5 text-[var(--ba-blue-text)] shrink-0" />
-              ) : (
-                <Globe className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
-              )}
-              <span className="font-bold text-[var(--ba-text)] truncate">
-                {activeChannelKind === "lan"
-                  ? "局域网直连"
-                  : activeChannelKind === "degraded-cf"
-                    ? "公网隧道（已降级）"
-                    : "公网隧道"}
-              </span>
-            </div>
-            {channelProbe?.currentChannel === "public" && channelProbe.lanBaseUrl ? (
-              <a
-                href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
-                className="shrink-0 text-[var(--ba-blue-text)] font-semibold hover:underline"
-                title={`整站切换至局域网直连入口：${channelProbe.lanBaseUrl}`}
-              >
-                切局域网直连
-              </a>
-            ) : (
-              <button
-                onClick={onOpenSettings}
-                className="shrink-0 text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
-                title="在设置中心配置局域网直连地址"
-              >
-                {channelProbe?.lanBaseUrl ? "通道设置" : "配局域网加速"}
-              </button>
             )}
           </div>
 

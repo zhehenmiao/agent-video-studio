@@ -6,7 +6,6 @@ import {
   Copy,
   Download,
   Film,
-  Globe,
   LayoutGrid,
   MonitorCheck,
   Moon,
@@ -55,11 +54,6 @@ import { TemplateLibraryModal } from "./components/TemplateLibraryModal";
 import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
-import {
-  buildLanSwitchUrl,
-  probeDualChannel,
-  type ChannelProbeResult,
-} from "./upload-manager";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -77,7 +71,6 @@ export const App: React.FC = () => {
 
 const DirectorConsoleApp: React.FC = () => {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
-  const [channelProbe, setChannelProbe] = useState<ChannelProbeResult | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<TimelineProject | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -241,11 +234,6 @@ const DirectorConsoleApp: React.FC = () => {
     try {
       const info = await studioApi.getServerInfo();
       setServerInfo(info);
-      // Dual-channel probe: 800ms LAN /health check (5-min session cache), auto top-level switch to LAN if reachable
-      const probe = await probeDualChannel(info, { autoRedirect: true });
-      setChannelProbe(probe);
-      if (probe.redirecting) return;
-
       const list = await studioApi.listProjects();
       setProjects(list.projects);
       setAuthNeeded(false);
@@ -619,7 +607,7 @@ const DirectorConsoleApp: React.FC = () => {
 
         {/* Right: Single-Line Uniform-Height Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Unified Compact Status Capsule (WS Sync + Network Channel + 4K Worker) */}
+          {/* Unified Compact Status Capsule (WS Sync + 4K Worker) */}
           <div className="hidden xl:inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden text-xs font-semibold whitespace-nowrap shrink-0">
             <span
               title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
@@ -628,36 +616,8 @@ const DirectorConsoleApp: React.FC = () => {
               }`}
             >
               {wsConnected ? <Wifi className="w-3.5 h-3.5 text-[var(--ba-icon)]" /> : <WifiOff className="w-3.5 h-3.5" />}
+              <span>{wsConnected ? "同步" : "重连"}</span>
             </span>
-
-            {channelProbe && (
-              channelProbe.currentChannel === "lan" ? (
-                <span
-                  title={`当前通道：局域网直连（${channelProbe.lanBaseUrl || window.location.origin}）`}
-                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
-                >
-                  局域网
-                </span>
-              ) : channelProbe.lanBaseUrl ? (
-                <a
-                  href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
-                  title={`当前：公网隧道（点击切至局域网直连 ${channelProbe.lanBaseUrl}）`}
-                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 text-[var(--ba-muted)] hover:bg-[var(--ba-soft)] hover:text-[var(--ba-blue-text)] transition"
-                >
-                  <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
-                  公网
-                </a>
-              ) : (
-                <button
-                  onClick={() => setShowSettingsModal(true)}
-                  title="当前：公网隧道（点击去设置中心配局域网加速）"
-                  className="h-full px-2 border-l border-[var(--ba-border)] inline-flex items-center gap-1 text-[var(--ba-muted)] hover:bg-[var(--ba-soft)] hover:text-[var(--ba-blue-text)] transition cursor-pointer"
-                >
-                  <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
-                  公网
-                </button>
-              )
-            )}
 
             {isRemoteOnly && (
               <button
@@ -752,11 +712,11 @@ const DirectorConsoleApp: React.FC = () => {
 
           {/* Settings + MCP + Share compact group */}
           <div className="inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden shrink-0">
-            <button
-              onClick={() => setShowSettingsModal(true)}
-              title="设置中心（API 密钥 / 局域网加速通道）"
-              className="h-full px-2.5 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-medium inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
-            >
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                title="设置中心（API 密钥与大模型）"
+                className="h-full px-2.5 hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-medium inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
+              >
               <Settings className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
               <span className="hidden 2xl:inline">设置</span>
             </button>
@@ -848,8 +808,6 @@ const DirectorConsoleApp: React.FC = () => {
             {showAssetBox && (
               <AssetBoxPanel
                 project={project}
-                serverInfo={serverInfo}
-                channelProbe={channelProbe}
                 history={history}
                 comments={comments}
                 currentFrame={currentFrame}
