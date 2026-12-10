@@ -1,20 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Bot,
   Box,
   Check,
+  CheckCircle2,
   ClipboardPlus,
   Copy,
   FileAudio,
   FileImage,
   FileVideo,
   FolderUp,
+  Globe,
   History,
   Loader2,
   MessageSquare,
   Music,
   Plus,
+  RefreshCw,
   RotateCcw,
   Scissors,
   Send,
@@ -25,6 +29,8 @@ import {
   User,
   Volume2,
   VolumeX,
+  Wifi,
+  XCircle,
 } from "lucide-react";
 import type {
   AudioTrackItem,
@@ -37,11 +43,38 @@ import {
   studioApi,
   type ReferenceAnalysisResult,
   type ReviewCommentItem,
+  type ServerInfo,
 } from "../api";
+import {
+  buildLanSwitchUrl,
+  createBatchChannelContext,
+  formatBytes,
+  formatSpeed,
+  uploadFileResumable,
+  type BatchChannelContext,
+  type ChannelProbeResult,
+  type UploadChannelKind,
+  type UploadItemStatus,
+} from "../upload-manager";
 import { MediaToolsPanel } from "./MediaToolsPanel";
+
+interface UploadQueueRow {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  status: UploadItemStatus;
+  percent: number;
+  speedBps: number;
+  detail: string;
+  channel: UploadChannelKind;
+  error?: string;
+}
 
 interface AssetBoxPanelProps {
   project: TimelineProject;
+  serverInfo?: ServerInfo | null;
+  channelProbe?: ChannelProbeResult | null;
   history: HistoryEntry[];
   comments: ReviewCommentItem[];
   currentFrame: number;
@@ -76,6 +109,8 @@ const KIND_LABELS: Record<AudioTrackItem["kind"], { text: string; color: string 
 
 export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   project,
+  serverInfo,
+  channelProbe,
   history,
   comments,
   currentFrame,
@@ -94,7 +129,10 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   navNonce,
 }) => {
   const [tab, setTab] = useState<"assets" | "tools" | "log">("assets");
-  const [uploading, setUploading] = useState<number | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<UploadQueueRow[]>([]);
+  const [activeChannelKind, setActiveChannelKind] = useState<UploadChannelKind>(() =>
+    channelProbe?.currentChannel === "lan" ? "lan" : "public",
+  );
   const [extractingAssetId, setExtractingAssetId] = useState<string | null>(null);
   const [trimmingSilenceId, setTrimmingSilenceId] = useState<string | null>(null);
   const [analyzingRefId, setAnalyzingRefId] = useState<string | null>(null);
@@ -125,21 +163,90 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const unresolvedCount = comments.filter((c) => !c.resolved).length;
   const fps = Math.max(1, project.meta.fps || 30);
 
+  useEffect(() => {
+    if (channelProbe?.currentChannel) {
+      setActiveChannelKind(channelProbe.currentChannel);
+    }
+  }, [channelProbe?.currentChannel]);
+
+  const updateQueueRow = (rowId: string, patch: Partial<UploadQueueRow>) => {
+    setUploadQueue((prev) =>
+      prev.map((row) => (row.id === rowId ? { ...row, ...patch } : row)),
+    );
+  };
+
+  const runSingleQueueUpload = async (row: UploadQueueRow, channelCtx: BatchChannelContext) => {
+    try {
+      const res = await uploadFileResumable({
+        projectId: project.id,
+        file: row.file,
+        channelCtx,
+        onUpdate: (ev) => {
+          setActiveChannelKind(ev.channel);
+          updateQueueRow(row.id, {
+            status: ev.status,
+            percent: ev.percent,
+            speedBps: ev.speedBps,
+            detail: ev.detail,
+            channel: ev.channel,
+            error: ev.error,
+          });
+        },
+        onChannelDegraded: (fallbackUrl) => {
+          setActiveChannelKind("degraded-cf");
+          onToast(`局域网连接中断，已自动降级到公网隧道 (${fallbackUrl}) 继续上传`, "info");
+        },
+      });
+      onProjectUpdated(res.project);
+      onToast(`已上传素材「${res.asset.name}」`, "info");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "上传失败";
+      updateQueueRow(row.id, {
+        status: "failed",
+        detail: `失败：${msg}`,
+        error: msg,
+        channel: channelCtx.channel,
+      });
+      onToast(`「${row.name}」上传失败：${msg}`, "error");
+    }
+  };
+
   const handleUploadFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) return;
-    for (const file of arr) {
-      setUploading(5);
-      try {
-        const res = await studioApi.uploadAsset(project.id, file, setUploading);
-        onProjectUpdated(res.project);
-        onToast(`已上传素材「${res.asset.name}」`, "info");
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : "上传失败", "error");
-      } finally {
-        setUploading(null);
-      }
+
+    const channelCtx = createBatchChannelContext(serverInfo ?? null);
+    setActiveChannelKind(channelCtx.channel);
+
+    const newRows: UploadQueueRow[] = arr.map((file, idx) => ({
+      id: `uq_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      file,
+      name: file.name,
+      size: file.size,
+      status: "queued",
+      percent: 0,
+      speedBps: 0,
+      detail: "排队等待上传...",
+      channel: channelCtx.channel,
+    }));
+
+    setUploadQueue((prev) => [...newRows, ...prev].slice(0, 30));
+
+    // Process each file independently so 1 failed file never blocks the rest of the batch
+    for (const row of newRows) {
+      await runSingleQueueUpload(row, channelCtx);
     }
+  };
+
+  const handleRetryQueueItem = async (row: UploadQueueRow) => {
+    const channelCtx = createBatchChannelContext(serverInfo ?? null);
+    updateQueueRow(row.id, {
+      status: "checking",
+      error: undefined,
+      detail: "正在重新检查断点续传进度...",
+      channel: channelCtx.channel,
+    });
+    await runSingleQueueUpload(row, channelCtx);
   };
 
   const handleAddAudioToFfmpeg = async (asset: MediaAsset, kind: AudioTrackItem["kind"]) => {
@@ -413,21 +520,164 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 e.target.value = "";
               }}
             />
-            {uploading !== null ? (
-              <div className="flex items-center justify-center gap-2 text-[var(--ba-blue-text)] font-bold">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                上传中 {uploading}%...
+            {uploadQueue.some((r) => r.status === "uploading" || r.status === "retrying" || r.status === "checking" || r.status === "verifying") ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-center gap-2 text-[var(--ba-blue-text)] font-bold">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  上传队列进行中（可继续拖入更多文件）
+                </div>
+                <div className="text-xs text-[var(--ba-muted)]">
+                  当前通道：{activeChannelKind === "lan" ? "局域网直连" : activeChannelKind === "degraded-cf" ? "公网隧道（已降级）" : "公网隧道"}
+                </div>
               </div>
             ) : (
               <>
                 <Upload className="w-4 h-4 mx-auto text-[var(--ba-icon)]" />
                 <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">拖入或点击上传素材</div>
                 <div className="text-xs text-[var(--ba-muted)]">
-                  截图、参考爆款 MP4、BGM、配音、3D 模型 (.glb/.gltf)
+                  支持 3MB 分片断点续传 · 截图、MP4、BGM、配音、3D (.glb/.gltf)
                 </div>
               </>
             )}
           </div>
+
+          {/* Current Upload Channel Strip */}
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] text-xs">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {activeChannelKind === "lan" ? (
+                <Wifi className="w-3.5 h-3.5 text-[var(--ba-blue-text)] shrink-0" />
+              ) : (
+                <Globe className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+              )}
+              <span className="font-bold text-[var(--ba-text)] truncate">
+                {activeChannelKind === "lan"
+                  ? "局域网直连"
+                  : activeChannelKind === "degraded-cf"
+                    ? "公网隧道（已降级）"
+                    : "公网隧道"}
+              </span>
+            </div>
+            {channelProbe?.currentChannel === "public" && channelProbe.lanBaseUrl ? (
+              <a
+                href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
+                className="shrink-0 text-[var(--ba-blue-text)] font-semibold hover:underline"
+                title={`整站切换至局域网直连入口：${channelProbe.lanBaseUrl}`}
+              >
+                切局域网直连
+              </a>
+            ) : (
+              <button
+                onClick={onOpenSettings}
+                className="shrink-0 text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
+                title="在设置中心配置局域网直连地址"
+              >
+                {channelProbe?.lanBaseUrl ? "通道设置" : "配局域网加速"}
+              </button>
+            )}
+          </div>
+
+          {/* Per-File Resumable Upload Queue State Machine */}
+          {uploadQueue.length > 0 && (
+            <div className="p-2.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-[var(--ba-text)]">
+                  上传任务队列 ({uploadQueue.filter((r) => r.status === "done").length}/{uploadQueue.length})
+                </span>
+                {uploadQueue.some((r) => r.status === "done" || r.status === "failed") && (
+                  <button
+                    onClick={() =>
+                      setUploadQueue((prev) =>
+                        prev.filter((r) => r.status !== "done"),
+                      )
+                    }
+                    className="text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
+                  >
+                    清除已完成
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                {uploadQueue.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`p-2 rounded-xl border text-xs space-y-1.5 ${
+                      row.status === "failed"
+                        ? "border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)]"
+                        : row.status === "retrying"
+                          ? "border-[var(--ba-yellow-border)] bg-[var(--ba-yellow-bg)]"
+                          : "border-[var(--ba-border)] bg-[var(--ba-panel-2)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {row.status === "done" ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[var(--ba-blue-text)] shrink-0" />
+                        ) : row.status === "failed" ? (
+                          <XCircle className="w-3.5 h-3.5 text-[var(--ba-pink-text)] shrink-0" />
+                        ) : row.status === "retrying" ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-[var(--ba-yellow-text)] shrink-0" />
+                        ) : (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-icon)] shrink-0" />
+                        )}
+                        <span className="font-semibold text-[var(--ba-text)] truncate" title={row.name}>
+                          {row.name}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[var(--ba-muted)] shrink-0 tabular-nums">
+                        {formatBytes(row.size)}
+                      </span>
+                    </div>
+
+                    {/* Progress bar */}
+                    <div className="h-1.5 w-full rounded-full bg-[var(--ba-bg)] overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          row.status === "failed"
+                            ? "bg-[var(--ba-pink-solid)]"
+                            : row.status === "retrying"
+                              ? "bg-[var(--ba-yellow-solid)]"
+                              : "bg-[var(--ba-primary)]"
+                        }`}
+                        style={{ width: `${Math.max(row.status === "queued" ? 2 : 4, row.percent)}%` }}
+                      />
+                    </div>
+
+                    {/* Status line + manual retry button */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`truncate font-mono ${
+                          row.status === "failed"
+                            ? "text-[var(--ba-pink-text)] font-semibold"
+                            : row.status === "retrying"
+                              ? "text-[var(--ba-yellow-text)] font-semibold"
+                              : "text-[var(--ba-muted)]"
+                        }`}
+                        title={row.detail}
+                      >
+                        {row.detail}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {row.status === "uploading" && row.speedBps > 0 && (
+                          <span className="px-1.5 py-0.2 rounded bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-mono font-semibold tabular-nums">
+                            {formatSpeed(row.speedBps)}
+                          </span>
+                        )}
+                        {row.status === "failed" && (
+                          <button
+                            onClick={() => void handleRetryQueueItem(row)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            重试
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Reference Video Analysis Result Preview */}
           {refResult && (

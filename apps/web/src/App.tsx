@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Film,
+  Globe,
   LayoutGrid,
   MonitorCheck,
   Moon,
@@ -54,6 +55,11 @@ import { TemplateLibraryModal } from "./components/TemplateLibraryModal";
 import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
+import {
+  buildLanSwitchUrl,
+  probeDualChannel,
+  type ChannelProbeResult,
+} from "./upload-manager";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -71,6 +77,7 @@ export const App: React.FC = () => {
 
 const DirectorConsoleApp: React.FC = () => {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [channelProbe, setChannelProbe] = useState<ChannelProbeResult | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<TimelineProject | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -234,6 +241,11 @@ const DirectorConsoleApp: React.FC = () => {
     try {
       const info = await studioApi.getServerInfo();
       setServerInfo(info);
+      // Dual-channel probe: 800ms LAN /health check (5-min session cache), auto top-level switch to LAN if reachable
+      const probe = await probeDualChannel(info, { autoRedirect: true });
+      setChannelProbe(probe);
+      if (probe.redirecting) return;
+
       const list = await studioApi.listProjects();
       setProjects(list.projects);
       setAuthNeeded(false);
@@ -612,7 +624,7 @@ const DirectorConsoleApp: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Live WS Sync + Local 4K Worker Status Pill */}
+          {/* Live WS Sync + Network Channel Pill + Local 4K Worker Status Pill */}
           <div
             title={wsConnected ? "WebSocket 实时同步正常" : "WebSocket 重连中"}
             className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border ${
@@ -624,6 +636,40 @@ const DirectorConsoleApp: React.FC = () => {
             {wsConnected ? <Wifi className="w-3 h-3 text-[var(--ba-icon)]" /> : <WifiOff className="w-3 h-3" />}
             {wsConnected ? "同步" : "重连"}
           </div>
+
+          {channelProbe && (
+            channelProbe.currentChannel === "lan" ? (
+              <div
+                title={`当前通道：局域网直连（${channelProbe.lanBaseUrl || window.location.origin}）${channelProbe.publicBaseUrl ? ` · 断线自动降级至 ${channelProbe.publicBaseUrl}` : ""}`}
+                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-border)]"
+              >
+                <Wifi className="w-3 h-3 text-[var(--ba-icon)]" />
+                局域网直连
+              </div>
+            ) : channelProbe.lanBaseUrl ? (
+              <a
+                href={buildLanSwitchUrl(channelProbe.lanBaseUrl)}
+                title={
+                  channelProbe.lanReachable === "mixed-blocked"
+                    ? `当前：公网隧道（浏览器混合内容策略限制自动探测 HTTP 局域网，点此直接整站切到局域网直连：${channelProbe.lanBaseUrl}）`
+                    : `当前：公网隧道（局域网 ${channelProbe.lanBaseUrl} 暂不可达，在宿舍内可点此直连）`
+                }
+                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft)] border-[var(--ba-border)] transition"
+              >
+                <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
+                公网隧道 · 切局域网
+              </a>
+            ) : (
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                title="当前：公网隧道（点击前往设置中心配置局域网直连地址加速上传）"
+                className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold border bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] border-[var(--ba-border)] transition cursor-pointer"
+              >
+                <Globe className="w-3 h-3 text-[var(--ba-icon)]" />
+                公网隧道
+              </button>
+            )
+          )}
 
           {isRemoteOnly && (
             <button
@@ -816,6 +862,8 @@ const DirectorConsoleApp: React.FC = () => {
             {showAssetBox && (
               <AssetBoxPanel
                 project={project}
+                serverInfo={serverInfo}
+                channelProbe={channelProbe}
                 history={history}
                 comments={comments}
                 currentFrame={currentFrame}

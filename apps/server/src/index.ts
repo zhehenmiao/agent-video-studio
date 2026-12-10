@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -80,7 +81,27 @@ async function main() {
     bodyLimit: 50 * 1024 * 1024, // 50 MB per request (large uploads use chunked endpoint for CF)
   });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, {
+    origin: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "X-Studio-Actor",
+      "X-Worker-Name",
+      "Mcp-Session-Id",
+    ],
+  });
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (
+      request.headers["access-control-request-private-network"] === "true" ||
+      request.url.startsWith("/health") ||
+      request.url.startsWith("/api/")
+    ) {
+      reply.header("Access-Control-Allow-Private-Network", "true");
+    }
+    return payload;
+  });
   await app.register(multipart, { limits: { fileSize: 95 * 1024 * 1024 } });
   await app.register(websocket);
 
@@ -460,10 +481,15 @@ async function main() {
       (request.headers["x-forwarded-host"] as string) || request.headers.host;
     const publicBaseUrl =
       process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : config.publicBaseUrl);
+    const net = settings.getEffective().network;
+    const effectivePublic = (net.publicBaseUrl || publicBaseUrl).replace(/\/$/, "");
     return {
-      publicBaseUrl: publicBaseUrl.replace(/\/$/, ""),
-      mcpUrl: `${publicBaseUrl.replace(/\/$/, "")}/mcp`,
-      skillUrl: `${publicBaseUrl.replace(/\/$/, "")}/skill.md`,
+      publicBaseUrl: effectivePublic,
+      lanBaseUrl: net.lanBaseUrl || null,
+      preferLan: net.preferLan,
+      clientIp: request.ip,
+      mcpUrl: `${effectivePublic}/mcp`,
+      skillUrl: `${effectivePublic}/skill.md`,
       authEnabled: Boolean(config.apiToken),
       renderConcurrency: config.renderConcurrency,
       renderMode: config.renderMode,
@@ -1297,56 +1323,185 @@ async function main() {
     return { project: restored, history: store.listHistory(id, 40) };
   });
 
-  // ── Asset Uploads (Standard Multipart + CF-safe Chunked + URL Import) ───
+  // ── Asset Uploads (Standard Multipart + Resumable CF-safe Chunked + URL Import) ─
   app.post("/api/v1/projects/:id/assets", async (request, reply) => {
     const { id } = request.params as { id: string };
     if (!store.getProject(id)) return reply.code(404).send({ error: "Project not found" });
-    const file = await request.file();
-    if (!file) return reply.code(400).send({ error: "Missing multipart file field" });
+    const expectedBytes = Number(request.headers["content-length"] || 0);
+    let receivedBytes = 0;
+    let fileNameForLog = "(unknown)";
+    let destPath: string | null = null;
 
-    const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
-    const safeName = sanitizeFilename(file.filename);
-    const storedName = `${assetId}_${safeName}`;
-    const destPath = path.join(config.assetsDir, storedName);
-
-    await pipeline(file.file, fs.createWriteStream(destPath));
-    const stat = fs.statSync(destPath);
-
-    const asset: MediaAsset = {
-      id: assetId,
-      name: file.filename,
-      kind: inferAssetKind(file.mimetype, safeName),
-      url: `/media/assets/${storedName}`,
-      localPath: destPath,
-      mimeType: file.mimetype,
-      sizeBytes: stat.size,
-      createdAt: new Date().toISOString(),
+    const onAborted = () => {
+      app.log.warn(
+        {
+          projectId: id,
+          filename: fileNameForLog,
+          receivedBytes,
+          expectedBytes,
+          clientIp: request.ip,
+        },
+        "Multipart asset upload aborted by client/tunnel",
+      );
     };
+    request.raw.once("aborted", onAborted);
 
-    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
-    const applied = store.applyOperation(
-      id,
-      { type: "asset.upsert", asset },
-      actor,
-      "asset_upload",
-    );
-    hub.broadcastProject(applied.project, applied.entry);
-    return reply.code(201).send({ asset, project: applied.project });
+    try {
+      const file = await request.file();
+      if (!file) return reply.code(400).send({ error: "Missing multipart file field" });
+      fileNameForLog = file.filename;
+
+      const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+      const safeName = sanitizeFilename(file.filename);
+      const storedName = `${assetId}_${safeName}`;
+      destPath = path.join(config.assetsDir, storedName);
+
+      const byteCounter = new Transform({
+        transform(chunk, _enc, cb) {
+          receivedBytes += chunk.length;
+          cb(null, chunk);
+        },
+      });
+      await pipeline(file.file, byteCounter, fs.createWriteStream(destPath));
+      const stat = fs.statSync(destPath);
+
+      const asset: MediaAsset = {
+        id: assetId,
+        name: file.filename,
+        kind: inferAssetKind(file.mimetype, safeName),
+        url: `/media/assets/${storedName}`,
+        localPath: destPath,
+        mimeType: file.mimetype,
+        sizeBytes: stat.size,
+        createdAt: new Date().toISOString(),
+      };
+
+      const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+      const applied = store.applyOperation(
+        id,
+        { type: "asset.upsert", asset },
+        actor,
+        "asset_upload",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+      app.log.info(
+        { projectId: id, assetId, filename: file.filename, sizeBytes: stat.size, clientIp: request.ip },
+        "Multipart asset upload completed",
+      );
+      return reply.code(201).send({ asset, project: applied.project });
+    } catch (err) {
+      app.log.warn(
+        {
+          projectId: id,
+          filename: fileNameForLog,
+          receivedBytes,
+          expectedBytes,
+          clientIp: request.ip,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "Multipart asset upload failed",
+      );
+      if (destPath && fs.existsSync(destPath)) {
+        try {
+          fs.rmSync(destPath, { force: true });
+        } catch {}
+      }
+      throw err;
+    } finally {
+      request.raw.off("aborted", onAborted);
+    }
+  });
+
+  app.get("/api/v1/projects/:id/assets/chunk/status", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "Project not found" });
+    const q = request.query as { uploadId?: string };
+    const uploadId = sanitizeFilename(q.uploadId || "");
+    if (!uploadId) return reply.code(400).send({ error: "uploadId required" });
+
+    const dir = path.join(config.chunksDir, uploadId);
+    if (!fs.existsSync(dir)) {
+      return { uploadId, uploadedIndices: [], chunkSizes: {}, uploadedBytes: 0 };
+    }
+
+    const uploadedIndices: number[] = [];
+    const chunkSizes: Record<number, number> = {};
+    let uploadedBytes = 0;
+    for (const entry of fs.readdirSync(dir)) {
+      const m = entry.match(/^(\d+)\.part$/);
+      if (!m) continue;
+      const idx = Number(m[1]);
+      const full = path.join(dir, entry);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile() && st.size > 0) {
+          uploadedIndices.push(idx);
+          chunkSizes[idx] = st.size;
+          uploadedBytes += st.size;
+        }
+      } catch {}
+    }
+    uploadedIndices.sort((a, b) => a - b);
+    return { uploadId, uploadedIndices, chunkSizes, uploadedBytes };
   });
 
   app.post("/api/v1/projects/:id/assets/chunk", async (request, reply) => {
-    const q = request.query as { uploadId?: string; index?: string };
+    const { id } = request.params as { id: string };
+    if (!store.getProject(id)) return reply.code(404).send({ error: "Project not found" });
+    const q = request.query as {
+      uploadId?: string;
+      index?: string;
+      totalChunks?: string;
+      totalSize?: string;
+      filename?: string;
+    };
     const uploadId = sanitizeFilename(q.uploadId || "");
     const index = Number(q.index);
+    const expectedBytes = Number(request.headers["content-length"] || 0);
     if (!uploadId || !Number.isInteger(index) || index < 0) {
       return reply.code(400).send({ error: "uploadId and non-negative integer index required" });
     }
-    const dir = path.join(config.chunksDir, uploadId);
-    fs.mkdirSync(dir, { recursive: true });
     const chunkBuf = Buffer.isBuffer(request.body)
       ? request.body
       : Buffer.from(typeof request.body === "string" ? request.body : "");
-    fs.writeFileSync(path.join(dir, `${String(index).padStart(6, "0")}.part`), chunkBuf);
+    if (expectedBytes > 0 && chunkBuf.length !== expectedBytes) {
+      app.log.warn(
+        {
+          projectId: id,
+          uploadId,
+          index,
+          receivedBytes: chunkBuf.length,
+          expectedBytes,
+          clientIp: request.ip,
+        },
+        "Chunk upload truncated/incomplete",
+      );
+      return reply.code(400).send({
+        error: `分片 ${index} 字节不完整（收到 ${chunkBuf.length} / 期望 ${expectedBytes} 字节）`,
+      });
+    }
+
+    const dir = path.join(config.chunksDir, uploadId);
+    fs.mkdirSync(dir, { recursive: true });
+    const partPath = path.join(dir, `${String(index).padStart(6, "0")}.part`);
+    const tmpPath = `${partPath}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+    fs.writeFileSync(tmpPath, chunkBuf);
+    fs.renameSync(tmpPath, partPath);
+
+    try {
+      fs.writeFileSync(
+        path.join(dir, "meta.json"),
+        JSON.stringify({
+          projectId: id,
+          uploadId,
+          filename: q.filename || undefined,
+          totalChunks: q.totalChunks ? Number(q.totalChunks) : undefined,
+          totalSize: q.totalSize ? Number(q.totalSize) : undefined,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+    } catch {}
+
     return { ok: true, uploadId, index, bytes: chunkBuf.length };
   });
 
@@ -1358,6 +1513,8 @@ async function main() {
       filename?: string;
       mimeType?: string;
       totalChunks?: number;
+      totalSize?: number;
+      sha256?: string;
     };
     const uploadId = sanitizeFilename(body.uploadId || "");
     const dir = path.join(config.chunksDir, uploadId);
@@ -1365,23 +1522,93 @@ async function main() {
       return reply.code(400).send({ error: "Chunk directory not found" });
     }
 
-    const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
+    let orderedParts: string[];
+    if (typeof body.totalChunks === "number" && Number.isInteger(body.totalChunks) && body.totalChunks > 0) {
+      const missingIndices: number[] = [];
+      orderedParts = [];
+      for (let i = 0; i < body.totalChunks; i++) {
+        const partName = `${String(i).padStart(6, "0")}.part`;
+        const full = path.join(dir, partName);
+        if (!fs.existsSync(full)) {
+          missingIndices.push(i);
+        } else {
+          orderedParts.push(partName);
+        }
+      }
+      if (missingIndices.length > 0) {
+        return reply.code(400).send({
+          error: `缺少 ${missingIndices.length} 个分片，请补传后再合并`,
+          missingIndices,
+        });
+      }
+    } else {
+      orderedParts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
+      if (orderedParts.length === 0) {
+        return reply.code(400).send({ error: "No uploaded chunks found" });
+      }
+    }
+
     const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
     const safeName = sanitizeFilename(body.filename || "upload.bin");
     const storedName = `${assetId}_${safeName}`;
     const destPath = path.join(config.assetsDir, storedName);
 
+    const hash = crypto.createHash("sha256");
+    let assembledBytes = 0;
     const out = fs.createWriteStream(destPath);
-    for (const part of parts) {
-      out.write(fs.readFileSync(path.join(dir, part)));
+    try {
+      for (const part of orderedParts) {
+        const buf = fs.readFileSync(path.join(dir, part));
+        assembledBytes += buf.length;
+        hash.update(buf);
+        if (!out.write(buf)) {
+          await new Promise<void>((r) => out.once("drain", r));
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end(() => resolve());
+        out.on("error", reject);
+      });
+    } catch (err) {
+      try {
+        out.destroy();
+        if (fs.existsSync(destPath)) fs.rmSync(destPath, { force: true });
+      } catch {}
+      throw err;
     }
-    await new Promise<void>((resolve, reject) => {
-      out.end(() => resolve());
-      out.on("error", reject);
-    });
+
+    const actualSha256 = hash.digest("hex");
+    if (typeof body.totalSize === "number" && body.totalSize > 0 && assembledBytes !== body.totalSize) {
+      try {
+        fs.rmSync(destPath, { force: true });
+      } catch {}
+      app.log.warn(
+        { projectId: id, uploadId, assembledBytes, expectedSize: body.totalSize, clientIp: request.ip },
+        "Chunked upload size verification failed",
+      );
+      return reply.code(400).send({
+        error: `文件合并大小校验失败（实际 ${assembledBytes} 字节，期望 ${body.totalSize} 字节）`,
+      });
+    }
+    if (
+      typeof body.sha256 === "string" &&
+      body.sha256.trim() &&
+      actualSha256 !== body.sha256.trim().toLowerCase()
+    ) {
+      try {
+        fs.rmSync(destPath, { force: true });
+      } catch {}
+      app.log.warn(
+        { projectId: id, uploadId, actualSha256, expectedSha256: body.sha256, clientIp: request.ip },
+        "Chunked upload SHA-256 verification failed",
+      );
+      return reply.code(400).send({
+        error: "文件合并 SHA-256 哈希校验失败，请重新上传",
+      });
+    }
+
     fs.rmSync(dir, { recursive: true, force: true });
 
-    const stat = fs.statSync(destPath);
     const asset: MediaAsset = {
       id: assetId,
       name: body.filename || safeName,
@@ -1389,7 +1616,7 @@ async function main() {
       url: `/media/assets/${storedName}`,
       localPath: destPath,
       mimeType: body.mimeType || "application/octet-stream",
-      sizeBytes: stat.size,
+      sizeBytes: assembledBytes,
       createdAt: new Date().toISOString(),
     };
     const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
@@ -1400,7 +1627,18 @@ async function main() {
       "asset_chunk_upload",
     );
     hub.broadcastProject(applied.project, applied.entry);
-    return reply.code(201).send({ asset, project: applied.project });
+    app.log.info(
+      {
+        projectId: id,
+        assetId,
+        filename: asset.name,
+        sizeBytes: assembledBytes,
+        totalChunks: orderedParts.length,
+        clientIp: request.ip,
+      },
+      "Chunked asset upload completed & verified",
+    );
+    return reply.code(201).send({ asset, project: applied.project, verifiedBytes: assembledBytes, sha256: actualSha256 });
   });
 
   app.post("/api/v1/projects/:id/assets/import-url", async (request, reply) => {
@@ -1975,6 +2213,40 @@ async function main() {
     { parseAs: "buffer" },
     (_req, body, done) => done(null, body),
   );
+
+  // Periodic orphan chunk cleanup (removes abandoned chunk directories older than 6 hours)
+  const cleanupOrphanChunks = () => {
+    const MAX_AGE_MS = 6 * 60 * 60_000;
+    if (!fs.existsSync(config.chunksDir)) return;
+    const now = Date.now();
+    let cleaned = 0;
+    for (const entry of fs.readdirSync(config.chunksDir)) {
+      const full = path.join(config.chunksDir, entry);
+      try {
+        const st = fs.statSync(full);
+        if (!st.isDirectory()) continue;
+        let lastTouchedMs = st.mtimeMs;
+        const metaPath = path.join(full, "meta.json");
+        if (fs.existsSync(metaPath)) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { updatedAt?: string };
+            const parsed = Date.parse(meta.updatedAt || "");
+            if (Number.isFinite(parsed) && parsed > 0) lastTouchedMs = parsed;
+          } catch {}
+        }
+        if (now - lastTouchedMs > MAX_AGE_MS) {
+          fs.rmSync(full, { recursive: true, force: true });
+          cleaned++;
+        }
+      } catch {}
+    }
+    if (cleaned > 0) {
+      app.log.info(`Cleaned up ${cleaned} orphan upload chunk director(y/ies)`);
+    }
+  };
+  cleanupOrphanChunks();
+  const orphanChunkTimer = setInterval(cleanupOrphanChunks, 30 * 60_000);
+  orphanChunkTimer.unref();
 
   // Clean up any stale "running" render jobs left over from a previous crash/restart
   const startupRecovered = store.recoverStaleRunningJobs(0);

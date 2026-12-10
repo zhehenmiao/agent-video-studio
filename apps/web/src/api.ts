@@ -25,6 +25,9 @@ export function setSavedToken(token: string) {
 
 export interface ServerInfo {
   publicBaseUrl: string;
+  lanBaseUrl?: string | null;
+  preferLan?: boolean;
+  clientIp?: string;
   mcpUrl: string;
   skillUrl: string;
   authEnabled: boolean;
@@ -875,6 +878,12 @@ export interface AiMediaTask {
 export type ReasoningEffortLevel = "" | "off" | "low" | "medium" | "high" | "max";
 
 export interface StudioClientSettings {
+  network: {
+    lanBaseUrl: string;
+    publicBaseUrl: string;
+    preferLan: boolean;
+    configured: boolean;
+  };
   director: {
     apiBase: string;
     apiKey: string;

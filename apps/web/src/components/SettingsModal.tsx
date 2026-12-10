@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Bot,
   CheckCircle2,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Mic,
@@ -23,7 +24,7 @@ interface SettingsModalProps {
 type TestResult = { ok: boolean; latencyMs: number; message: string };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }) => {
-  const [tab, setTab] = useState<"director" | "tts" | "stock" | "ai">("director");
+  const [tab, setTab] = useState<"director" | "tts" | "stock" | "ai" | "network">("director");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -185,6 +186,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
               ["tts", "配音与字幕 (TTS / Whisper)", Mic],
               ["stock", "免版权素材与音效", Search],
               ["ai", "AI 生图与生视频", Sparkles],
+              ["network", "局域网/上传通道", Globe],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -1140,6 +1142,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                           />
                         </div>
                       </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {tab === "network" && (
+                <div className="space-y-4">
+                  <section className="rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] p-4 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <Globe className="w-4 h-4 text-[var(--ba-icon)]" />
+                        双层网络通道 · 局域网优先，CF 公网隧道兜底
+                      </div>
+                      {renderStatusBadge(Boolean(data.network?.lanBaseUrl))}
+                    </div>
+                    <p className="text-[0.8125rem] text-[var(--ba-muted)] leading-relaxed">
+                      在宿舍/同局域网内访问公网域名时，前端会先 800ms 短超时探测局域网地址；连通则整站切换至局域网同源入口（满速直传、避开浏览器混合内容限制）；离开局域网（如切手机流量）自动走公网隧道。若局域网上传中途断开，批量任务会自动降级到公网隧道续传剩余文件。
+                    </p>
+
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-[0.8125rem] font-semibold mb-1">
+                          局域网直连地址（LAN Base URL）
+                        </label>
+                        <input
+                          type="text"
+                          value={data.network?.lanBaseUrl ?? ""}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              network: {
+                                ...(data.network ?? { lanBaseUrl: "", publicBaseUrl: "", preferLan: true, configured: false }),
+                                lanBaseUrl: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="例如：http://192.168.1.103:3000"
+                          className="w-full rounded-lg px-3 py-2 border text-sm font-mono"
+                          style={inputStyle}
+                        />
+                        <p className="text-xs text-[var(--ba-muted)] mt-1">
+                          提示：两个入口共用同一 API_TOKEN；浏览器按域名独立保存令牌，首次进入局域网入口填一次即可永久记住。
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-[0.8125rem] font-semibold mb-1">
+                          公网隧道兜底地址（Public Base URL，用于局域网断开时自动降级续传）
+                        </label>
+                        <input
+                          type="text"
+                          value={data.network?.publicBaseUrl ?? ""}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              network: {
+                                ...(data.network ?? { lanBaseUrl: "", publicBaseUrl: "", preferLan: true, configured: false }),
+                                publicBaseUrl: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="例如：https://video.cgzhm.top"
+                          className="w-full rounded-lg px-3 py-2 border text-sm font-mono"
+                          style={inputStyle}
+                        />
+                      </div>
+
+                      <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={data.network?.preferLan ?? true}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              network: {
+                                ...(data.network ?? { lanBaseUrl: "", publicBaseUrl: "", preferLan: true, configured: false }),
+                                preferLan: e.target.checked,
+                              },
+                            })
+                          }
+                          className="accent-[#128AFA]"
+                        />
+                        <span>从公网域名打开时自动探测局域网（800ms），连通即切换至局域网直连（5 分钟会话缓存）</span>
+                      </label>
+
+                      {renderTestBtn("lan")}
                     </div>
                   </section>
                 </div>
