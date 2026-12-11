@@ -78,7 +78,7 @@ export class RenderQueue {
     const tempDir = path.join(config.qaDir, `_tmp_${job.id}`);
 
     try {
-      const project = this.store.getProject(job.projectId);
+      const project = this.store.getProjectForRender(job.projectId);
       if (!project) {
         throw new Error(`Project "${job.projectId}" not found.`);
       }

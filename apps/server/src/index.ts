@@ -157,7 +157,7 @@ async function main() {
       durationUs: number;
     };
   } => {
-    const project = store.getProject(projectId);
+    const project = store.getProjectForRender(projectId);
     if (!project) throw new Error(`工程 "${projectId}" 不存在。`);
 
     const draft = buildJianyingDraft(project, {
@@ -473,70 +473,84 @@ async function main() {
     };
   });
 
-  const deleteProjectAsset = (
-    projectId: string,
-    assetId: string,
-    actor: "human" | "agent" | "system" = "human",
-  ) => {
-    const project = store.getProject(projectId);
-    if (!project) {
-      const err = new Error(`Project "${projectId}" not found`) as Error & { statusCode?: number };
-      err.statusCode = 404;
-      throw err;
-    }
-    const target = project.assets[assetId];
-    if (!target) {
-      const err = new Error(`Asset "${assetId}" not found`) as Error & { statusCode?: number };
-      err.statusCode = 404;
-      throw err;
-    }
+    const isFileStillReferencedAnywhere = (resolvedFile: string, ignoreProjectId?: string, ignoreCollectionId?: string): boolean => {
+      const refInProjects = store.listProjects().some((summary) => {
+        if (ignoreProjectId && summary.id === ignoreProjectId) return false;
+        const other = store.getProject(summary.id);
+        if (!other) return false;
+        return Object.values(other.assets).some(
+          (a) => a.localPath && path.resolve(a.localPath) === resolvedFile,
+        );
+      });
+      if (refInProjects) return true;
+      return store.listCollections().some((col) => {
+        if (ignoreCollectionId && col.id === ignoreCollectionId) return false;
+        return Object.values(col.sharedAssets).some(
+          (a) => a.localPath && path.resolve(a.localPath) === resolvedFile,
+        );
+      });
+    };
 
-    const applied = store.applyOperation(
-      projectId,
-      { type: "asset.delete", assetId },
-      actor,
-      "asset_delete",
-    );
-    hub.broadcastProject(applied.project, applied.entry);
-
-    let fileRemoved = false;
-    let freedBytes = 0;
-    const localPath = target.localPath;
-    if (localPath && fs.existsSync(localPath)) {
+    const tryRemoveUnusedAssetFile = (
+      localPath: string | undefined,
+      ignoreProjectId?: string,
+      ignoreCollectionId?: string,
+    ): { fileRemoved: boolean; freedBytes: number } => {
+      if (!localPath || !fs.existsSync(localPath)) return { fileRemoved: false, freedBytes: 0 };
       const resolvedFile = path.resolve(localPath);
       const resolvedAssetsRoot = path.resolve(config.assetsDir);
       const isInsideAssetsDir =
         resolvedFile.startsWith(resolvedAssetsRoot + path.sep) ||
         resolvedFile === resolvedAssetsRoot;
-      if (isInsideAssetsDir) {
-        // Only remove physical file if no other project (e.g. cloned project) still references it
-        const stillReferenced = store.listProjects().some((summary) => {
-          if (summary.id === projectId) return false;
-          const other = store.getProject(summary.id);
-          if (!other) return false;
-          return Object.values(other.assets).some(
-            (a) => a.localPath && path.resolve(a.localPath) === resolvedFile,
-          );
-        });
-        if (!stillReferenced) {
-          try {
-            freedBytes = fs.statSync(resolvedFile).size;
-            fs.rmSync(resolvedFile, { force: true });
-            fileRemoved = true;
-          } catch {}
-        }
+      if (!isInsideAssetsDir) return { fileRemoved: false, freedBytes: 0 };
+      if (isFileStillReferencedAnywhere(resolvedFile, ignoreProjectId, ignoreCollectionId)) {
+        return { fileRemoved: false, freedBytes: 0 };
       }
-    }
-
-    return {
-      ok: true as const,
-      deletedAssetId: assetId,
-      deletedName: target.name,
-      fileRemoved,
-      freedBytes,
-      project: applied.project,
+      try {
+        const freedBytes = fs.statSync(resolvedFile).size;
+        fs.rmSync(resolvedFile, { force: true });
+        return { fileRemoved: true, freedBytes };
+      } catch {
+        return { fileRemoved: false, freedBytes: 0 };
+      }
     };
-  };
+
+    const deleteProjectAsset = (
+      projectId: string,
+      assetId: string,
+      actor: "human" | "agent" | "system" = "human",
+    ) => {
+      const project = store.getProject(projectId);
+      if (!project) {
+        const err = new Error(`Project "${projectId}" not found`) as Error & { statusCode?: number };
+        err.statusCode = 404;
+        throw err;
+      }
+      const target = project.assets[assetId];
+      if (!target) {
+        const err = new Error(`Asset "${assetId}" not found`) as Error & { statusCode?: number };
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const applied = store.applyOperation(
+        projectId,
+        { type: "asset.delete", assetId },
+        actor,
+        "asset_delete",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+
+      const { fileRemoved, freedBytes } = tryRemoveUnusedAssetFile(target.localPath, projectId);
+      return {
+        ok: true as const,
+        deletedAssetId: assetId,
+        deletedName: target.name,
+        fileRemoved,
+        freedBytes,
+        project: applied.project,
+      };
+    };
 
   // ── WebSocket Live Sync ─────────────────────────────────────────────────
   app.get("/ws", { websocket: true }, (socket, request) => {
@@ -586,8 +600,327 @@ async function main() {
     return { card };
   });
 
+  // ── Collections (Video Series + Shared Assets) REST API ─────────────────
+  app.get("/api/v1/collections", async () => ({ collections: store.listCollections() }));
+
+  app.post("/api/v1/collections", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      name?: string;
+      description?: string;
+      color?: string;
+      defaultWidth?: number;
+      defaultHeight?: number;
+      defaultFps?: number;
+      defaultWorkflowId?: string;
+      defaultThemePreset?: string;
+    };
+    if (!body.name?.trim()) return reply.code(400).send({ error: "合集名称不能为空" });
+    const collection = store.createCollection({
+      name: body.name.trim(),
+      description: body.description,
+      color: body.color,
+      defaultWidth: body.defaultWidth,
+      defaultHeight: body.defaultHeight,
+      defaultFps: body.defaultFps,
+      defaultWorkflowId: body.defaultWorkflowId
+        ? WorkflowIdSchema.catch("freeform").parse(body.defaultWorkflowId)
+        : undefined,
+      defaultThemePreset: body.defaultThemePreset
+        ? ThemeSkinPresetSchema.catch("default").parse(body.defaultThemePreset)
+        : undefined,
+    });
+    return reply.code(201).send({ collection });
+  });
+
+  app.get("/api/v1/collections/:colId", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    const collection = store.getCollection(colId);
+    if (!collection) return reply.code(404).send({ error: "合集不存在" });
+    return { collection, projects: store.listProjects(colId) };
+  });
+
+  app.patch("/api/v1/collections/:colId", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    const body = (request.body ?? {}) as {
+      name?: string;
+      description?: string;
+      color?: string;
+      defaultWidth?: number;
+      defaultHeight?: number;
+      defaultFps?: number;
+      defaultWorkflowId?: string;
+      defaultThemePreset?: string;
+    };
+    const updated = store.updateCollection(colId, {
+      name: body.name,
+      description: body.description,
+      color: body.color,
+      defaultWidth: body.defaultWidth,
+      defaultHeight: body.defaultHeight,
+      defaultFps: body.defaultFps,
+      defaultWorkflowId: body.defaultWorkflowId
+        ? WorkflowIdSchema.catch("freeform").parse(body.defaultWorkflowId)
+        : undefined,
+      defaultThemePreset: body.defaultThemePreset
+        ? ThemeSkinPresetSchema.catch("default").parse(body.defaultThemePreset)
+        : undefined,
+    });
+    if (!updated) return reply.code(404).send({ error: "合集不存在" });
+    return { collection: updated };
+  });
+
+  app.delete("/api/v1/collections/:colId", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    const res = store.deleteCollection(colId);
+    if (!res.deleted) return reply.code(404).send({ error: "合集不存在" });
+    let freedBytes = 0;
+    for (const a of res.removedSharedAssets) {
+      const rm = tryRemoveUnusedAssetFile(a.localPath, undefined, colId);
+      freedBytes += rm.freedBytes;
+    }
+    return { ok: true, movedProjectIds: res.movedProjectIds, freedBytes };
+  });
+
+  app.post("/api/v1/collections/:colId/assets", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    if (!store.getCollection(colId)) return reply.code(404).send({ error: "合集不存在" });
+    const file = await request.file();
+    if (!file) return reply.code(400).send({ error: "Missing multipart file field" });
+    const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const safeName = sanitizeFilename(file.filename);
+    const storedName = `${assetId}_${safeName}`;
+    const destPath = path.join(config.assetsDir, storedName);
+    try {
+      await pipeline(file.file, fs.createWriteStream(destPath));
+      const stat = fs.statSync(destPath);
+      const asset: MediaAsset = {
+        id: assetId,
+        name: file.filename,
+        kind: inferAssetKind(file.mimetype, safeName),
+        url: `/media/assets/${storedName}`,
+        localPath: destPath,
+        mimeType: file.mimetype,
+        sizeBytes: stat.size,
+        createdAt: new Date().toISOString(),
+      };
+      const collection = store.upsertCollectionAsset(colId, asset);
+      return reply.code(201).send({ asset, collection, sharedAssets: collection.sharedAssets });
+    } catch (err) {
+      if (fs.existsSync(destPath)) {
+        try {
+          fs.rmSync(destPath, { force: true });
+        } catch {}
+      }
+      throw err;
+    }
+  });
+
+  app.get("/api/v1/collections/:colId/assets/chunk/status", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    if (!store.getCollection(colId)) return reply.code(404).send({ error: "合集不存在" });
+    const q = request.query as { uploadId?: string };
+    const uploadId = sanitizeFilename(q.uploadId || "");
+    if (!uploadId) return reply.code(400).send({ error: "uploadId required" });
+    const dir = path.join(config.chunksDir, uploadId);
+    if (!fs.existsSync(dir)) {
+      return { uploadId, uploadedIndices: [], chunkSizes: {}, uploadedBytes: 0 };
+    }
+    const uploadedIndices: number[] = [];
+    const chunkSizes: Record<number, number> = {};
+    let uploadedBytes = 0;
+    for (const entry of fs.readdirSync(dir)) {
+      const m = entry.match(/^(\d+)\.part$/);
+      if (!m) continue;
+      const idx = Number(m[1]);
+      try {
+        const st = fs.statSync(path.join(dir, entry));
+        if (st.isFile() && st.size > 0) {
+          uploadedIndices.push(idx);
+          chunkSizes[idx] = st.size;
+          uploadedBytes += st.size;
+        }
+      } catch {}
+    }
+    uploadedIndices.sort((a, b) => a - b);
+    return { uploadId, uploadedIndices, chunkSizes, uploadedBytes };
+  });
+
+  app.post("/api/v1/collections/:colId/assets/chunk", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    if (!store.getCollection(colId)) return reply.code(404).send({ error: "合集不存在" });
+    const q = request.query as {
+      uploadId?: string;
+      index?: string;
+      totalChunks?: string;
+      totalSize?: string;
+      filename?: string;
+    };
+    const uploadId = sanitizeFilename(q.uploadId || "");
+    const index = Number(q.index);
+    if (!uploadId || !Number.isInteger(index) || index < 0) {
+      return reply.code(400).send({ error: "uploadId and non-negative integer index required" });
+    }
+    const chunkBuf = Buffer.isBuffer(request.body)
+      ? request.body
+      : Buffer.from(typeof request.body === "string" ? request.body : "");
+    const dir = path.join(config.chunksDir, uploadId);
+    fs.mkdirSync(dir, { recursive: true });
+    const partPath = path.join(dir, `${String(index).padStart(6, "0")}.part`);
+    const tmpPath = `${partPath}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+    fs.writeFileSync(tmpPath, chunkBuf);
+    fs.renameSync(tmpPath, partPath);
+    try {
+      fs.writeFileSync(
+        path.join(dir, "meta.json"),
+        JSON.stringify({ collectionId: colId, uploadId, filename: q.filename, updatedAt: new Date().toISOString() }),
+      );
+    } catch {}
+    return { ok: true, uploadId, index, bytes: chunkBuf.length };
+  });
+
+  app.post("/api/v1/collections/:colId/assets/chunk/complete", async (request, reply) => {
+    const { colId } = request.params as { colId: string };
+    if (!store.getCollection(colId)) return reply.code(404).send({ error: "合集不存在" });
+    const body = (request.body ?? {}) as {
+      uploadId?: string;
+      filename?: string;
+      mimeType?: string;
+      totalChunks?: number;
+      totalSize?: number;
+      sha256?: string;
+    };
+    const uploadId = sanitizeFilename(body.uploadId || "");
+    const dir = path.join(config.chunksDir, uploadId);
+    if (!uploadId || !fs.existsSync(dir)) return reply.code(400).send({ error: "Chunk directory not found" });
+
+    let orderedParts: string[];
+    if (typeof body.totalChunks === "number" && body.totalChunks > 0) {
+      const missingIndices: number[] = [];
+      orderedParts = [];
+      for (let i = 0; i < body.totalChunks; i++) {
+        const partName = `${String(i).padStart(6, "0")}.part`;
+        if (!fs.existsSync(path.join(dir, partName))) missingIndices.push(i);
+        else orderedParts.push(partName);
+      }
+      if (missingIndices.length > 0) {
+        return reply.code(400).send({ error: `缺少 ${missingIndices.length} 个分片`, missingIndices });
+      }
+    } else {
+      orderedParts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
+    }
+
+    const assetId = `asset_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const safeName = sanitizeFilename(body.filename || "upload.bin");
+    const storedName = `${assetId}_${safeName}`;
+    const destPath = path.join(config.assetsDir, storedName);
+    const hash = crypto.createHash("sha256");
+    let assembledBytes = 0;
+    const out = fs.createWriteStream(destPath);
+    for (const part of orderedParts) {
+      const buf = fs.readFileSync(path.join(dir, part));
+      assembledBytes += buf.length;
+      hash.update(buf);
+      if (!out.write(buf)) await new Promise<void>((r) => out.once("drain", r));
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.end(() => resolve());
+      out.on("error", reject);
+    });
+    const actualSha256 = hash.digest("hex");
+    if (typeof body.totalSize === "number" && body.totalSize > 0 && assembledBytes !== body.totalSize) {
+      try {
+        fs.rmSync(destPath, { force: true });
+      } catch {}
+      return reply.code(400).send({ error: `合并字节校验失败（实际 ${assembledBytes} / 期望 ${body.totalSize}）` });
+    }
+    if (body.sha256 && actualSha256 !== body.sha256.trim().toLowerCase()) {
+      try {
+        fs.rmSync(destPath, { force: true });
+      } catch {}
+      return reply.code(400).send({ error: "合并 SHA-256 校验失败" });
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    const asset: MediaAsset = {
+      id: assetId,
+      name: body.filename || safeName,
+      kind: inferAssetKind(body.mimeType || "application/octet-stream", safeName),
+      url: `/media/assets/${storedName}`,
+      localPath: destPath,
+      mimeType: body.mimeType || "application/octet-stream",
+      sizeBytes: assembledBytes,
+      createdAt: new Date().toISOString(),
+    };
+    const collection = store.upsertCollectionAsset(colId, asset);
+    return reply.code(201).send({ asset, collection, sharedAssets: collection.sharedAssets, verifiedBytes: assembledBytes, sha256: actualSha256 });
+  });
+
+  app.delete("/api/v1/collections/:colId/assets/:assetId", async (request, reply) => {
+    const { colId, assetId } = request.params as { colId: string; assetId: string };
+    try {
+      const { collection, removed } = store.deleteCollectionAsset(colId, assetId);
+      const { fileRemoved, freedBytes } = tryRemoveUnusedAssetFile(removed.localPath, undefined, colId);
+      return {
+        ok: true,
+        deletedAssetId: assetId,
+        deletedName: removed.name,
+        fileRemoved,
+        freedBytes,
+        collection,
+        sharedAssets: collection.sharedAssets,
+      };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/collection", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { collectionId?: string | null; episodeNumber?: number | null };
+    try {
+      const project = store.assignProjectCollection(
+        id,
+        body.collectionId ?? null,
+        body.episodeNumber,
+      );
+      const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+      hub.broadcastProject(project);
+      return {
+        project,
+        collection,
+        sharedAssets: collection?.sharedAssets ?? {},
+      };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/assets/:assetId/promote", async (request, reply) => {
+    const { id, assetId } = request.params as { id: string; assetId: string };
+    try {
+      const res = store.promoteProjectAssetToCollection(id, assetId);
+      hub.broadcastProject(res.project);
+      return {
+        ok: true,
+        asset: res.asset,
+        project: res.project,
+        collection: res.collection,
+        sharedAssets: res.collection.sharedAssets,
+      };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   // ── Projects REST API ───────────────────────────────────────────────────
-  app.get("/api/v1/projects", async () => ({ projects: store.listProjects() }));
+  app.get("/api/v1/projects", async (request) => {
+    const q = request.query as { collectionId?: string };
+    const filterCol = q.collectionId !== undefined ? q.collectionId : undefined;
+    return {
+      projects: store.listProjects(filterCol),
+      collections: store.listCollections(),
+    };
+  });
 
   app.post("/api/v1/projects", async (request, reply) => {
     const body = (request.body ?? {}) as {
@@ -599,6 +932,8 @@ async function main() {
       height?: number;
       fps?: number;
       durationInFrames?: number;
+      collectionId?: string | null;
+      episodeNumber?: number | null;
     };
     const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
     const parsedWf = body.workflowId ? WorkflowIdSchema.catch("freeform").parse(body.workflowId) : undefined;
@@ -612,19 +947,25 @@ async function main() {
         height: body.height,
         fps: body.fps,
         durationInFrames: body.durationInFrames,
+        collectionId: body.collectionId ?? null,
+        episodeNumber: body.episodeNumber ?? null,
       },
       actor,
     );
     hub.broadcastProject(project);
-    return reply.code(201).send({ project });
+    const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+    return reply.code(201).send({ project, collection, sharedAssets: collection?.sharedAssets ?? {} });
   });
 
   app.get("/api/v1/projects/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
     const project = store.getProject(id);
     if (!project) return reply.code(404).send({ error: "Project not found" });
+    const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
     return {
       project,
+      collection,
+      sharedAssets: collection?.sharedAssets ?? {},
       history: store.listHistory(id, 40),
       renderJobs: store.listRenderJobs(id, 15),
       comments: store.listReviewComments(id),
@@ -822,7 +1163,7 @@ async function main() {
   // ── HyperFrames Live Preview, Composition Guardrail Lint & Audio Routes ─
   app.get("/api/v1/projects/:id/preview.html", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send("Project not found");
     const q = request.query as { render?: string; assetBase?: string };
     const html = buildHyperframesDocument(project, {
@@ -837,7 +1178,7 @@ async function main() {
 
   app.post("/api/v1/projects/:id/composition", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const body = (request.body ?? {}) as {
       html?: string;
@@ -914,7 +1255,7 @@ async function main() {
 
   app.post("/api/v1/projects/:id/composition/audit", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const comp =
       project.composition ?? createHyperframesStarter(project.workflow?.workflowId ?? "product-promo");
@@ -984,7 +1325,7 @@ async function main() {
 
   app.post("/api/v1/projects/:id/tools/extract-beats", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const body = (request.body ?? {}) as {
       assetId?: string;
@@ -1017,7 +1358,7 @@ async function main() {
   // ── Smart Silence Removal (kajisho5/ffmpeg-skill inspired) ─────────────
   app.post("/api/v1/projects/:id/tools/trim-silences", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const body = (request.body ?? {}) as {
       assetId?: string;
@@ -1085,7 +1426,7 @@ async function main() {
   // ── Hypit-Style Reference Video Reverse Analyzer ───────────────────────
   app.post("/api/v1/projects/:id/tools/analyze-reference", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const project = store.getProject(id);
+    const project = store.getProjectForRender(id);
     if (!project) return reply.code(404).send({ error: "工程不存在" });
     const body = (request.body ?? {}) as { assetId?: string };
     const asset = body.assetId ? project.assets[body.assetId] : undefined;
@@ -1207,7 +1548,7 @@ async function main() {
     const { token } = request.params as { token: string };
     const share = store.getActiveShareLink(token);
     if (!share) return reply.code(404).send({ error: "审片链接不存在或已被导演撤销" });
-    const project = store.getProject(share.projectId);
+    const project = store.getProjectForRender(share.projectId);
     if (!project) return reply.code(404).send({ error: "关联工程不存在" });
     const completedRenders = store
       .listRenderJobs(project.id, 10)
@@ -1252,7 +1593,7 @@ async function main() {
     const { token } = request.params as { token: string };
     const share = store.getActiveShareLink(token);
     if (!share) return reply.code(404).send("审片链接不存在或已撤销");
-    const project = store.getProject(share.projectId);
+    const project = store.getProjectForRender(share.projectId);
     if (!project) return reply.code(404).send("工程不存在");
     const html = buildHyperframesDocument(project, { assetBaseUrl: "", renderMode: false });
     return reply
@@ -2120,7 +2461,7 @@ async function main() {
     const job = store.claimNextQueuedJob();
     if (!job) return { job: null };
     hub.broadcastRenderJob(job);
-    const project = store.getProject(job.projectId);
+    const project = store.getProjectForRender(job.projectId);
     if (!project) {
       const failed = store.updateRenderJob(job.id, {
         status: "failed",

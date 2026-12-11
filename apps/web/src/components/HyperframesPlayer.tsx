@@ -29,6 +29,7 @@ import {
 import {
   createHyperframesStarter,
   type CaptionStylePreset,
+  type MediaAsset,
   type ThemeSkinPreset,
   type TimelineOperation,
   type TimelineProject,
@@ -37,6 +38,7 @@ import { getSavedToken, studioApi, type ReviewCommentItem } from "../api";
 
 interface HyperframesPlayerProps {
   project: TimelineProject;
+  sharedAssets?: Record<string, MediaAsset>;
   comments: ReviewCommentItem[];
   currentFrame: number;
   onFrameChange: (frame: number) => void;
@@ -144,6 +146,7 @@ function formatClock(sec: number): string {
 
 export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
   project,
+  sharedAssets,
   comments,
   currentFrame,
   onFrameChange,
@@ -223,10 +226,15 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [effectiveComp.html, totalSec],
   );
 
+  const mergedAssets = useMemo(
+    () => ({ ...(sharedAssets ?? {}), ...project.assets }),
+    [sharedAssets, project.assets],
+  );
+
   // Hash ONLY visual inputs so audio volume/mute, workflow step toggles, or project renames
   // never trigger a full HyperFrames + Three.js WebGL iframe reload.
   const visualSignature = useMemo(() => {
-    const assetSig = Object.values(project.assets)
+    const assetSig = Object.values(mergedAssets)
       .map((a) => `${a.id}:${a.url}`)
       .sort()
       .join("|");
@@ -250,7 +258,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     return (hash >>> 0).toString(36);
   }, [
     effectiveComp,
-    project.assets,
+    mergedAssets,
     project.beats,
     project.meta.theme,
     project.meta.durationInFrames,
@@ -332,7 +340,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
       for (const t of tracks) {
         const el = audioRefs.current.get(t.id);
         if (!el) continue;
-        const asset = project.assets[t.assetId];
+        const asset = mergedAssets[t.assetId];
         if (!asset) continue;
 
         const dur = t.durationSec ?? asset.durationSec ?? totalSec;
@@ -364,7 +372,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
         }
       }
     },
-    [mutedPreview, playbackRate, project.assets, project.audioTracks, totalSec],
+    [mutedPreview, playbackRate, mergedAssets, project.audioTracks, totalSec],
   );
 
   // Stop playback & clear annotation draft cleanly whenever switching projects
@@ -636,7 +644,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
       {/* Hidden synchronized HTML5 audio preview elements */}
       <div className="hidden" aria-hidden="true">
         {(project.audioTracks ?? []).map((t) => {
-          const asset = project.assets[t.assetId];
+          const asset = mergedAssets[t.assetId];
           if (!asset) return null;
           return (
             <audio

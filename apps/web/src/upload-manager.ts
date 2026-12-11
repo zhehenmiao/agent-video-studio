@@ -1,4 +1,4 @@
-import type { MediaAsset, TimelineProject } from "@studio/schema";
+import type { MediaAsset, TimelineProject, VideoCollection } from "@studio/schema";
 import { getSavedToken } from "./api";
 
 export type UploadItemStatus =
@@ -297,10 +297,20 @@ function sleepWithCountdown(
  */
 export async function uploadFileResumable(opts: {
   projectId: string;
+  collectionId?: string | null;
   file: File;
   onUpdate: (ev: UploadProgressEvent) => void;
-}): Promise<{ asset: MediaAsset; project: TimelineProject }> {
-  const { projectId, file, onUpdate } = opts;
+}): Promise<{
+  asset: MediaAsset;
+  project?: TimelineProject;
+  collection?: VideoCollection;
+  sharedAssets?: Record<string, MediaAsset>;
+}> {
+  const { projectId, collectionId, file, onUpdate } = opts;
+  const endpointBase = collectionId
+    ? `/api/v1/collections/${encodeURIComponent(collectionId)}/assets`
+    : `/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
+  const scopeKey = collectionId ? `col:${collectionId}` : projectId;
   const totalBytes = Math.max(1, file.size);
 
   let speedStartAt = Date.now();
@@ -343,7 +353,7 @@ export async function uploadFileResumable(opts: {
         form.append("file", file);
         const res = await xhrSendWithWatchdog({
           method: "POST",
-          url: `/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
+          url: endpointBase,
           body: form,
           headers: { "X-Studio-Actor": "human" },
           onBytesLoaded: (loaded) => {
@@ -374,7 +384,12 @@ export async function uploadFileResumable(opts: {
           },
         });
 
-        const parsed = JSON.parse(res.text) as { asset: MediaAsset; project: TimelineProject };
+        const parsed = JSON.parse(res.text) as {
+          asset: MediaAsset;
+          project?: TimelineProject;
+          collection?: VideoCollection;
+          sharedAssets?: Record<string, MediaAsset>;
+        };
         onUpdate({
           status: "done",
           percent: 100,
@@ -422,7 +437,7 @@ export async function uploadFileResumable(opts: {
   }
 
   // Path B: Large file (> 512 KB) -> 512 KB Resumable Serial Chunked Upload
-  const fingerprint = getFileFingerprint(projectId, file);
+  const fingerprint = getFileFingerprint(scopeKey, file);
   const existing = readResumeStore()[fingerprint];
   const chunkSize =
     existing && existing.chunkSize === CHUNK_SIZE_BYTES ? existing.chunkSize : CHUNK_SIZE_BYTES;
@@ -456,7 +471,7 @@ export async function uploadFileResumable(opts: {
       uploadedIndices: number[];
       chunkSizes: Record<number, number>;
     }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/status?uploadId=${encodeURIComponent(uploadId)}`,
+      `${endpointBase}/chunk/status?uploadId=${encodeURIComponent(uploadId)}`,
       { method: "GET" },
       15_000,
     );
@@ -507,7 +522,7 @@ export async function uploadFileResumable(opts: {
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
         const chunkUrl =
-          `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk` +
+          `${endpointBase}/chunk` +
           `?uploadId=${encodeURIComponent(uploadId)}&index=${i}&totalChunks=${totalChunks}&totalSize=${file.size}&filename=${encodeURIComponent(file.name)}`;
 
         await xhrSendWithWatchdog({
@@ -615,9 +630,11 @@ export async function uploadFileResumable(opts: {
     try {
       const res = await fetchJsonWithAuth<{
         asset: MediaAsset;
-        project: TimelineProject;
+        project?: TimelineProject;
+        collection?: VideoCollection;
+        sharedAssets?: Record<string, MediaAsset>;
       }>(
-        `/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/complete`,
+        `${endpointBase}/chunk/complete`,
         {
           method: "POST",
           headers: { "X-Studio-Actor": "human" },

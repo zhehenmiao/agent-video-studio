@@ -63,13 +63,17 @@ let mcpSessionId: string | null = null;
 const LOCAL_UPLOAD_TOOL_DEF = {
   name: "asset_upload_local_file",
   description:
-    "Upload a local file (image, video, audio, or 3D .glb/.gltf model) directly from this machine's disk to Agent Video Studio via multipart/form-data (auto-switches to 10MB chunked upload for files >40MB) without passing any file bytes through the LLM context. Returns assetId and asset://<assetId> reference ready for composition_set or audio_upsert.",
+    "Upload a local file (image, video, audio, or 3D .glb/.gltf model) directly from this machine's disk to Agent Video Studio (either a projectId OR a shared collectionId) via multipart/form-data (auto-switches to 10MB chunked upload for files >40MB) without passing any file bytes through the LLM context. Returns assetId and asset://<assetId> reference ready for composition_set or audio_upsert.",
   inputSchema: {
     type: "object",
     properties: {
       projectId: {
         type: "string",
-        description: "Target project ID (from project_list or project_create).",
+        description: "Target project ID (provide either projectId or collectionId).",
+      },
+      collectionId: {
+        type: "string",
+        description: "Target collection ID to upload into the collection's shared asset library (accessible by all episodes in that collection).",
       },
       filePath: {
         type: "string",
@@ -81,7 +85,7 @@ const LOCAL_UPLOAD_TOOL_DEF = {
         description: "Optional display filename override (defaults to the local file's basename).",
       },
     },
-    required: ["projectId", "filePath"],
+    required: ["filePath"],
   },
 };
 
@@ -135,11 +139,13 @@ interface UploadedAssetResp {
 }
 
 async function uploadLocalFileDirect(params: {
-  projectId: string;
+  projectId?: string;
+  collectionId?: string;
   filePath: string;
   name?: string;
 }): Promise<{
   ok: true;
+  scope: "project" | "collection";
   uploadMode: "multipart" | "chunked";
   assetId: string;
   assetRef: string;
@@ -150,9 +156,14 @@ async function uploadLocalFileDirect(params: {
   url: string;
 }> {
   const projectId = String(params.projectId || "").trim();
+  const collectionId = String(params.collectionId || "").trim();
   const rawPath = String(params.filePath || "").trim();
-  if (!projectId) throw new Error("projectId is required");
+  if (!projectId && !collectionId) throw new Error("Either projectId or collectionId is required");
   if (!rawPath) throw new Error("filePath is required");
+  const scope: "project" | "collection" = collectionId ? "collection" : "project";
+  const endpointBase = collectionId
+    ? `${baseUrl}/api/v1/collections/${encodeURIComponent(collectionId)}/assets`
+    : `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
 
   const resolved = path.resolve(rawPath);
   if (!fs.existsSync(resolved)) {
@@ -175,7 +186,7 @@ async function uploadLocalFileDirect(params: {
         form.append("file", new Blob([fileBuf], { type: mimeType }), displayName);
 
         const res = await fetch(
-          `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
+          endpointBase,
           {
             method: "POST",
             headers: authHeaders(),
@@ -194,6 +205,7 @@ async function uploadLocalFileDirect(params: {
         const data = (await res.json()) as UploadedAssetResp;
         return {
           ok: true,
+          scope,
           uploadMode: "multipart",
           assetId: data.asset.id,
           assetRef: `asset://${data.asset.id}`,
@@ -232,7 +244,7 @@ async function uploadLocalFileDirect(params: {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const res = await fetch(
-            `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${i}`,
+            `${endpointBase}/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${i}`,
             {
               method: "POST",
               headers: authHeaders({ "Content-Type": "application/octet-stream" }),
@@ -257,7 +269,7 @@ async function uploadLocalFileDirect(params: {
   }
 
   const completeRes = await fetch(
-    `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets/chunk/complete`,
+    `${endpointBase}/chunk/complete`,
     {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
@@ -276,6 +288,7 @@ async function uploadLocalFileDirect(params: {
   const data = (await completeRes.json()) as UploadedAssetResp;
   return {
     ok: true,
+    scope,
     uploadMode: "chunked",
     assetId: data.asset.id,
     assetRef: `asset://${data.asset.id}`,
@@ -335,11 +348,13 @@ rl.on("line", async (line) => {
     try {
       const args = (req.params.arguments ?? {}) as {
         projectId?: string;
+        collectionId?: string;
         filePath?: string;
         name?: string;
       };
       const uploaded = await uploadLocalFileDirect({
-        projectId: args.projectId ?? "",
+        projectId: args.projectId,
+        collectionId: args.collectionId,
         filePath: args.filePath ?? "",
         name: args.name,
       });

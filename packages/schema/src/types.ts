@@ -218,10 +218,28 @@ export const AudioTrackItemSchema = z.object({
 });
 export type AudioTrackItem = z.infer<typeof AudioTrackItemSchema>;
 
+export const VideoCollectionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  color: z.string().default("#128AFA"),
+  defaultWidth: z.number().int().min(320).max(7680).default(1920),
+  defaultHeight: z.number().int().min(320).max(7680).default(1080),
+  defaultFps: z.number().int().min(15).max(120).default(30),
+  defaultWorkflowId: WorkflowIdSchema.default("freeform"),
+  defaultThemePreset: ThemeSkinPresetSchema.default("default"),
+  sharedAssets: z.record(MediaAssetSchema).default({}),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type VideoCollection = z.infer<typeof VideoCollectionSchema>;
+
 export const TimelineProjectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().default(""),
+  collectionId: z.string().nullable().optional(),
+  episodeNumber: z.number().int().min(1).nullable().optional(),
   version: z.number().int().min(1).default(1),
   createdAt: z.string(),
   updatedAt: z.string(),

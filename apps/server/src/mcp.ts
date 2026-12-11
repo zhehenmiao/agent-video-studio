@@ -247,11 +247,13 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "workflow_create_project",
-    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, or freeform) and live step progress tracking.",
+    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, or freeform) and live step progress tracking. Optionally assign to a collectionId to inherit default canvas dimensions, fps, theme, and shared collection assets.",
     {
       workflowId: WorkflowIdSchema,
       name: z.string().min(1),
       brief: z.string().optional(),
+      collectionId: z.string().optional(),
+      episodeNumber: z.number().int().min(1).optional(),
       width: z.number().int().min(320).max(4096).optional(),
       height: z.number().int().min(320).max(4096).optional(),
       fps: z.number().int().min(15).max(60).optional(),
@@ -261,8 +263,11 @@ export function createStudioMcpServer(deps: {
       try {
         const project = store.createProject(args, "agent");
         hub.broadcastProject(project);
+        const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
         return ok({
           project,
+          collection,
+          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
           workflow: getWorkflowDefinition(args.workflowId),
           webUrl: `${config.publicBaseUrl}/?project=${project.id}`,
         });
@@ -305,17 +310,142 @@ export function createStudioMcpServer(deps: {
     },
   );
 
+  // ── Collections (Video Series + Shared Assets) ──────────────────────────
+  server.tool(
+    "collection_list",
+    "List all video collections (series) with default dimensions/fps/workflow, episode counts, and shared asset counts.",
+    {},
+    async () => ok({ collections: store.listCollections() }),
+  );
+
+  server.tool(
+    "collection_create",
+    "Create a new video collection (series) that stores shared assets (sprites/BGM/3D models) and default canvas width/height/fps/workflow inherited by new episodes.",
+    {
+      name: z.string().min(1),
+      description: z.string().optional(),
+      color: z.string().optional(),
+      defaultWidth: z.number().int().min(320).max(4096).optional(),
+      defaultHeight: z.number().int().min(320).max(4096).optional(),
+      defaultFps: z.number().int().min(15).max(120).optional(),
+      defaultWorkflowId: WorkflowIdSchema.optional(),
+      defaultThemePreset: ThemeSkinPresetSchema.optional(),
+    },
+    async (args) => {
+      try {
+        const collection = store.createCollection(args);
+        return ok({ collection });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "collection_update",
+    "Update a collection's name, description, accent color, or default episode specs (width, height, fps, workflow, theme).",
+    {
+      collectionId: z.string().min(1),
+      name: z.string().min(1).optional(),
+      description: z.string().optional(),
+      color: z.string().optional(),
+      defaultWidth: z.number().int().min(320).max(4096).optional(),
+      defaultHeight: z.number().int().min(320).max(4096).optional(),
+      defaultFps: z.number().int().min(15).max(120).optional(),
+      defaultWorkflowId: WorkflowIdSchema.optional(),
+      defaultThemePreset: ThemeSkinPresetSchema.optional(),
+    },
+    async ({ collectionId, ...patch }) => {
+      try {
+        const collection = store.updateCollection(collectionId, patch);
+        if (!collection) return fail(new Error(`Collection "${collectionId}" not found.`));
+        return ok({ collection });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "collection_delete",
+    "Losslessly dissolve a collection: never deletes videos (moves episodes back to ungrouped and preserves any referenced shared assets inside each episode).",
+    { collectionId: z.string().min(1) },
+    async ({ collectionId }) => {
+      const res = store.deleteCollection(collectionId);
+      if (!res.deleted) return fail(new Error(`Collection "${collectionId}" not found.`));
+      return ok({ ok: true, movedProjectIds: res.movedProjectIds });
+    },
+  );
+
+  server.tool(
+    "project_set_collection",
+    "Assign or move a project into a collection (or pass collectionId: null to move back to ungrouped), with optional episodeNumber.",
+    {
+      projectId: z.string().min(1),
+      collectionId: z.string().nullable(),
+      episodeNumber: z.number().int().min(1).nullable().optional(),
+    },
+    async ({ projectId, collectionId, episodeNumber }) => {
+      try {
+        const project = store.assignProjectCollection(projectId, collectionId, episodeNumber);
+        hub.broadcastProject(project);
+        const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+        return ok({
+          project,
+          collection,
+          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "collection_asset_promote",
+    "Promote an existing project asset into its parent collection's shared asset library (keeping the exact same asset://<id> so all episodes in the collection can use it without re-uploading).",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+    },
+    async ({ projectId, assetId }) => {
+      try {
+        const res = store.promoteProjectAssetToCollection(projectId, assetId);
+        hub.broadcastProject(res.project);
+        return ok({
+          ok: true,
+          asset: res.asset,
+          assetRef: `asset://${res.asset.id}`,
+          collectionId: res.collection.id,
+          collectionName: res.collection.name,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
   // ── Projects ────────────────────────────────────────────────────────────
-  server.tool("project_list", "List all video projects on this Studio server.", {}, async () =>
-    ok({ projects: store.listProjects(), webUrl: config.publicBaseUrl }),
+  server.tool(
+    "project_list",
+    "List video projects on this Studio server (optionally filtered by collectionId or 'ungrouped'), plus available collections.",
+    { collectionId: z.string().optional() },
+    async ({ collectionId }) =>
+      ok({
+        projects: store.listProjects(collectionId),
+        collections: store.listCollections(),
+        webUrl: config.publicBaseUrl,
+      }),
   );
 
   server.tool(
     "project_create",
-    "Create a new video project (blank or launch demo template).",
+    "Create a new video project (blank or launch demo template). Optionally pass collectionId to inherit default dimensions/fps/workflow/theme and shared collection assets.",
     {
       name: z.string().min(1),
       template: z.enum(["blank", "demo"]).optional(),
+      collectionId: z.string().optional(),
+      episodeNumber: z.number().int().min(1).optional(),
       width: z.number().int().min(320).max(3840).optional(),
       height: z.number().int().min(320).max(3840).optional(),
       fps: z.number().int().min(15).max(60).optional(),
@@ -325,8 +455,11 @@ export function createStudioMcpServer(deps: {
       try {
         const project = store.createProject(args, "agent");
         hub.broadcastProject(project);
+        const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
         return ok({
           project,
+          collection,
+          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
           previewUrl: `${config.publicBaseUrl}/?project=${project.id}`,
         });
       } catch (err) {
@@ -337,12 +470,18 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_get",
-    "Fetch the full TimelineProject JSON for a given projectId.",
+    "Fetch the full TimelineProject JSON for a given projectId (including its parent collection & sharedAssets if assigned to a collection).",
     { projectId: z.string().min(1) },
     async ({ projectId }) => {
       const project = store.getProject(projectId);
       if (!project) return fail(new Error(`Project "${projectId}" not found.`));
-      return ok({ project, previewUrl: `${config.publicBaseUrl}/?project=${project.id}` });
+      const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+      return ok({
+        project,
+        collection,
+        sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+        previewUrl: `${config.publicBaseUrl}/?project=${project.id}`,
+      });
     },
   );
 
@@ -469,12 +608,18 @@ export function createStudioMcpServer(deps: {
   // ── Assets ──────────────────────────────────────────────────────────────
   server.tool(
     "asset_list",
-    "List all registered media assets on a project.",
+    "List all registered media assets on a project AND any shared assets inherited from its parent collection (both usable via asset://<id>).",
     { projectId: z.string().min(1) },
     async ({ projectId }) => {
       const project = store.getProject(projectId);
       if (!project) return fail(new Error(`Project "${projectId}" not found.`));
-      return ok({ assets: Object.values(project.assets) });
+      const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+      return ok({
+        assets: Object.values(project.assets),
+        sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+        collectionId: collection?.id ?? null,
+        collectionName: collection?.name ?? null,
+      });
     },
   );
 
@@ -780,7 +925,7 @@ export function createStudioMcpServer(deps: {
     },
     async ({ projectId, html, css, script, variables, themePreset, captionStyle, runRuntimeAudit }) => {
       try {
-        const project = store.getProject(projectId);
+        const project = store.getProjectForRender(projectId);
         if (!project) return fail(new Error(`Project "${projectId}" not found.`));
         const current =
           project.composition ??
@@ -849,7 +994,7 @@ export function createStudioMcpServer(deps: {
     { projectId: z.string().min(1) },
     async ({ projectId }) => {
       try {
-        const project = store.getProject(projectId);
+        const project = store.getProjectForRender(projectId);
         if (!project) return fail(new Error(`Project "${projectId}" not found.`));
         const comp =
           project.composition ??

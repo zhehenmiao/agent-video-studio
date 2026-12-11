@@ -4,8 +4,10 @@ import type {
   HyperframesLintReport,
   MediaAsset,
   RenderJob,
+  ThemeSkinPreset,
   TimelineOperation,
   TimelineProject,
+  VideoCollection,
   WorkflowId,
 } from "@studio/schema";
 
@@ -39,16 +41,24 @@ export interface ServerInfo {
   cardCount: number;
 }
 
+export interface VideoCollectionSummary extends VideoCollection {
+  projectCount: number;
+  sharedAssetCount: number;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
   description: string;
+  collectionId: string | null;
+  collectionName: string | null;
+  episodeNumber: number | null;
   version: number;
   width: number;
   height: number;
   fps: number;
   durationInFrames: number;
-  workflowId?: "product-promo" | "talking-head" | "data-story" | "ai-drama" | "freeform";
+  workflowId?: WorkflowId;
   updatedAt: string;
 }
 
@@ -83,7 +93,97 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export const studioApi = {
   getServerInfo: () => apiFetch<ServerInfo>("/api/v1/server-info"),
 
-  listProjects: () => apiFetch<{ projects: ProjectSummary[] }>("/api/v1/projects"),
+  listProjects: (collectionId?: string) =>
+    apiFetch<{ projects: ProjectSummary[]; collections: VideoCollectionSummary[] }>(
+      collectionId !== undefined
+        ? `/api/v1/projects?collectionId=${encodeURIComponent(collectionId)}`
+        : "/api/v1/projects",
+    ),
+
+  listCollections: () =>
+    apiFetch<{ collections: VideoCollectionSummary[] }>("/api/v1/collections"),
+
+  createCollection: (body: {
+    name: string;
+    description?: string;
+    color?: string;
+    defaultWidth?: number;
+    defaultHeight?: number;
+    defaultFps?: number;
+    defaultWorkflowId?: WorkflowId;
+    defaultThemePreset?: ThemeSkinPreset;
+  }) =>
+    apiFetch<{ collection: VideoCollection }>("/api/v1/collections", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updateCollection: (
+    colId: string,
+    patch: {
+      name?: string;
+      description?: string;
+      color?: string;
+      defaultWidth?: number;
+      defaultHeight?: number;
+      defaultFps?: number;
+      defaultWorkflowId?: WorkflowId;
+      defaultThemePreset?: ThemeSkinPreset;
+    },
+  ) =>
+    apiFetch<{ collection: VideoCollection }>(
+      `/api/v1/collections/${encodeURIComponent(colId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    ),
+
+  deleteCollection: (colId: string) =>
+    apiFetch<{ ok: boolean; movedProjectIds: string[]; freedBytes: number }>(
+      `/api/v1/collections/${encodeURIComponent(colId)}`,
+      { method: "DELETE" },
+    ),
+
+  assignProjectCollection: (
+    projectId: string,
+    collectionId: string | null,
+    episodeNumber?: number | null,
+  ) =>
+    apiFetch<{
+      project: TimelineProject;
+      collection: VideoCollection | null;
+      sharedAssets: Record<string, MediaAsset>;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/collection`, {
+      method: "POST",
+      body: JSON.stringify({ collectionId, ...(episodeNumber !== undefined ? { episodeNumber } : {}) }),
+    }),
+
+  promoteAssetToCollection: (projectId: string, assetId: string) =>
+    apiFetch<{
+      ok: boolean;
+      asset: MediaAsset;
+      project: TimelineProject;
+      collection: VideoCollection;
+      sharedAssets: Record<string, MediaAsset>;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/promote`,
+      { method: "POST" },
+    ),
+
+  deleteCollectionAsset: (colId: string, assetId: string) =>
+    apiFetch<{
+      ok: boolean;
+      deletedAssetId: string;
+      deletedName: string;
+      fileRemoved: boolean;
+      freedBytes: number;
+      collection: VideoCollection;
+      sharedAssets: Record<string, MediaAsset>;
+    }>(
+      `/api/v1/collections/${encodeURIComponent(colId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "DELETE" },
+    ),
 
   createProject: (body: {
     name: string;
@@ -94,8 +194,14 @@ export const studioApi = {
     height?: number;
     fps?: number;
     durationInFrames?: number;
+    collectionId?: string | null;
+    episodeNumber?: number | null;
   }) =>
-    apiFetch<{ project: TimelineProject }>("/api/v1/projects", {
+    apiFetch<{
+      project: TimelineProject;
+      collection?: VideoCollection | null;
+      sharedAssets?: Record<string, MediaAsset>;
+    }>("/api/v1/projects", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -103,6 +209,8 @@ export const studioApi = {
   getProject: (id: string) =>
     apiFetch<{
       project: TimelineProject;
+      collection?: VideoCollection | null;
+      sharedAssets?: Record<string, MediaAsset>;
       history: HistoryEntry[];
       renderJobs: RenderJob[];
       comments: ReviewCommentItem[];

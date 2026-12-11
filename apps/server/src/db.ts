@@ -7,12 +7,19 @@ import {
   createShowcaseDemoProject,
   createWorkflowStarterProject,
   HistoryEntry,
+  MediaAsset,
+  MediaAssetSchema,
   RenderJob,
   RenderJobStatus,
+  ThemeSkinPreset,
+  ThemeSkinPresetSchema,
   TimelineOperation,
   TimelineProject,
   TimelineProjectSchema,
+  VideoCollection,
+  VideoCollectionSchema,
   type WorkflowId,
+  WorkflowIdSchema,
 } from "@studio/schema";
 import { config } from "./config.js";
 import {
@@ -216,7 +223,38 @@ export class StudioStore {
 
       CREATE INDEX IF NOT EXISTS idx_handoff_tasks_project
         ON handoff_tasks(project_id, status, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS collections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        color TEXT NOT NULL DEFAULT '#128AFA',
+        default_width INTEGER NOT NULL DEFAULT 1920,
+        default_height INTEGER NOT NULL DEFAULT 1080,
+        default_fps INTEGER NOT NULL DEFAULT 30,
+        default_workflow_id TEXT NOT NULL DEFAULT 'freeform',
+        default_theme_preset TEXT NOT NULL DEFAULT 'default',
+        shared_assets_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
+
+    // Lossless column migration on existing projects table
+    const projectCols = this.db
+      .prepare("PRAGMA table_info(projects)")
+      .all() as Array<{ name: string }>;
+    const colNames = new Set(projectCols.map((c) => c.name));
+    if (!colNames.has("collection_id")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN collection_id TEXT;");
+    }
+    if (!colNames.has("episode_number")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN episode_number INTEGER;");
+    }
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_projects_collection ON projects(collection_id, episode_number, updated_at DESC);",
+    );
+
     this.seedBuiltinSkillsIfMissing();
     this.autoUpgradeSkillsForV2();
     this.seedBuiltinTemplatesIfMissing();
@@ -389,13 +427,15 @@ export class StudioStore {
     const json = JSON.stringify(project);
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, description, version, data_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, description, collection_id, episode_number, version, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         project.id,
         project.name,
         project.description,
+        project.collectionId ?? null,
+        project.episodeNumber ?? null,
         project.version,
         json,
         project.createdAt,
@@ -419,10 +459,13 @@ export class StudioStore {
       );
   }
 
-  listProjects(): Array<{
+  listProjects(collectionId?: string | null): Array<{
     id: string;
     name: string;
     description: string;
+    collectionId: string | null;
+    collectionName: string | null;
+    episodeNumber: number | null;
     version: number;
     width: number;
     height: number;
@@ -431,25 +474,63 @@ export class StudioStore {
     workflowId: WorkflowId;
     updatedAt: string;
   }> {
-    const rows = this.db
-      .prepare(
-        "SELECT id, name, description, version, data_json, updated_at FROM projects ORDER BY updated_at DESC",
-      )
-      .all() as Array<{
-      id: string;
-      name: string;
-      description: string;
-      version: number;
-      data_json: string;
-      updated_at: string;
-    }>;
+    const collectionsMap = new Map(this.listCollections().map((c) => [c.id, c.name]));
+    const rows =
+      collectionId === undefined
+        ? (this.db
+            .prepare(
+              "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+            )
+            .all() as Array<{
+            id: string;
+            name: string;
+            description: string;
+            collection_id: string | null;
+            episode_number: number | null;
+            version: number;
+            data_json: string;
+            updated_at: string;
+          }>)
+        : collectionId === null || collectionId === "ungrouped"
+          ? (this.db
+              .prepare(
+                "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects WHERE collection_id IS NULL OR collection_id = '' ORDER BY updated_at DESC",
+              )
+              .all() as Array<{
+              id: string;
+              name: string;
+              description: string;
+              collection_id: string | null;
+              episode_number: number | null;
+              version: number;
+              data_json: string;
+              updated_at: string;
+            }>)
+          : (this.db
+              .prepare(
+                "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects WHERE collection_id = ? ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+              )
+              .all(collectionId) as Array<{
+              id: string;
+              name: string;
+              description: string;
+              collection_id: string | null;
+              episode_number: number | null;
+              version: number;
+              data_json: string;
+              updated_at: string;
+            }>);
 
     return rows.map((r) => {
       const parsed = JSON.parse(r.data_json) as TimelineProject;
+      const cid = r.collection_id || parsed.collectionId || null;
       return {
         id: r.id,
         name: r.name,
         description: r.description,
+        collectionId: cid,
+        collectionName: cid ? (collectionsMap.get(cid) ?? null) : null,
+        episodeNumber: r.episode_number ?? parsed.episodeNumber ?? null,
         version: r.version,
         width: parsed.meta.width,
         height: parsed.meta.height,
@@ -463,10 +544,35 @@ export class StudioStore {
 
   getProject(id: string): TimelineProject | null {
     const row = this.db
-      .prepare("SELECT data_json FROM projects WHERE id = ?")
-      .get(id) as { data_json: string } | undefined;
+      .prepare("SELECT data_json, collection_id, episode_number FROM projects WHERE id = ?")
+      .get(id) as
+      | { data_json: string; collection_id: string | null; episode_number: number | null }
+      | undefined;
     if (!row) return null;
-    return TimelineProjectSchema.parse(JSON.parse(row.data_json));
+    const parsed = TimelineProjectSchema.parse(JSON.parse(row.data_json));
+    parsed.collectionId = row.collection_id ?? parsed.collectionId ?? null;
+    parsed.episodeNumber = row.episode_number ?? parsed.episodeNumber ?? null;
+    return parsed;
+  }
+
+  /**
+   * Returns a project whose `assets` map merges parent collection sharedAssets + episode assets
+   * (episode assets take precedence on ID collision). Use for preview, Guardrail #1 lint,
+   * server/worker rendering, FFmpeg audio mixing, and JianYing export.
+   */
+  getProjectForRender(id: string): TimelineProject | null {
+    const project = this.getProject(id);
+    if (!project) return null;
+    if (!project.collectionId) return project;
+    const col = this.getCollection(project.collectionId);
+    if (!col || Object.keys(col.sharedAssets).length === 0) return project;
+    return {
+      ...project,
+      assets: {
+        ...col.sharedAssets,
+        ...project.assets,
+      },
+    };
   }
 
   createProject(
@@ -479,9 +585,18 @@ export class StudioStore {
       height?: number;
       fps?: number;
       durationInFrames?: number;
+      collectionId?: string | null;
+      episodeNumber?: number | null;
     },
     actor: Actor = "human",
   ): TimelineProject {
+    const collection = params.collectionId ? this.getCollection(params.collectionId) : null;
+    const effectiveWorkflow =
+      params.workflowId ?? (collection?.defaultWorkflowId as WorkflowId | undefined);
+    const effectiveWidth = params.width ?? collection?.defaultWidth;
+    const effectiveHeight = params.height ?? collection?.defaultHeight;
+    const effectiveFps = params.fps ?? collection?.defaultFps;
+
     const slug = params.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -489,11 +604,11 @@ export class StudioStore {
       .slice(0, 24);
     const id = `${slug || "proj"}-${crypto.randomBytes(3).toString("hex")}`;
     let project: TimelineProject;
-    if (params.workflowId && params.workflowId !== "freeform" && params.template !== "blank") {
-      project = createWorkflowStarterProject(params.workflowId, id, params.name, {
-        width: params.width,
-        height: params.height,
-        fps: params.fps,
+    if (effectiveWorkflow && effectiveWorkflow !== "freeform" && params.template !== "blank") {
+      project = createWorkflowStarterProject(effectiveWorkflow, id, params.name, {
+        width: effectiveWidth,
+        height: effectiveHeight,
+        fps: effectiveFps,
         durationInFrames: params.durationInFrames,
         brief: params.brief,
       });
@@ -501,27 +616,367 @@ export class StudioStore {
       project = { ...createShowcaseDemoProject(id), name: params.name };
     } else {
       project = createBlankProject(id, params.name, {
-        width: params.width,
-        height: params.height,
-        fps: params.fps,
+        width: effectiveWidth,
+        height: effectiveHeight,
+        fps: effectiveFps,
         durationInFrames: params.durationInFrames,
       });
-      if (params.workflowId) {
+      if (effectiveWorkflow) {
         project.workflow = {
-          workflowId: params.workflowId,
+          workflowId: effectiveWorkflow,
           brief: params.brief ?? "",
           steps: {},
         };
       }
     }
 
+    if (collection) {
+      project.collectionId = collection.id;
+      project.episodeNumber =
+        params.episodeNumber ?? this.getNextEpisodeNumber(collection.id);
+      if (project.composition && collection.defaultThemePreset) {
+        project.composition.themePreset = collection.defaultThemePreset;
+      }
+    } else {
+      project.collectionId = null;
+      project.episodeNumber = params.episodeNumber ?? null;
+    }
+
     this.insertProject(
       project,
       actor,
       "project_create",
-      `创建工程「${project.name}」`,
+      collection ? `在合集「${collection.name}」创建工程「${project.name}」` : `创建工程「${project.name}」`,
     );
     return project;
+  }
+
+  // ── Collections (Video Series + Shared Assets) ──────────────────────────
+
+  private getNextEpisodeNumber(collectionId: string): number {
+    const row = this.db
+      .prepare("SELECT MAX(episode_number) as maxEp, COUNT(*) as cnt FROM projects WHERE collection_id = ?")
+      .get(collectionId) as { maxEp: number | null; cnt: number } | undefined;
+    const base = Math.max(Number(row?.maxEp ?? 0), Number(row?.cnt ?? 0));
+    return base + 1;
+  }
+
+  private mapCollectionRow(r: Record<string, unknown>): VideoCollection {
+    let sharedAssets: Record<string, MediaAsset> = {};
+    try {
+      const raw = JSON.parse(String(r.shared_assets_json || "{}")) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(raw)) {
+        const parsed = MediaAssetSchema.safeParse(v);
+        if (parsed.success) sharedAssets[k] = parsed.data;
+      }
+    } catch {}
+    return VideoCollectionSchema.parse({
+      id: String(r.id),
+      name: String(r.name),
+      description: String(r.description ?? ""),
+      color: String(r.color ?? "#128AFA"),
+      defaultWidth: Number(r.default_width ?? 1920),
+      defaultHeight: Number(r.default_height ?? 1080),
+      defaultFps: Number(r.default_fps ?? 30),
+      defaultWorkflowId: WorkflowIdSchema.catch("freeform").parse(r.default_workflow_id),
+      defaultThemePreset: ThemeSkinPresetSchema.catch("default").parse(r.default_theme_preset),
+      sharedAssets,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    });
+  }
+
+  listCollections(): Array<VideoCollection & { projectCount: number; sharedAssetCount: number }> {
+    const rows = this.db
+      .prepare("SELECT * FROM collections ORDER BY updated_at DESC, created_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    const countRows = this.db
+      .prepare("SELECT collection_id, COUNT(*) as cnt FROM projects WHERE collection_id IS NOT NULL GROUP BY collection_id")
+      .all() as Array<{ collection_id: string; cnt: number }>;
+    const countMap = new Map(countRows.map((c) => [c.collection_id, Number(c.cnt)]));
+    return rows.map((r) => {
+      const col = this.mapCollectionRow(r);
+      return {
+        ...col,
+        projectCount: countMap.get(col.id) ?? 0,
+        sharedAssetCount: Object.keys(col.sharedAssets).length,
+      };
+    });
+  }
+
+  getCollection(id: string): VideoCollection | null {
+    const row = this.db
+      .prepare("SELECT * FROM collections WHERE id = ?")
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapCollectionRow(row) : null;
+  }
+
+  createCollection(input: {
+    name: string;
+    description?: string;
+    color?: string;
+    defaultWidth?: number;
+    defaultHeight?: number;
+    defaultFps?: number;
+    defaultWorkflowId?: WorkflowId;
+    defaultThemePreset?: ThemeSkinPreset;
+  }): VideoCollection {
+    const now = new Date().toISOString();
+    const id = `col_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    const col = VideoCollectionSchema.parse({
+      id,
+      name: input.name.trim(),
+      description: (input.description ?? "").trim(),
+      color: (input.color ?? "#128AFA").trim() || "#128AFA",
+      defaultWidth: input.defaultWidth ?? 1920,
+      defaultHeight: input.defaultHeight ?? 1080,
+      defaultFps: input.defaultFps ?? 30,
+      defaultWorkflowId: input.defaultWorkflowId ?? "freeform",
+      defaultThemePreset: input.defaultThemePreset ?? "default",
+      sharedAssets: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.db
+      .prepare(
+        `INSERT INTO collections
+         (id, name, description, color, default_width, default_height, default_fps, default_workflow_id, default_theme_preset, shared_assets_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        col.id,
+        col.name,
+        col.description,
+        col.color,
+        col.defaultWidth,
+        col.defaultHeight,
+        col.defaultFps,
+        col.defaultWorkflowId,
+        col.defaultThemePreset,
+        JSON.stringify(col.sharedAssets),
+        col.createdAt,
+        col.updatedAt,
+      );
+    return col;
+  }
+
+  updateCollection(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      color?: string;
+      defaultWidth?: number;
+      defaultHeight?: number;
+      defaultFps?: number;
+      defaultWorkflowId?: WorkflowId;
+      defaultThemePreset?: ThemeSkinPreset;
+    },
+  ): VideoCollection | null {
+    const cur = this.getCollection(id);
+    if (!cur) return null;
+    const now = new Date().toISOString();
+    const next = VideoCollectionSchema.parse({
+      ...cur,
+      name: patch.name !== undefined ? patch.name.trim() || cur.name : cur.name,
+      description: patch.description !== undefined ? patch.description.trim() : cur.description,
+      color: patch.color !== undefined ? patch.color.trim() || cur.color : cur.color,
+      defaultWidth: patch.defaultWidth ?? cur.defaultWidth,
+      defaultHeight: patch.defaultHeight ?? cur.defaultHeight,
+      defaultFps: patch.defaultFps ?? cur.defaultFps,
+      defaultWorkflowId: patch.defaultWorkflowId ?? cur.defaultWorkflowId,
+      defaultThemePreset: patch.defaultThemePreset ?? cur.defaultThemePreset,
+      updatedAt: now,
+    });
+    this.db
+      .prepare(
+        `UPDATE collections
+         SET name = ?, description = ?, color = ?, default_width = ?, default_height = ?, default_fps = ?, default_workflow_id = ?, default_theme_preset = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        next.name,
+        next.description,
+        next.color,
+        next.defaultWidth,
+        next.defaultHeight,
+        next.defaultFps,
+        next.defaultWorkflowId,
+        next.defaultThemePreset,
+        next.updatedAt,
+        id,
+      );
+    return next;
+  }
+
+  upsertCollectionAsset(collectionId: string, asset: MediaAsset): VideoCollection {
+    const cur = this.getCollection(collectionId);
+    if (!cur) throw new Error(`Collection "${collectionId}" not found.`);
+    const valid = MediaAssetSchema.parse(asset);
+    const nextAssets = { ...cur.sharedAssets, [valid.id]: valid };
+    const now = new Date().toISOString();
+    this.db
+      .prepare("UPDATE collections SET shared_assets_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextAssets), now, collectionId);
+    return { ...cur, sharedAssets: nextAssets, updatedAt: now };
+  }
+
+  deleteCollectionAsset(
+    collectionId: string,
+    assetId: string,
+  ): { collection: VideoCollection; removed: MediaAsset } {
+    const cur = this.getCollection(collectionId);
+    if (!cur) throw new Error(`Collection "${collectionId}" not found.`);
+    const removed = cur.sharedAssets[assetId];
+    if (!removed) throw new Error(`Shared asset "${assetId}" not found in collection.`);
+    const nextAssets = { ...cur.sharedAssets };
+    delete nextAssets[assetId];
+    const now = new Date().toISOString();
+    this.db
+      .prepare("UPDATE collections SET shared_assets_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextAssets), now, collectionId);
+    return { collection: { ...cur, sharedAssets: nextAssets, updatedAt: now }, removed };
+  }
+
+  /**
+   * Losslessly preserves any shared assets referenced by a project before it leaves a collection.
+   */
+  private preserveReferencedSharedAssets(project: TimelineProject, col: VideoCollection): TimelineProject {
+    const sharedEntries = Object.entries(col.sharedAssets);
+    if (sharedEntries.length === 0) return project;
+    const compText = project.composition
+      ? `${project.composition.html}\n${project.composition.css}\n${project.composition.script}\n${JSON.stringify(project.composition.variables ?? [])}`
+      : "";
+    const audioIds = new Set((project.audioTracks ?? []).map((t) => t.assetId));
+    let changed = false;
+    const nextAssets = { ...project.assets };
+    for (const [assetId, asset] of sharedEntries) {
+      if (nextAssets[assetId]) continue;
+      if (audioIds.has(assetId) || compText.includes(`asset://${assetId}`)) {
+        nextAssets[assetId] = asset;
+        changed = true;
+      }
+    }
+    return changed ? { ...project, assets: nextAssets } : project;
+  }
+
+  assignProjectCollection(
+    projectId: string,
+    targetCollectionId: string | null,
+    episodeNumber?: number | null,
+  ): TimelineProject {
+    let project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const targetCol = targetCollectionId ? this.getCollection(targetCollectionId) : null;
+    if (targetCollectionId && !targetCol) {
+      throw new Error(`Collection "${targetCollectionId}" not found.`);
+    }
+
+    // If leaving an existing collection, copy any referenced shared assets into episode assets so nothing breaks
+    if (project.collectionId && project.collectionId !== targetCollectionId) {
+      const prevCol = this.getCollection(project.collectionId);
+      if (prevCol) {
+        project = this.preserveReferencedSharedAssets(project, prevCol);
+      }
+    }
+
+    const nextColId = targetCol ? targetCol.id : null;
+    const nextEp =
+      episodeNumber !== undefined
+        ? episodeNumber
+        : nextColId
+          ? project.collectionId === nextColId
+            ? (project.episodeNumber ?? this.getNextEpisodeNumber(nextColId))
+            : this.getNextEpisodeNumber(nextColId)
+          : null;
+
+    const now = new Date().toISOString();
+    const updated: TimelineProject = {
+      ...project,
+      collectionId: nextColId,
+      episodeNumber: nextEp,
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        "UPDATE projects SET collection_id = ?, episode_number = ?, data_json = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(nextColId, nextEp, JSON.stringify(updated), now, projectId);
+    if (nextColId) {
+      this.db.prepare("UPDATE collections SET updated_at = ? WHERE id = ?").run(now, nextColId);
+    }
+    return updated;
+  }
+
+  /**
+   * Moves an episode's own asset up into its parent collection's sharedAssets (keeping the exact same assetId).
+   */
+  promoteProjectAssetToCollection(
+    projectId: string,
+    assetId: string,
+  ): { project: TimelineProject; collection: VideoCollection; asset: MediaAsset } {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    if (!project.collectionId) {
+      throw new Error("当前视频尚未加入任何合集，请先将其移入合集再升为合集共享素材。");
+    }
+    const asset = project.assets[assetId];
+    if (!asset) throw new Error(`Asset "${assetId}" not found in project.`);
+
+    const collection = this.upsertCollectionAsset(project.collectionId, asset);
+    const nextAssets = { ...project.assets };
+    delete nextAssets[assetId];
+    const now = new Date().toISOString();
+    const nextProject: TimelineProject = {
+      ...project,
+      assets: nextAssets,
+      updatedAt: now,
+    };
+    this.db
+      .prepare("UPDATE projects SET data_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextProject), now, projectId);
+    return { project: nextProject, collection, asset };
+  }
+
+  /**
+   * Losslessly dissolves a collection: preserves referenced shared assets into episodes,
+   * moves all episodes back to "ungrouped" (collection_id = NULL), never deletes any video!
+   */
+  deleteCollection(id: string): {
+    deleted: boolean;
+    movedProjectIds: string[];
+    removedSharedAssets: MediaAsset[];
+  } {
+    const col = this.getCollection(id);
+    if (!col) return { deleted: false, movedProjectIds: [], removedSharedAssets: [] };
+
+    const memberRows = this.db
+      .prepare("SELECT id FROM projects WHERE collection_id = ?")
+      .all(id) as Array<{ id: string }>;
+    const movedProjectIds: string[] = [];
+    const now = new Date().toISOString();
+
+    for (const r of memberRows) {
+      const p = this.getProject(r.id);
+      if (!p) continue;
+      const preserved = this.preserveReferencedSharedAssets(p, col);
+      const ungrouped: TimelineProject = {
+        ...preserved,
+        collectionId: null,
+        episodeNumber: null,
+        updatedAt: now,
+      };
+      this.db
+        .prepare(
+          "UPDATE projects SET collection_id = NULL, episode_number = NULL, data_json = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(JSON.stringify(ungrouped), now, r.id);
+      movedProjectIds.push(r.id);
+    }
+
+    const removedSharedAssets = Object.values(col.sharedAssets);
+    this.db.prepare("DELETE FROM collections WHERE id = ?").run(id);
+    return { deleted: true, movedProjectIds, removedSharedAssets };
   }
 
   deleteProject(id: string): boolean {

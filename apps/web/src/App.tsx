@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Bot,
+  ChevronDown,
   Clapperboard,
   Copy,
   Download,
   Film,
+  Layers,
   LayoutGrid,
   MonitorCheck,
   Moon,
@@ -28,9 +30,11 @@ import {
 } from "lucide-react";
 import type {
   HistoryEntry,
+  MediaAsset,
   RenderJob,
   TimelineOperation,
   TimelineProject,
+  VideoCollection,
   WorkflowId,
   WorkflowQuickAction,
   WorkflowStepStatus,
@@ -42,6 +46,7 @@ import {
   type ProjectSummary,
   type ReviewCommentItem,
   type ServerInfo,
+  type VideoCollectionSummary,
 } from "./api";
 import { AssetBoxPanel } from "./components/AssetBoxPanel";
 import { HyperframesPlayer } from "./components/HyperframesPlayer";
@@ -54,6 +59,7 @@ import { TemplateLibraryModal } from "./components/TemplateLibraryModal";
 import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
+import { CollectionManagerModal } from "./components/CollectionManagerModal";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -71,6 +77,9 @@ export const App: React.FC = () => {
 
 const DirectorConsoleApp: React.FC = () => {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [collections, setCollections] = useState<VideoCollectionSummary[]>([]);
+  const [currentCollection, setCurrentCollection] = useState<VideoCollection | null>(null);
+  const [sharedAssets, setSharedAssets] = useState<Record<string, MediaAsset>>({});
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<TimelineProject | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -125,6 +134,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [showSkillLibrary, setShowSkillLibrary] = useState(false);
   const [showTemplateLibrary, setShowTemplateLibrary] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showCollectionsModal, setShowCollectionsModal] = useState(false);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
@@ -208,6 +218,8 @@ const DirectorConsoleApp: React.FC = () => {
       try {
         const data = await studioApi.getProject(projectId);
         setProject(data.project);
+        setCurrentCollection(data.collection ?? null);
+        setSharedAssets(data.sharedAssets ?? {});
         setHistory(data.history);
         setRenderJobs(data.renderJobs);
         setComments(data.comments ?? []);
@@ -236,6 +248,7 @@ const DirectorConsoleApp: React.FC = () => {
       setServerInfo(info);
       const list = await studioApi.listProjects();
       setProjects(list.projects);
+      setCollections(list.collections ?? []);
       setAuthNeeded(false);
 
       const urlProject = new URLSearchParams(window.location.search).get("project");
@@ -420,6 +433,7 @@ const DirectorConsoleApp: React.FC = () => {
       const res = await studioApi.importProject(parsed);
       const list = await studioApi.listProjects();
       setProjects(list.projects);
+      setCollections(list.collections ?? []);
       await loadProject(res.project.id);
       flashToast(`已导入工程「${res.project.name}」`, "info");
     } catch (err) {
@@ -548,18 +562,33 @@ const DirectorConsoleApp: React.FC = () => {
             视频导演台
           </span>
 
-          <select
-            value={project?.id ?? ""}
-            onChange={(e) => void loadProject(e.target.value)}
-            title={project?.name || "选择工程"}
-            className="h-8.5 w-36 xl:w-44 min-w-0 rounded-lg px-2.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-[var(--ba-text)] text-[0.8125rem] font-semibold truncate cursor-pointer"
+          <button
+            onClick={() => setShowCollectionsModal(true)}
+            title={
+              project
+                ? `${currentCollection ? `合集：${currentCollection.name} · ` : "未分组 · "}${project.name}（点击切换合集或分集）`
+                : "打开视频合集与分集面板"
+            }
+            className="h-8.5 max-w-56 xl:max-w-72 min-w-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-semibold cursor-pointer transition"
           >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            <Layers
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: currentCollection?.color || "var(--ba-icon)" }}
+            />
+            {currentCollection && (
+              <span className="text-xs font-bold text-[var(--ba-blue-text)] shrink-0 max-w-24 truncate">
+                {currentCollection.name}
+              </span>
+            )}
+            {currentCollection && <span className="text-[var(--ba-border-strong)] shrink-0">/</span>}
+            {project?.episodeNumber && (
+              <span className="px-1 py-0.2 rounded bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-xs font-mono font-bold shrink-0">
+                EP{String(project.episodeNumber).padStart(2, "0")}
+              </span>
+            )}
+            <span className="truncate">{project?.name || "选择视频工程"}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--ba-muted)] shrink-0" />
+          </button>
 
           <button
             onClick={() => setShowNewModal(true)}
@@ -829,6 +858,13 @@ const DirectorConsoleApp: React.FC = () => {
             {showAssetBox && (
               <AssetBoxPanel
                 project={project}
+                collection={currentCollection}
+                sharedAssets={sharedAssets}
+                onCollectionAssetsUpdated={(col, shared) => {
+                  setCurrentCollection(col);
+                  setSharedAssets(shared);
+                }}
+                onOpenCollections={() => setShowCollectionsModal(true)}
                 history={history}
                 comments={comments}
                 currentFrame={currentFrame}
@@ -854,6 +890,7 @@ const DirectorConsoleApp: React.FC = () => {
             {/* Pane 2: Center Large HyperFrames Review Player */}
             <HyperframesPlayer
               project={project}
+              sharedAssets={sharedAssets}
               comments={comments}
               currentFrame={currentFrame}
               onFrameChange={setCurrentFrame}
@@ -946,6 +983,33 @@ const DirectorConsoleApp: React.FC = () => {
         <NewProjectModal
           onCreate={handleCreateProject}
           onClose={() => setShowNewModal(false)}
+        />
+      )}
+
+      {showCollectionsModal && (
+        <CollectionManagerModal
+          collections={collections}
+          projects={projects}
+          currentProjectId={project?.id ?? null}
+          onSelectProject={(pid) => void loadProject(pid)}
+          onProjectCreated={(createdProj, createdCol) => {
+            setCurrentCollection(createdCol);
+            setSharedAssets(createdCol?.sharedAssets ?? {});
+            void loadProject(createdProj.id);
+          }}
+          onCollectionsChanged={async () => {
+            const list = await studioApi.listProjects();
+            setProjects(list.projects);
+            setCollections(list.collections ?? []);
+            if (project?.id) {
+              const cur = await studioApi.getProject(project.id);
+              setProject(cur.project);
+              setCurrentCollection(cur.collection ?? null);
+              setSharedAssets(cur.sharedAssets ?? {});
+            }
+          }}
+          onToast={flashToast}
+          onClose={() => setShowCollectionsModal(false)}
         />
       )}
 

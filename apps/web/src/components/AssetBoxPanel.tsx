@@ -13,6 +13,7 @@ import {
   FileVideo,
   FolderUp,
   History,
+  Layers,
   Loader2,
   MessageSquare,
   Music,
@@ -21,6 +22,7 @@ import {
   RotateCcw,
   Scissors,
   Send,
+  Share,
   Sliders,
   Sparkles,
   Trash2,
@@ -36,6 +38,7 @@ import type {
   MediaAsset,
   TimelineOperation,
   TimelineProject,
+  VideoCollection,
 } from "@studio/schema";
 import {
   studioApi,
@@ -56,6 +59,7 @@ interface UploadQueueRow {
   name: string;
   size: number;
   uploadedBytes: number;
+  targetCollectionId: string | null;
   status: UploadItemStatus;
   percent: number;
   speedBps: number;
@@ -65,6 +69,13 @@ interface UploadQueueRow {
 
 interface AssetBoxPanelProps {
   project: TimelineProject;
+  collection?: VideoCollection | null;
+  sharedAssets?: Record<string, MediaAsset>;
+  onCollectionAssetsUpdated: (
+    collection: VideoCollection | null,
+    sharedAssets: Record<string, MediaAsset>,
+  ) => void;
+  onOpenCollections: () => void;
   history: HistoryEntry[];
   comments: ReviewCommentItem[];
   currentFrame: number;
@@ -99,6 +110,10 @@ const KIND_LABELS: Record<AudioTrackItem["kind"], { text: string; color: string 
 
 export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   project,
+  collection,
+  sharedAssets,
+  onCollectionAssetsUpdated,
+  onOpenCollections,
   history,
   comments,
   currentFrame,
@@ -117,11 +132,13 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   navNonce,
 }) => {
   const [tab, setTab] = useState<"assets" | "tools" | "log">("assets");
+  const [uploadTarget, setUploadTarget] = useState<"episode" | "collection">("episode");
   const [uploadQueue, setUploadQueue] = useState<UploadQueueRow[]>([]);
   const [extractingAssetId, setExtractingAssetId] = useState<string | null>(null);
   const [trimmingSilenceId, setTrimmingSilenceId] = useState<string | null>(null);
   const [analyzingRefId, setAnalyzingRefId] = useState<string | null>(null);
   const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
+  const [promotingAssetId, setPromotingAssetId] = useState<string | null>(null);
   const [refResult, setRefResult] = useState<{ assetId: string; data: ReferenceAnalysisResult } | null>(
     null,
   );
@@ -146,6 +163,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   }, [project.composition?.variables, project.version]);
 
   const assets = Object.values(project.assets);
+  const sharedAssetList = Object.values(sharedAssets ?? {});
+  const allAssetsForDropdown = [...sharedAssetList, ...assets];
   const audioTracks = project.audioTracks ?? [];
   const templateVars = project.composition?.variables ?? [];
   const unresolvedCount = comments.filter((c) => !c.resolved).length;
@@ -161,6 +180,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     try {
       const res = await uploadFileResumable({
         projectId: project.id,
+        collectionId: row.targetCollectionId,
         file: row.file,
         onUpdate: (ev) => {
           updateQueueRow(row.id, {
@@ -173,8 +193,13 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
           });
         },
       });
-      onProjectUpdated(res.project);
-      onToast(`已上传素材「${res.asset.name}」`, "info");
+      if (row.targetCollectionId && res.collection) {
+        onCollectionAssetsUpdated(res.collection, res.sharedAssets ?? res.collection.sharedAssets);
+        onToast(`已上传合集共享素材「${res.asset.name}」（全合集分集立即可用）`, "info");
+      } else if (res.project) {
+        onProjectUpdated(res.project);
+        onToast(`已上传素材「${res.asset.name}」`, "info");
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "上传失败";
       updateQueueRow(row.id, {
@@ -204,16 +229,18 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     const arr = Array.from(files);
     if (arr.length === 0) return;
 
+    const targetColId = uploadTarget === "collection" && collection ? collection.id : null;
     const newRows: UploadQueueRow[] = arr.map((file, idx) => ({
       id: `uq_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       file,
       name: file.name,
       size: file.size,
       uploadedBytes: 0,
+      targetCollectionId: targetColId,
       status: "queued",
       percent: 0,
       speedBps: 0,
-      detail: "排队等待上传...",
+      detail: targetColId ? "排队上传至合集共享库..." : "排队等待上传...",
     }));
 
     setUploadQueue((prev) => [...newRows, ...prev].slice(0, 30));
@@ -364,30 +391,56 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
     }
   };
 
-  const handleDeleteAsset = async (asset: MediaAsset) => {
+  const handleDeleteAsset = async (asset: MediaAsset, isShared = false) => {
     const sizeText = asset.sizeBytes ? `（${formatBytes(asset.sizeBytes)}）` : "";
-    if (
-      !window.confirm(
-        `确定删除云端素材「${asset.name}」${sizeText}吗？\n将从当前工程移除并清理关联音轨，且若未被其他工程引用会同步删除服务器硬盘文件。`,
-      )
-    ) {
-      return;
-    }
+    const confirmMsg = isShared
+      ? `确定从合集「${collection?.name ?? ""}」删除共享素材「${asset.name}」${sizeText}吗？\n若本合集其他分集仍引用它，将无法在那些分集里显示；未被任何工程引用的物理文件会同步清理。`
+      : `确定删除云端素材「${asset.name}」${sizeText}吗？\n将从当前工程移除并清理关联音轨，且若未被其他工程引用会同步删除服务器硬盘文件。`;
+    if (!window.confirm(confirmMsg)) return;
     setDeletingAssetId(asset.id);
     try {
-      const res = await studioApi.deleteAsset(project.id, asset.id);
-      if (refResult?.assetId === asset.id) setRefResult(null);
-      onProjectUpdated(res.project);
-      onToast(
-        res.fileRemoved && res.freedBytes > 0
-          ? `已删除素材「${asset.name}」，释放服务器空间 ${formatBytes(res.freedBytes)}`
-          : `已从工程移除素材「${asset.name}」`,
-        "info",
-      );
+      if (isShared && collection) {
+        const res = await studioApi.deleteCollectionAsset(collection.id, asset.id);
+        onCollectionAssetsUpdated(res.collection, res.sharedAssets);
+        onToast(
+          res.fileRemoved && res.freedBytes > 0
+            ? `已删除合集共享素材「${asset.name}」，释放 ${formatBytes(res.freedBytes)}`
+            : `已从合集移除共享素材「${asset.name}」`,
+          "info",
+        );
+      } else {
+        const res = await studioApi.deleteAsset(project.id, asset.id);
+        if (refResult?.assetId === asset.id) setRefResult(null);
+        onProjectUpdated(res.project);
+        onToast(
+          res.fileRemoved && res.freedBytes > 0
+            ? `已删除素材「${asset.name}」，释放服务器空间 ${formatBytes(res.freedBytes)}`
+            : `已从工程移除素材「${asset.name}」`,
+          "info",
+        );
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : "删除素材失败", "error");
     } finally {
       setDeletingAssetId(null);
+    }
+  };
+
+  const handlePromoteAsset = async (asset: MediaAsset) => {
+    if (!collection) {
+      onOpenCollections();
+      return;
+    }
+    setPromotingAssetId(asset.id);
+    try {
+      const res = await studioApi.promoteAssetToCollection(project.id, asset.id);
+      onProjectUpdated(res.project);
+      onCollectionAssetsUpdated(res.collection, res.sharedAssets);
+      onToast(`已将「${asset.name}」升为合集「${res.collection.name}」共享素材！`, "info");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "升级共享失败", "error");
+    } finally {
+      setPromotingAssetId(null);
     }
   };
 
@@ -467,7 +520,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                         className="w-full rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] text-[var(--ba-text)]"
                       >
                         <option value="">选择素材...</option>
-                        {assets.map((a) => (
+                        {allAssetsForDropdown.map((a) => (
                           <option key={a.id} value={`asset://${a.id}`}>
                             {a.name}
                           </option>
@@ -495,6 +548,35 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 className="w-full py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold text-[0.8125rem] cursor-pointer shadow-xs transition"
               >
                 应用变量 · 秒刷预览
+              </button>
+            </div>
+          )}
+
+          {/* Upload Target Switcher (Episode vs Collection Shared) */}
+          {collection && (
+            <div className="flex items-center gap-1 p-1 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)] text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setUploadTarget("episode")}
+                className={`flex-1 py-1 px-2 rounded-lg transition cursor-pointer ${
+                  uploadTarget === "episode"
+                    ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                    : "text-[var(--ba-muted)] hover:text-[var(--ba-text)]"
+                }`}
+              >
+                传到本集
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadTarget("collection")}
+                className={`flex-1 py-1 px-2 rounded-lg transition cursor-pointer truncate ${
+                  uploadTarget === "collection"
+                    ? "bg-[var(--ba-primary)] text-white"
+                    : "text-[var(--ba-muted)] hover:text-[var(--ba-text)]"
+                }`}
+                title={`上传到合集「${collection.name}」共享库，全合集分集立即可用`}
+              >
+                传到合集共享
               </button>
             </div>
           )}
@@ -537,7 +619,11 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
             ) : (
               <>
                 <Upload className="w-4 h-4 mx-auto text-[var(--ba-icon)]" />
-                <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">拖入或点击上传素材</div>
+                <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">
+                  {uploadTarget === "collection" && collection
+                    ? `拖入上传到合集「${collection.name}」共享库`
+                    : "拖入或点击上传素材"}
+                </div>
                 <div className="text-xs text-[var(--ba-muted)]">
                   支持 512KB 分片断点续传 · 截图、MP4、BGM、配音、3D (.glb/.gltf)
                 </div>
@@ -784,9 +870,148 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
             )}
           </div>
 
-          {/* Uploaded Assets List */}
+          {/* Section 1: Collection Shared Assets (Live-linked across all episodes in this collection) */}
+          {collection && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-[0.8125rem] text-[var(--ba-blue-text)] flex items-center gap-1.5 min-w-0">
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">合集共享素材 · {collection.name} ({sharedAssetList.length})</span>
+                </div>
+                <button
+                  onClick={onOpenCollections}
+                  className="text-xs text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] shrink-0 cursor-pointer"
+                >
+                  管理合集
+                </button>
+              </div>
+              {sharedAssetList.length === 0 ? (
+                <div className="p-2.5 text-center text-[var(--ba-muted)] text-xs bg-[var(--ba-panel)] rounded-xl border border-dashed border-[var(--ba-border)]">
+                  暂未上传合集共享素材。切上方「传到合集共享」上传立绘/BGM，或点下方单集素材的「升为合集共享」。
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {sharedAssetList.map((asset) => {
+                    const Icon =
+                      asset.kind === "model"
+                        ? Box
+                        : asset.kind === "audio"
+                          ? FileAudio
+                          : asset.kind === "video"
+                            ? FileVideo
+                            : FileImage;
+                    return (
+                      <div
+                        key={`shared_${asset.id}`}
+                        className="p-2.5 rounded-xl border border-[var(--ba-primary)]/45 bg-[var(--ba-panel)] ba-shadow-sm space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          {asset.kind === "image" ? (
+                            <img
+                              src={asset.url}
+                              alt={asset.name}
+                              className="w-10 h-10 rounded-lg object-cover border border-[var(--ba-border)] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-[var(--ba-soft)] border border-[var(--ba-border)] flex items-center justify-center shrink-0">
+                              <Icon className="w-4 h-4 text-[var(--ba-icon)]" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.2 rounded bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-xs font-bold shrink-0">
+                                共享
+                              </span>
+                              <span className="font-semibold text-[0.8125rem] text-[var(--ba-text)] truncate" title={asset.name}>
+                                {asset.name}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[var(--ba-muted)] font-mono truncate">
+                              asset://{asset.id}
+                              {asset.sizeBytes ? ` · ${formatBytes(asset.sizeBytes)}` : ""}
+                            </div>
+                          </div>
+                          <button
+                            disabled={deletingAssetId === asset.id}
+                            onClick={() => void handleDeleteAsset(asset, true)}
+                            title="从合集共享库删除"
+                            className="p-1.5 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-bg)] transition cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            {deletingAssetId === asset.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            onClick={() =>
+                              void onDispatchHandoff({
+                                title: `使用合集共享素材「${asset.name}」`,
+                                details: `请使用合集共享素材「${asset.name}」（引用地址 asset://${asset.id}）融入当前视频镜头中。`,
+                                priority: "normal",
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] border border-[var(--ba-border)] text-xs font-bold cursor-pointer"
+                          >
+                            <ClipboardPlus className="w-2.5 h-2.5" />
+                            派给外部 Agent
+                          </button>
+                          <button
+                            onClick={() => {
+                              void navigator.clipboard.writeText(`asset://${asset.id}`);
+                              onToast(`已复制共享引用 asset://${asset.id}`, "info");
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-text)] text-xs cursor-pointer"
+                          >
+                            <Copy className="w-2.5 h-2.5" />
+                            复制引用
+                          </button>
+                          {asset.kind === "audio" && (
+                            <>
+                              <button
+                                onClick={() => void handleAddAudioToFfmpeg(asset, "bgm")}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-yellow-bg)] hover:bg-[var(--ba-yellow-hover)] text-[var(--ba-yellow-text)] border border-[var(--ba-yellow-border)] text-xs font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                加为 BGM
+                              </button>
+                              <button
+                                onClick={() => void handleAddAudioToFfmpeg(asset, "sfx")}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] border border-[var(--ba-pink-border)] text-xs font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                加为音效
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Section 2: Episode-Local Uploaded Assets List */}
           <div className="space-y-2">
-            <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">已上传素材 ({assets.length})</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold text-[0.8125rem] text-[var(--ba-text)]">
+                {collection ? `本集素材 (${assets.length})` : `已上传素材 (${assets.length})`}
+              </div>
+              {!collection && (
+                <button
+                  onClick={onOpenCollections}
+                  className="text-xs text-[var(--ba-blue-text)] hover:underline cursor-pointer"
+                  title="把当前视频加入合集，即可与同系列分集共享立绘和 BGM"
+                >
+                  加入合集共享素材 →
+                </button>
+              )}
+            </div>
             {assets.length === 0 ? (
               <div className="py-5 text-center text-[var(--ba-muted)] text-[0.8125rem] bg-[var(--ba-panel)] rounded-xl border border-[var(--ba-border)]">
                 还没有素材，拖入截图 / 参考爆款 MP4 / BGM，或让 AI 工具帮你抓取与生成
@@ -879,6 +1104,22 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           <Copy className="w-2.5 h-2.5" />
                           复制引用
                         </button>
+
+                        {collection && (
+                          <button
+                            disabled={promotingAssetId === asset.id}
+                            onClick={() => void handlePromoteAsset(asset)}
+                            title={`将此素材升为合集「${collection.name}」的公共共享素材（引用 ID 不变，全合集分集立即可用）`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-primary)]/50 bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {promotingAssetId === asset.id ? (
+                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                            ) : (
+                              <Share className="w-2.5 h-2.5" />
+                            )}
+                            升为合集共享
+                          </button>
+                        )}
 
                         {(asset.kind === "audio" || asset.kind === "video") && (
                           <button
