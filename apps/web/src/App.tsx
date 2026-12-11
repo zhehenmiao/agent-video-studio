@@ -482,7 +482,7 @@ const DirectorConsoleApp: React.FC = () => {
 
   const handleStartRender = async (
     kind: "mp4" | "still" | "contact-sheet",
-    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number },
+    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number; tenBit?: boolean },
   ) => {
     if (!project) return;
     try {
@@ -492,6 +492,7 @@ const DirectorConsoleApp: React.FC = () => {
         ...(kind === "contact-sheet" ? { count: 8 } : {}),
         ...(kind === "mp4" && opts?.codec ? { codec: opts.codec } : {}),
         ...(kind === "mp4" && opts?.crf !== undefined ? { crf: opts.crf } : {}),
+        ...(kind === "mp4" && opts?.codec === "h265" && opts?.tenBit ? { tenBit: true } : {}),
       });
       setRenderJobs((prev) => [res.job, ...prev]);
       flashToast(`已加入渲染队列（${res.job.id}）`, "info");

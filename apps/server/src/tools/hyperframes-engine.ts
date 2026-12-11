@@ -1061,6 +1061,7 @@ export async function renderHyperframesJob(params: {
   frames?: number[];
   codec?: "h264" | "h265" | "vp9-alpha";
   crf?: number;
+  tenBit?: boolean;
   resolveAssetLocalPath: (assetId: string) => string | null;
   onProgress?: (pct: number) => void;
   onWebglDetected?: (info: { webglMode: "hardware-gpu" | "software-gl"; webglRenderer: string }) => void;
@@ -1172,6 +1173,7 @@ export async function renderHyperframesJob(params: {
     const ffmpeg = await resolveFfmpegBin();
     const videoCodec = params.codec ?? "h264";
     const isAlpha = videoCodec === "vp9-alpha";
+    const isTenBit = videoCodec === "h265" && Boolean(params.tenBit);
     const crf = params.crf ?? (videoCodec === "h265" ? 20 : isAlpha ? 24 : 18);
 
     const mixedWav = path.join(tempDir, "mixed_audio.wav");
@@ -1211,13 +1213,23 @@ export async function renderHyperframesJob(params: {
         "0",
       );
     } else if (videoCodec === "h265") {
+      const pixFmt = isTenBit ? "yuv420p10le" : "yuv420p";
       ffArgs.push(
         "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        `scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt}`,
         "-c:v",
         "libx265",
         "-pix_fmt",
-        "yuv420p",
+        pixFmt,
+        ...(isTenBit ? ["-profile:v", "main10"] : []),
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-crf",
         String(crf),
         "-tag:v",
@@ -1228,11 +1240,19 @@ export async function renderHyperframesJob(params: {
     } else {
       ffArgs.push(
         "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
         "-c:v",
         "libx264",
         "-pix_fmt",
         "yuv420p",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-crf",
         String(crf),
         "-preset",

@@ -1267,12 +1267,14 @@ export function createStudioMcpServer(deps: {
       projectId: z.string().min(1),
       codec: z.enum(["h264", "h265", "vp9-alpha"]).optional(),
       crf: z.number().int().min(10).max(35).optional(),
+      tenBit: z.boolean().optional(),
     },
-    async ({ projectId, codec, crf }) => {
+    async ({ projectId, codec, crf, tenBit }) => {
       try {
         const job = renderQueue.enqueue(projectId, "mp4", {
           ...(codec ? { codec } : {}),
           ...(crf !== undefined ? { crf } : {}),
+          ...(tenBit !== undefined ? { tenBit } : {}),
         });
         return ok({ job });
       } catch (err) {

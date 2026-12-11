@@ -589,6 +589,7 @@ export const studioApi = {
       count?: number;
       codec?: "h264" | "h265" | "vp9-alpha";
       crf?: number;
+      tenBit?: boolean;
       draftName?: string;
     },
   ) =>

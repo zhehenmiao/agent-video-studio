@@ -2420,6 +2420,7 @@ async function main() {
       frames?: number[];
       codec?: "h264" | "h265" | "vp9-alpha";
       crf?: number;
+      tenBit?: boolean;
       draftName?: string;
       draftsDir?: string;
     };
@@ -2430,6 +2431,7 @@ async function main() {
       ...(body.frames !== undefined ? { frames: body.frames } : {}),
       ...(body.codec !== undefined ? { codec: body.codec } : {}),
       ...(body.crf !== undefined ? { crf: body.crf } : {}),
+      ...(body.tenBit !== undefined ? { tenBit: Boolean(body.tenBit) } : {}),
       ...(body.draftName !== undefined ? { draftName: body.draftName } : {}),
       ...(body.draftsDir !== undefined ? { draftsDir: body.draftsDir } : {}),
     });

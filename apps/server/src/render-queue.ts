@@ -100,6 +100,7 @@ export class RenderQueue {
         const videoCodec = String(job.params.codec || "h264") as "h264" | "h265" | "vp9-alpha";
         const ext = videoCodec === "vp9-alpha" ? "webm" : "mp4";
         const crf = typeof job.params.crf === "number" ? job.params.crf : undefined;
+        const tenBit = videoCodec === "h265" && Boolean(job.params.tenBit);
         const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${videoCodec}-${job.id}.${ext}`;
         const outputPath = path.join(config.rendersDir, filename);
 
@@ -126,6 +127,7 @@ export class RenderQueue {
           tempDir,
           codec: videoCodec,
           crf,
+          tenBit,
           resolveAssetLocalPath,
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
           onWebglDetected: handleWebglDetected,

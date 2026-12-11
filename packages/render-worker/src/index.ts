@@ -564,6 +564,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       // Full 1080p / 2K / 4K MP4 / WebM render
       const videoCodec = String(job.params.codec || "h264") as "h264" | "h265" | "vp9-alpha";
       const isAlpha = videoCodec === "vp9-alpha";
+      const isTenBit = videoCodec === "h265" && Boolean(job.params.tenBit);
       const ext = isAlpha ? "webm" : "mp4";
       const crf = typeof job.params.crf === "number" ? job.params.crf : videoCodec === "h265" ? 20 : isAlpha ? 24 : 18;
       const filename = `${project.id}-${width}x${height}-${videoCodec}-${job.id}.${ext}`;
@@ -589,9 +590,53 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       if (isAlpha) {
         ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
       } else if (videoCodec === "h265") {
-        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx265", "-pix_fmt", "yuv420p", "-crf", String(crf), "-tag:v", "hvc1", "-preset", "medium");
+        const pixFmt = isTenBit ? "yuv420p10le" : "yuv420p";
+        ffArgs.push(
+          "-vf",
+          `scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt}`,
+          "-c:v",
+          "libx265",
+          "-pix_fmt",
+          pixFmt,
+          ...(isTenBit ? ["-profile:v", "main10"] : []),
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-crf",
+          String(crf),
+          "-tag:v",
+          "hvc1",
+          "-preset",
+          "medium",
+        );
       } else {
-        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "medium", "-movflags", "+faststart");
+        ffArgs.push(
+          "-vf",
+          "scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-color_range",
+          "tv",
+          "-colorspace",
+          "bt709",
+          "-color_primaries",
+          "bt709",
+          "-color_trc",
+          "bt709",
+          "-crf",
+          String(crf),
+          "-preset",
+          "medium",
+          "-movflags",
+          "+faststart",
+        );
       }
       if (hasAudio) ffArgs.push("-c:a", isAlpha ? "libopus" : "aac", "-b:a", "192k", "-shortest");
       else ffArgs.push("-an");

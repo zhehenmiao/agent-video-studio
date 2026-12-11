@@ -163,7 +163,7 @@ export const ExportAndQaModal: React.FC<{
   onChangeResolution: (width: number, height: number) => Promise<void>;
   onStartRender: (
     kind: "mp4" | "still" | "contact-sheet",
-    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number },
+    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number; tenBit?: boolean },
   ) => void;
   onExportJianying: (mode: "zip" | "local-worker") => Promise<void>;
   onClose: () => void;
@@ -181,6 +181,7 @@ export const ExportAndQaModal: React.FC<{
 }) => {
   const [codec, setCodec] = useState<"h264" | "h265" | "vp9-alpha">("h264");
   const [crf, setCrf] = useState<number>(18);
+  const [tenBit, setTenBit] = useState<boolean>(false);
   const [jyBusy, setJyBusy] = useState<null | "zip" | "local-worker">(null);
   const [resBusy, setResBusy] = useState(false);
 
@@ -303,6 +304,7 @@ export const ExportAndQaModal: React.FC<{
                 onChange={(e) => {
                   const next = e.target.value as "h264" | "h265" | "vp9-alpha";
                   setCodec(next);
+                  if (next !== "h265") setTenBit(false);
                   setCrf(next === "h265" ? 20 : next === "vp9-alpha" ? 24 : 18);
                 }}
                 className="rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-semibold text-[var(--ba-text)]"
@@ -317,16 +319,28 @@ export const ExportAndQaModal: React.FC<{
                 className="rounded-lg px-2 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-mono text-[var(--ba-text)]"
               >
                 <option value={15}>CRF 15 极高</option>
+                <option value={16}>CRF 16 高质</option>
                 <option value={18}>CRF 18 母带</option>
                 <option value={20}>CRF 20 均衡</option>
                 <option value={24}>CRF 24 轻量</option>
               </select>
+              {codec === "h265" && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ba-text)] cursor-pointer select-none px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)]">
+                  <input
+                    type="checkbox"
+                    checked={tenBit}
+                    onChange={(e) => setTenBit(e.target.checked)}
+                    className="accent-[var(--ba-primary)]"
+                  />
+                  10-bit (Main 10)
+                </label>
+              )}
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
             <button
-              onClick={() => onStartRender("mp4", { codec, crf })}
+              onClick={() => onStartRender("mp4", { codec, crf, ...(codec === "h265" && tenBit ? { tenBit: true } : {}) })}
               className="p-3.5 rounded-2xl border border-[var(--ba-primary)] bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-left space-y-1.5 transition cursor-pointer shadow-sm"
             >
               <Film className="w-5 h-5 text-white" />
@@ -334,7 +348,8 @@ export const ExportAndQaModal: React.FC<{
                 导出 {codec === "vp9-alpha" ? "透明 WebM" : "成片 MP4"}（{resolutionLabel}）
               </div>
               <div className="text-[0.8125rem] text-white/85">
-                {codec.toUpperCase()} · CRF {crf} 异步渲染
+                {codec.toUpperCase()}
+                {codec === "h265" && tenBit ? " · 10-bit" : ""} · CRF {crf} 异步渲染
               </div>
             </button>
 
