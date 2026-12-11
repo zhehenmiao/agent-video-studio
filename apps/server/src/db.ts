@@ -673,7 +673,7 @@ export class StudioStore {
     if (!project) throw new Error(`Project "${projectId}" not found.`);
     const nextTitle =
       patch.publishTitle !== undefined
-        ? patch.publishTitle.trim().slice(0, 200)
+        ? patch.publishTitle.trim().slice(0, 30)
         : (project.publishTitle ?? "");
     const nextBody =
       patch.publishBody !== undefined

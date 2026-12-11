@@ -100,7 +100,7 @@ export const VideoPublishCopyModal: React.FC<VideoPublishCopyModalProps> = ({
               </label>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono text-[var(--ba-muted)]">
-                  {title.trim().length} / 200 字
+                  {title.trim().length} / 30 字
                 </span>
                 <button
                   type="button"
@@ -115,9 +115,9 @@ export const VideoPublishCopyModal: React.FC<VideoPublishCopyModalProps> = ({
             <input
               type="text"
               value={title}
-              maxLength={200}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="例如：为什么手机充电时越充越烫？玲纱×和纱 3 分钟讲透锂电池原理！"
+              maxLength={30}
+              onChange={(e) => setTitle(e.target.value.slice(0, 30))}
+              placeholder="请输入30字以内的视频发布标题，例如：快充手机为什么发烫？3分钟讲透！"
               className="w-full rounded-xl px-3.5 py-2.5 border border-[var(--ba-border)] focus:border-[var(--ba-primary)] bg-[var(--ba-panel)] text-sm font-semibold text-[var(--ba-text)] outline-none"
             />
           </div>

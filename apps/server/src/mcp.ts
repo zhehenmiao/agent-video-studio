@@ -1461,10 +1461,10 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_set_publish_copy",
-    "Set or update the publishing title and body copy (description, hashtags, chapters) attached to a video project so it displays alongside the video and covers in the Video Library and Render Output Vault.",
+    "Set or update the publishing title (strictly <= 30 characters) and body copy (description, hashtags, chapters) attached to a video project so it displays alongside the video and covers in the Video Library and Render Output Vault.",
     {
       projectId: z.string().min(1),
-      publishTitle: z.string().max(200).optional(),
+      publishTitle: z.string().max(30).optional(),
       publishBody: z.string().max(10000).optional(),
     },
     async ({ projectId, publishTitle, publishBody }) => {
