@@ -5,14 +5,17 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   Film,
   FolderOpen,
   Image as ImageIcon,
+  ImagePlus,
   Loader2,
   Pencil,
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,12 +24,14 @@ import {
   type RenderVaultItem,
   type VideoCollectionSummary,
 } from "../api";
+import { VideoCoverManagerModal } from "./VideoCoverManagerModal";
 
 interface RenderVaultModalProps {
   currentProjectId: string | null;
   collections: VideoCollectionSummary[];
   onSelectProject: (projectId: string) => void;
   onRenderDeleted?: (jobId: string) => void;
+  onCoverChanged?: () => Promise<void>;
   onToast: (text: string, tone?: "info" | "agent" | "error") => void;
   onClose: () => void;
 }
@@ -62,6 +67,7 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
   collections,
   onSelectProject,
   onRenderDeleted,
+  onCoverChanged,
   onToast,
   onClose,
 }) => {
@@ -81,7 +87,11 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
   const [editNote, setEditNote] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [coverBusyId, setCoverBusyId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<RenderVaultItem | null>(null);
+  const [previewTab, setPreviewTab] = useState<"media" | "cover">("media");
+  const [activeCoverIdx, setActiveCoverIdx] = useState(0);
+  const [coverManagerItem, setCoverManagerItem] = useState<RenderVaultItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const fetchVault = useCallback(async () => {
@@ -181,6 +191,25 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
       onToast("已复制成片直链", "info");
     } catch {
       onToast("复制失败，请右键下载链接复制", "error");
+    }
+  };
+
+  const handleUseImageAsCover = async (item: RenderVaultItem) => {
+    if (!item.outputUrl) return;
+    setCoverBusyId(item.id);
+    try {
+      await studioApi.setProjectCover(item.projectId, {
+        coverUrl: item.outputUrl,
+        label: item.title.slice(0, 50),
+        isPrimary: true,
+      });
+      await fetchVault();
+      if (onCoverChanged) await onCoverChanged();
+      onToast(`已将该图片加入「${item.projectName}」封面库并设为主封面`, "info");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "设置封面失败", "error");
+    } finally {
+      setCoverBusyId(null);
     }
   };
 
@@ -363,7 +392,10 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                     {/* Thumbnail / Preview Area */}
                     <div
                       onClick={() => {
-                        if (item.outputUrl && item.status === "completed") setPreviewItem(item);
+                        if (item.outputUrl && item.status === "completed") {
+                          setPreviewTab("media");
+                          setPreviewItem(item);
+                        }
                       }}
                       className={`relative aspect-video bg-[#0B1324] flex items-center justify-center overflow-hidden ${
                         item.outputUrl && item.status === "completed" ? "cursor-pointer group" : ""
@@ -371,13 +403,22 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                     >
                       {item.status === "completed" && item.outputUrl && isVideo ? (
                         <>
-                          <video
-                            src={item.outputUrl}
-                            preload="metadata"
-                            muted
-                            playsInline
-                            className="w-full h-full object-contain"
-                          />
+                          {item.coverUrl ? (
+                            <img
+                              src={item.coverUrl}
+                              alt={`${item.title} 配套封面`}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition"
+                            />
+                          ) : (
+                            <video
+                              src={item.outputUrl}
+                              preload="metadata"
+                              muted
+                              playsInline
+                              className="w-full h-full object-contain"
+                            />
+                          )}
                           <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
                             <span className="w-11 h-11 rounded-full bg-[var(--ba-primary)]/95 text-white flex items-center justify-center shadow-lg">
                               <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -419,6 +460,39 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {isVideo && (item.coverUrl || (item.covers && item.covers.length > 0)) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveCoverIdx(0);
+                            setPreviewTab("cover");
+                            setPreviewItem(item);
+                          }}
+                          title="查看配套封面（支持多比例切换）"
+                          className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ba-primary)]/90 hover:bg-[var(--ba-primary)] text-white text-xs font-bold backdrop-blur-xs shadow-xs cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          {item.covers && item.covers.length > 1
+                            ? `封面 (${item.covers.length})`
+                            : "配套封面"}
+                        </button>
+                      )}
+                      {isVideo && item.covers && item.covers.length > 0 && (
+                        <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1">
+                          {Array.from(new Set(item.covers.map((c) => c.aspect)))
+                            .slice(0, 4)
+                            .map((asp) => (
+                              <span
+                                key={asp}
+                                className="px-1.5 py-0.5 rounded bg-black/65 text-sky-200 text-xs font-mono font-bold backdrop-blur-xs"
+                              >
+                                {asp}
+                              </span>
+                            ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Card Info & Actions */}
@@ -520,12 +594,15 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                       )}
 
                       {/* Footer Action Bar */}
-                      <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[var(--ba-border)]/70">
-                        <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-[var(--ba-border)]/70">
+                        <div className="flex flex-wrap items-center gap-1">
                           {item.status === "completed" && item.outputUrl && (
                             <>
                               <button
-                                onClick={() => setPreviewItem(item)}
+                                onClick={() => {
+                                  setPreviewTab("media");
+                                  setPreviewItem(item);
+                                }}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] text-xs font-bold cursor-pointer"
                               >
                                 <Play className="w-3 h-3" />
@@ -541,6 +618,35 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                                 <Download className="w-3 h-3" />
                                 下载
                               </a>
+                              {isVideo && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCoverManagerItem(item)}
+                                  title="管理多比例配套封面（16:9 / 3:4 / 9:16 / 4:3 等）"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-xs font-semibold cursor-pointer"
+                                >
+                                  <ImagePlus className="w-3 h-3 text-[var(--ba-icon)]" />
+                                  {item.covers && item.covers.length > 0
+                                    ? `封面(${item.covers.length})`
+                                    : "传封面"}
+                                </button>
+                              )}
+                              {isImage && (
+                                <button
+                                  type="button"
+                                  disabled={coverBusyId === item.id}
+                                  onClick={() => void handleUseImageAsCover(item)}
+                                  title="将这张渲染图一键设为所属视频的配套封面"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  {coverBusyId === item.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="w-3 h-3" />
+                                  )}
+                                  设为封面
+                                </button>
+                              )}
                               <button
                                 onClick={() => void handleCopyUrl(item)}
                                 title="复制访问直链"
@@ -579,70 +685,154 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
         </div>
       </div>
 
+      {coverManagerItem && (
+        <VideoCoverManagerModal
+          projectId={coverManagerItem.projectId}
+          projectName={coverManagerItem.projectName}
+          initialCovers={coverManagerItem.covers}
+          onCoversUpdated={async () => {
+            await fetchVault();
+            if (onCoverChanged) await onCoverChanged();
+          }}
+          onToast={onToast}
+          onClose={() => setCoverManagerItem(null)}
+        />
+      )}
+
       {/* Fullscreen Lightbox Preview */}
-      {previewItem && previewItem.outputUrl && (
-        <div
-          onClick={() => setPreviewItem(null)}
-          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-xs flex items-center justify-center p-6"
-        >
+      {previewItem && previewItem.outputUrl && (() => {
+        const previewCovers =
+          previewItem.covers && previewItem.covers.length > 0
+            ? previewItem.covers
+            : previewItem.coverUrl
+              ? [
+                  {
+                    id: "primary",
+                    url: previewItem.coverUrl,
+                    label: "主封面",
+                    aspect: "16:9" as const,
+                    isPrimary: true,
+                    createdAt: previewItem.createdAt,
+                  },
+                ]
+              : [];
+        const activeCover = previewCovers[activeCoverIdx] ?? previewCovers[0] ?? null;
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-5xl rounded-2xl border border-white/15 bg-[#0D1526] text-white overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            onClick={() => setPreviewItem(null)}
+            className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-xs flex items-center justify-center p-6"
           >
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-bold text-sm truncate">{previewItem.title}</div>
-                <div className="text-xs text-white/60 font-mono truncate">
-                  {previewItem.filename} · {formatBytes(previewItem.fileSizeBytes)} · {formatTime(previewItem.createdAt)}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-5xl rounded-2xl border border-white/15 bg-[#0D1526] text-white overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            >
+              <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-bold text-sm truncate">{previewItem.title}</div>
+                  <div className="text-xs text-white/60 font-mono truncate">
+                    {previewTab === "cover" && activeCover
+                      ? `${activeCover.label} · ${activeCover.aspect}${activeCover.width && activeCover.height ? ` (${activeCover.width}×${activeCover.height})` : ""}`
+                      : `${previewItem.filename} · ${formatBytes(previewItem.fileSizeBytes)} · ${formatTime(previewItem.createdAt)}`}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {previewItem.kind === "mp4" && previewCovers.length > 0 && (
+                    <div className="inline-flex rounded-lg bg-white/10 p-0.5 text-xs font-bold">
+                      <button
+                        onClick={() => setPreviewTab("media")}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                          previewTab === "media" ? "bg-[var(--ba-primary)] text-white" : "text-white/75 hover:text-white"
+                        }`}
+                      >
+                        播放视频
+                      </button>
+                      <button
+                        onClick={() => setPreviewTab("cover")}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                          previewTab === "cover" ? "bg-[var(--ba-primary)] text-white" : "text-white/75 hover:text-white"
+                        }`}
+                      >
+                        配套封面 ({previewCovers.length})
+                      </button>
+                    </div>
+                  )}
+                  <a
+                    href={previewTab === "cover" && activeCover ? activeCover.url : previewItem.outputUrl}
+                    download={
+                      previewTab === "cover" && activeCover
+                        ? `${previewItem.title}-${activeCover.aspect}-${activeCover.label}.png`
+                        : previewItem.filename
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {previewTab === "cover" ? "下载当前封面" : "下载文件"}
+                  </a>
+                  <a
+                    href={previewTab === "cover" && activeCover ? activeCover.url : previewItem.outputUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    新窗口打开
+                  </a>
+                  <button
+                    onClick={() => setPreviewItem(null)}
+                    className="p-1.5 rounded-lg hover:bg-white/15 text-white/80 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={previewItem.outputUrl}
-                  download={previewItem.filename}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  下载文件
-                </a>
-                <a
-                  href={previewItem.outputUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  新窗口打开
-                </a>
-                <button
-                  onClick={() => setPreviewItem(null)}
-                  className="p-1.5 rounded-lg hover:bg-white/15 text-white/80 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+
+              {previewTab === "cover" && previewCovers.length > 1 && (
+                <div className="px-4 py-2 border-b border-white/10 bg-white/5 flex items-center gap-2 overflow-x-auto">
+                  {previewCovers.map((c, idx) => (
+                    <button
+                      key={c.id}
+                      onClick={() => setActiveCoverIdx(idx)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                        idx === activeCoverIdx
+                          ? "bg-[var(--ba-primary)] text-white"
+                          : "bg-white/10 text-white/75 hover:text-white"
+                      }`}
+                    >
+                      {c.aspect} · {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex-1 bg-black flex items-center justify-center p-4 overflow-auto">
+                {previewTab === "cover" && activeCover ? (
+                  <img
+                    src={activeCover.url}
+                    alt={`${previewItem.title} ${activeCover.label}`}
+                    className="max-w-full max-h-[72vh] object-contain rounded-lg"
+                  />
+                ) : previewItem.kind === "mp4" ? (
+                  <video
+                    src={previewItem.outputUrl}
+                    poster={previewItem.coverUrl || undefined}
+                    controls
+                    autoPlay
+                    className="max-w-full max-h-[72vh] rounded-lg"
+                  />
+                ) : (
+                  <img
+                    src={previewItem.outputUrl}
+                    alt={previewItem.title}
+                    className="max-w-full max-h-[72vh] object-contain rounded-lg"
+                  />
+                )}
               </div>
             </div>
-            <div className="flex-1 bg-black flex items-center justify-center p-4 overflow-auto">
-              {previewItem.kind === "mp4" ? (
-                <video
-                  src={previewItem.outputUrl}
-                  controls
-                  autoPlay
-                  className="max-w-full max-h-[74vh] rounded-lg"
-                />
-              ) : (
-                <img
-                  src={previewItem.outputUrl}
-                  alt={previewItem.title}
-                  className="max-w-full max-h-[74vh] object-contain rounded-lg"
-                />
-              )}
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

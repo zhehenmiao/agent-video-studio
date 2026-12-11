@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   Actor,
   applyTimelineOperation,
+  type CoverAspectRatio,
   createBlankProject,
   createShowcaseDemoProject,
   createWorkflowStarterProject,
@@ -20,6 +21,7 @@ import {
   TimelineProjectSchema,
   VideoCollection,
   VideoCollectionSchema,
+  type VideoCoverItem,
   type WorkflowId,
   WorkflowIdSchema,
 } from "@studio/schema";
@@ -253,6 +255,9 @@ export class StudioStore {
     if (!colNames.has("episode_number")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN episode_number INTEGER;");
     }
+    if (!colNames.has("cover_url")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN cover_url TEXT;");
+    }
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS idx_projects_collection ON projects(collection_id, episode_number, updated_at DESC);",
     );
@@ -429,8 +434,8 @@ export class StudioStore {
     const json = JSON.stringify(project);
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, description, collection_id, episode_number, version, data_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, description, collection_id, episode_number, cover_url, version, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         project.id,
@@ -438,6 +443,7 @@ export class StudioStore {
         project.description,
         project.collectionId ?? null,
         project.episodeNumber ?? null,
+        project.coverUrl ?? null,
         project.version,
         json,
         project.createdAt,
@@ -468,6 +474,8 @@ export class StudioStore {
     collectionId: string | null;
     collectionName: string | null;
     episodeNumber: number | null;
+    coverUrl: string | null;
+    covers: VideoCoverItem[];
     version: number;
     width: number;
     height: number;
@@ -481,7 +489,7 @@ export class StudioStore {
       collectionId === undefined
         ? (this.db
             .prepare(
-              "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+              "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
             )
             .all() as Array<{
             id: string;
@@ -489,6 +497,7 @@ export class StudioStore {
             description: string;
             collection_id: string | null;
             episode_number: number | null;
+            cover_url: string | null;
             version: number;
             data_json: string;
             updated_at: string;
@@ -496,7 +505,7 @@ export class StudioStore {
         : collectionId === null || collectionId === "ungrouped"
           ? (this.db
               .prepare(
-                "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects WHERE collection_id IS NULL OR collection_id = '' ORDER BY updated_at DESC",
+                "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects WHERE collection_id IS NULL OR collection_id = '' ORDER BY updated_at DESC",
               )
               .all() as Array<{
               id: string;
@@ -504,13 +513,14 @@ export class StudioStore {
               description: string;
               collection_id: string | null;
               episode_number: number | null;
+              cover_url: string | null;
               version: number;
               data_json: string;
               updated_at: string;
             }>)
           : (this.db
               .prepare(
-                "SELECT id, name, description, collection_id, episode_number, version, data_json, updated_at FROM projects WHERE collection_id = ? ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+                "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects WHERE collection_id = ? ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
               )
               .all(collectionId) as Array<{
               id: string;
@@ -518,6 +528,7 @@ export class StudioStore {
               description: string;
               collection_id: string | null;
               episode_number: number | null;
+              cover_url: string | null;
               version: number;
               data_json: string;
               updated_at: string;
@@ -526,6 +537,8 @@ export class StudioStore {
     return rows.map((r) => {
       const parsed = JSON.parse(r.data_json) as TimelineProject;
       const cid = r.collection_id || parsed.collectionId || null;
+      const normalizedCovers = this.normalizeProjectCovers(parsed.covers, r.cover_url ?? parsed.coverUrl ?? null);
+      const primaryUrl = normalizedCovers.find((c) => c.isPrimary)?.url ?? normalizedCovers[0]?.url ?? null;
       return {
         id: r.id,
         name: r.name,
@@ -533,6 +546,8 @@ export class StudioStore {
         collectionId: cid,
         collectionName: cid ? (collectionsMap.get(cid) ?? null) : null,
         episodeNumber: r.episode_number ?? parsed.episodeNumber ?? null,
+        coverUrl: primaryUrl,
+        covers: normalizedCovers,
         version: r.version,
         width: parsed.meta.width,
         height: parsed.meta.height,
@@ -544,17 +559,237 @@ export class StudioStore {
     });
   }
 
+  private inferCoverAspect(width?: number, height?: number): CoverAspectRatio {
+    if (!width || !height || width <= 0 || height <= 0) return "16:9";
+    const ratio = width / height;
+    const candidates: Array<{ key: CoverAspectRatio; val: number }> = [
+      { key: "16:9", val: 16 / 9 },
+      { key: "4:3", val: 4 / 3 },
+      { key: "1:1", val: 1 },
+      { key: "3:4", val: 3 / 4 },
+      { key: "9:16", val: 9 / 16 },
+    ];
+    let best: { key: CoverAspectRatio; diff: number } = { key: "custom", diff: Infinity };
+    for (const c of candidates) {
+      const diff = Math.abs(ratio - c.val) / c.val;
+      if (diff < best.diff) best = { key: c.key, diff };
+    }
+    return best.diff <= 0.08 ? best.key : "custom";
+  }
+
+  private normalizeProjectCovers(
+    covers: VideoCoverItem[] | undefined,
+    fallbackUrl: string | null | undefined,
+  ): VideoCoverItem[] {
+    const list: VideoCoverItem[] = Array.isArray(covers)
+      ? covers
+          .filter((c) => c && typeof c.url === "string" && c.url.trim())
+          .map((c) => ({
+            id: c.id || `cov_${crypto.randomBytes(4).toString("hex")}`,
+            url: c.url.trim(),
+            label: (c.label || "封面").trim(),
+            aspect: c.aspect || this.inferCoverAspect(c.width, c.height),
+            ...(c.width ? { width: c.width } : {}),
+            ...(c.height ? { height: c.height } : {}),
+            isPrimary: Boolean(c.isPrimary),
+            createdAt: c.createdAt || new Date().toISOString(),
+          }))
+      : [];
+
+    if (list.length === 0 && fallbackUrl && fallbackUrl.trim()) {
+      list.push({
+        id: "cov_primary",
+        url: fallbackUrl.trim(),
+        label: "主封面",
+        aspect: "16:9",
+        isPrimary: true,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    if (list.length > 0) {
+      let seenPrimary = false;
+      for (const item of list) {
+        if (item.isPrimary && !seenPrimary) {
+          seenPrimary = true;
+        } else {
+          item.isPrimary = false;
+        }
+      }
+      if (!seenPrimary) list[0].isPrimary = true;
+    }
+
+    return list;
+  }
+
   getProject(id: string): TimelineProject | null {
     const row = this.db
-      .prepare("SELECT data_json, collection_id, episode_number FROM projects WHERE id = ?")
+      .prepare("SELECT data_json, collection_id, episode_number, cover_url FROM projects WHERE id = ?")
       .get(id) as
-      | { data_json: string; collection_id: string | null; episode_number: number | null }
+      | {
+          data_json: string;
+          collection_id: string | null;
+          episode_number: number | null;
+          cover_url: string | null;
+        }
       | undefined;
     if (!row) return null;
     const parsed = TimelineProjectSchema.parse(JSON.parse(row.data_json));
     parsed.collectionId = row.collection_id ?? parsed.collectionId ?? null;
     parsed.episodeNumber = row.episode_number ?? parsed.episodeNumber ?? null;
+    const covers = this.normalizeProjectCovers(parsed.covers, row.cover_url ?? parsed.coverUrl ?? null);
+    parsed.covers = covers;
+    parsed.coverUrl = covers.find((c) => c.isPrimary)?.url ?? covers[0]?.url ?? null;
     return parsed;
+  }
+
+  private saveProjectCovers(project: TimelineProject, covers: VideoCoverItem[]): TimelineProject {
+    const normalized = this.normalizeProjectCovers(covers, null);
+    const primaryUrl = normalized.find((c) => c.isPrimary)?.url ?? normalized[0]?.url ?? null;
+    const now = new Date().toISOString();
+    const updated: TimelineProject = {
+      ...project,
+      covers: normalized,
+      coverUrl: primaryUrl,
+      updatedAt: now,
+    };
+    this.db
+      .prepare("UPDATE projects SET cover_url = ?, data_json = ?, updated_at = ? WHERE id = ?")
+      .run(primaryUrl, JSON.stringify(updated), now, project.id);
+    return updated;
+  }
+
+  setProjectCover(projectId: string, coverUrl: string | null): TimelineProject {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const cleaned = coverUrl && coverUrl.trim() ? coverUrl.trim() : null;
+    if (!cleaned) {
+      return this.saveProjectCovers(project, []);
+    }
+    const existing = this.normalizeProjectCovers(project.covers, project.coverUrl);
+    const match = existing.find((c) => c.url === cleaned);
+    if (match) {
+      const next = existing.map((c) => ({ ...c, isPrimary: c.id === match.id }));
+      return this.saveProjectCovers(project, next);
+    }
+    const newItem: VideoCoverItem = {
+      id: `cov_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
+      url: cleaned,
+      label: existing.length === 0 ? "主封面" : `封面 ${existing.length + 1}`,
+      aspect: this.inferCoverAspect(project.meta.width, project.meta.height),
+      isPrimary: true,
+      createdAt: new Date().toISOString(),
+    };
+    return this.saveProjectCovers(project, [
+      newItem,
+      ...existing.map((c) => ({ ...c, isPrimary: false })),
+    ]);
+  }
+
+  addProjectCover(
+    projectId: string,
+    input: {
+      url: string;
+      label?: string;
+      aspect?: CoverAspectRatio;
+      width?: number;
+      height?: number;
+      isPrimary?: boolean;
+    },
+  ): { project: TimelineProject; cover: VideoCoverItem } {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const url = input.url.trim();
+    if (!url) throw new Error("Cover URL is required.");
+
+    const existing = this.normalizeProjectCovers(project.covers, project.coverUrl);
+    const aspect =
+      input.aspect && ["16:9", "4:3", "3:4", "9:16", "1:1", "custom"].includes(input.aspect)
+        ? input.aspect
+        : this.inferCoverAspect(input.width, input.height);
+    const makePrimary = input.isPrimary !== undefined ? input.isPrimary : existing.length === 0;
+    const defaultLabel =
+      aspect === "16:9"
+        ? "横屏封面 16:9"
+        : aspect === "4:3"
+          ? "科普封面 4:3"
+          : aspect === "3:4"
+            ? "小红书封面 3:4"
+            : aspect === "9:16"
+              ? "竖屏封面 9:16"
+              : aspect === "1:1"
+                ? "方形封面 1:1"
+                : `封面 ${existing.length + 1}`;
+    const cover: VideoCoverItem = {
+      id: `cov_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
+      url,
+      label: (input.label || "").trim().slice(0, 60) || defaultLabel,
+      aspect,
+      ...(input.width && input.width > 0 ? { width: Math.round(input.width) } : {}),
+      ...(input.height && input.height > 0 ? { height: Math.round(input.height) } : {}),
+      isPrimary: makePrimary,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextList = makePrimary
+      ? [cover, ...existing.map((c) => ({ ...c, isPrimary: false }))]
+      : [...existing, cover];
+    const updated = this.saveProjectCovers(project, nextList);
+    return { project: updated, cover: updated.covers.find((c) => c.id === cover.id) ?? cover };
+  }
+
+  updateProjectCover(
+    projectId: string,
+    coverId: string,
+    patch: { label?: string; aspect?: CoverAspectRatio; isPrimary?: boolean },
+  ): { project: TimelineProject; cover: VideoCoverItem } | null {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const existing = this.normalizeProjectCovers(project.covers, project.coverUrl);
+    const target = existing.find((c) => c.id === coverId);
+    if (!target) return null;
+
+    const nextList = existing.map((c) => {
+      if (c.id !== coverId) {
+        return patch.isPrimary === true ? { ...c, isPrimary: false } : c;
+      }
+      return {
+        ...c,
+        ...(patch.label !== undefined ? { label: patch.label.trim().slice(0, 60) || c.label } : {}),
+        ...(patch.aspect !== undefined ? { aspect: patch.aspect } : {}),
+        ...(patch.isPrimary !== undefined ? { isPrimary: patch.isPrimary } : {}),
+      };
+    });
+    const updated = this.saveProjectCovers(project, nextList);
+    return { project: updated, cover: updated.covers.find((c) => c.id === coverId) ?? target };
+  }
+
+  deleteProjectCover(
+    projectId: string,
+    coverId: string,
+  ): { project: TimelineProject; deleted: VideoCoverItem } | null {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const existing = this.normalizeProjectCovers(project.covers, project.coverUrl);
+    const deleted = existing.find((c) => c.id === coverId);
+    if (!deleted) return null;
+
+    const remaining = existing.filter((c) => c.id !== coverId);
+    const updated = this.saveProjectCovers(project, remaining);
+
+    // Safely remove dedicated cover upload file from assetsDir if unreferenced anywhere else
+    if (deleted.url.startsWith("/media/assets/cover_")) {
+      const base = path.basename(deleted.url.slice("/media/assets/".length));
+      const fullPath = path.join(config.assetsDir, base);
+      const stillInProject = updated.covers.some((c) => c.url === deleted.url);
+      if (!stillInProject && fs.existsSync(fullPath)) {
+        try {
+          fs.unlinkSync(fullPath);
+        } catch {}
+      }
+    }
+
+    return { project: updated, deleted };
   }
 
   /**
@@ -1424,6 +1659,8 @@ export class StudioStore {
         `SELECT r.*,
                 p.name AS project_name,
                 p.collection_id AS project_collection_id,
+                p.cover_url AS project_cover_url,
+                p.data_json AS project_data_json,
                 c.name AS collection_name,
                 c.color AS collection_color
          FROM render_jobs r
@@ -1457,6 +1694,20 @@ export class StudioStore {
       const projectName = String(row.project_name || "已删除工程");
       const rawTitle = typeof job.params?.title === "string" ? job.params.title.trim() : "";
       const rawNote = typeof job.params?.note === "string" ? job.params.note.trim() : "";
+      const jobCover = typeof job.params?.coverUrl === "string" ? job.params.coverUrl.trim() : "";
+      const projCover = typeof row.project_cover_url === "string" ? row.project_cover_url.trim() : "";
+      let projCovers: VideoCoverItem[] = [];
+      if (typeof row.project_data_json === "string" && row.project_data_json) {
+        try {
+          const pd = JSON.parse(row.project_data_json) as { covers?: VideoCoverItem[]; coverUrl?: string | null };
+          projCovers = this.normalizeProjectCovers(pd.covers, projCover || pd.coverUrl || null);
+        } catch {
+          projCovers = this.normalizeProjectCovers(undefined, projCover || null);
+        }
+      } else {
+        projCovers = this.normalizeProjectCovers(undefined, projCover || null);
+      }
+      const coverUrl = jobCover || projCovers.find((c) => c.isPrimary)?.url || projCover || null;
       const defaultTitle =
         rawTitle ||
         `${projectName} · ${
@@ -1473,6 +1724,8 @@ export class StudioStore {
         ...job,
         title: defaultTitle,
         note: rawNote,
+        coverUrl,
+        covers: projCovers,
         projectName,
         collectionId: (row.project_collection_id as string | null) ?? null,
         collectionName: (row.collection_name as string | null) ?? null,
@@ -1508,7 +1761,7 @@ export class StudioStore {
 
   updateRenderJobMeta(
     id: string,
-    patch: { title?: string; note?: string },
+    patch: { title?: string; note?: string; coverUrl?: string | null },
   ): RenderJob | null {
     const existing = this.getRenderJob(id);
     if (!existing) return null;
@@ -1522,6 +1775,11 @@ export class StudioStore {
       const cleaned = patch.note.trim().slice(0, 400);
       if (cleaned) nextParams.note = cleaned;
       else delete nextParams.note;
+    }
+    if (patch.coverUrl !== undefined) {
+      const cleaned = patch.coverUrl ? patch.coverUrl.trim() : "";
+      if (cleaned) nextParams.coverUrl = cleaned;
+      else delete nextParams.coverUrl;
     }
     return this.updateRenderJob(id, { params: nextParams });
   }
@@ -2404,6 +2662,8 @@ export class StudioStore {
 export interface RenderVaultItem extends RenderJob {
   title: string;
   note: string;
+  coverUrl: string | null;
+  covers: VideoCoverItem[];
   projectName: string;
   collectionId: string | null;
   collectionName: string | null;

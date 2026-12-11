@@ -1,5 +1,6 @@
 import type {
   AudioTrackItem,
+  CoverAspectRatio,
   HistoryEntry,
   HyperframesLintReport,
   MediaAsset,
@@ -8,6 +9,7 @@ import type {
   TimelineOperation,
   TimelineProject,
   VideoCollection,
+  VideoCoverItem,
   WorkflowId,
 } from "@studio/schema";
 
@@ -49,6 +51,8 @@ export interface VideoCollectionSummary extends VideoCollection {
 export interface RenderVaultItem extends RenderJob {
   title: string;
   note: string;
+  coverUrl: string | null;
+  covers: VideoCoverItem[];
   projectName: string;
   collectionId: string | null;
   collectionName: string | null;
@@ -65,6 +69,8 @@ export interface ProjectSummary {
   collectionId: string | null;
   collectionName: string | null;
   episodeNumber: number | null;
+  coverUrl: string | null;
+  covers: VideoCoverItem[];
   version: number;
   width: number;
   height: number;
@@ -182,6 +188,114 @@ export const studioApi = {
       `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/promote`,
       { method: "POST" },
     ),
+
+  uploadProjectCover: (projectId: string, file: File, renderJobId?: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const qs = renderJobId ? `?renderJobId=${encodeURIComponent(renderJobId)}` : "";
+    return apiFetch<{
+      ok: boolean;
+      coverUrl: string | null;
+      covers: VideoCoverItem[];
+      project: TimelineProject;
+      job?: RenderJob;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/cover${qs}`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+
+  listProjectCovers: (projectId: string) =>
+    apiFetch<{ coverUrl: string | null; covers: VideoCoverItem[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/covers`,
+    ),
+
+  addProjectCoverFile: (
+    projectId: string,
+    file: File,
+    opts?: {
+      label?: string;
+      aspect?: CoverAspectRatio;
+      width?: number;
+      height?: number;
+      isPrimary?: boolean;
+      renderJobId?: string;
+    },
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const qs = new URLSearchParams();
+    if (opts?.label) qs.set("label", opts.label);
+    if (opts?.aspect) qs.set("aspect", opts.aspect);
+    if (opts?.width) qs.set("width", String(opts.width));
+    if (opts?.height) qs.set("height", String(opts.height));
+    if (opts?.isPrimary !== undefined) qs.set("isPrimary", opts.isPrimary ? "1" : "0");
+    if (opts?.renderJobId) qs.set("renderJobId", opts.renderJobId);
+    const q = qs.toString();
+    return apiFetch<{
+      ok: boolean;
+      cover: VideoCoverItem;
+      coverUrl: string | null;
+      covers: VideoCoverItem[];
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/covers${q ? `?${q}` : ""}`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+
+  updateProjectCover: (
+    projectId: string,
+    coverId: string,
+    patch: { label?: string; aspect?: CoverAspectRatio; isPrimary?: boolean },
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      cover: VideoCoverItem;
+      coverUrl: string | null;
+      covers: VideoCoverItem[];
+      project: TimelineProject;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/covers/${encodeURIComponent(coverId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+
+  deleteProjectCover: (projectId: string, coverId: string) =>
+    apiFetch<{
+      ok: boolean;
+      deletedId: string;
+      coverUrl: string | null;
+      covers: VideoCoverItem[];
+      project: TimelineProject;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/covers/${encodeURIComponent(coverId)}`,
+      { method: "DELETE" },
+    ),
+
+  setProjectCover: (
+    projectId: string,
+    body: {
+      coverUrl?: string | null;
+      assetId?: string | null;
+      label?: string;
+      aspect?: CoverAspectRatio;
+      width?: number;
+      height?: number;
+      isPrimary?: boolean;
+      renderJobId?: string | null;
+      clear?: boolean;
+    },
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      coverUrl: string | null;
+      covers: VideoCoverItem[];
+      project: TimelineProject;
+      job?: RenderJob;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/cover`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   deleteCollectionAsset: (colId: string, assetId: string) =>
     apiFetch<{
@@ -634,7 +748,7 @@ export const studioApi = {
     }>(`/api/v1/renders${q ? `?${q}` : ""}`);
   },
 
-  updateRenderItem: (jobId: string, patch: { title?: string; note?: string }) =>
+  updateRenderItem: (jobId: string, patch: { title?: string; note?: string; coverUrl?: string | null }) =>
     apiFetch<{ job: RenderJob }>(`/api/v1/renders/${encodeURIComponent(jobId)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),

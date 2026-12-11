@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Film,
+  ImagePlus,
   Layers,
   LayoutGrid,
   MonitorCheck,
@@ -62,6 +63,7 @@ import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
 import { CollectionManagerModal } from "./components/CollectionManagerModal";
 import { RenderVaultModal } from "./components/RenderVaultModal";
+import { VideoCoverManagerModal } from "./components/VideoCoverManagerModal";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -138,6 +140,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [showShareModal, setShowShareModal] = useState(false);
   const [showCollectionsModal, setShowCollectionsModal] = useState(false);
   const [showRenderVault, setShowRenderVault] = useState(false);
+  const [showCoverManager, setShowCoverManager] = useState(false);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
@@ -622,6 +625,16 @@ const DirectorConsoleApp: React.FC = () => {
                     重命名工程
                   </button>
                   <button
+                    onClick={() => {
+                      setShowProjectMenu(false);
+                      setShowCoverManager(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
+                    配套封面管理 ({project.covers?.length ?? (project.coverUrl ? 1 : 0)})
+                  </button>
+                  <button
                     onClick={() => void handleCloneProject()}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
@@ -1017,8 +1030,34 @@ const DirectorConsoleApp: React.FC = () => {
           collections={collections}
           onSelectProject={(pid) => void loadProject(pid)}
           onRenderDeleted={(jobId) => setRenderJobs((prev) => prev.filter((j) => j.id !== jobId))}
+          onCoverChanged={async () => {
+            const list = await studioApi.listProjects();
+            setProjects(list.projects);
+            setCollections(list.collections ?? []);
+            if (project?.id) {
+              const cur = await studioApi.getProject(project.id);
+              setProject(cur.project);
+            }
+          }}
           onToast={flashToast}
           onClose={() => setShowRenderVault(false)}
+        />
+      )}
+
+      {showCoverManager && project && (
+        <VideoCoverManagerModal
+          projectId={project.id}
+          projectName={project.name}
+          initialCovers={project.covers}
+          onCoversUpdated={async () => {
+            const list = await studioApi.listProjects();
+            setProjects(list.projects);
+            setCollections(list.collections ?? []);
+            const cur = await studioApi.getProject(project.id);
+            setProject(cur.project);
+          }}
+          onToast={flashToast}
+          onClose={() => setShowCoverManager(false)}
         />
       )}
 

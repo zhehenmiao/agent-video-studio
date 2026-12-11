@@ -234,12 +234,29 @@ export const VideoCollectionSchema = z.object({
 });
 export type VideoCollection = z.infer<typeof VideoCollectionSchema>;
 
+export const CoverAspectRatioSchema = z.enum(["16:9", "4:3", "3:4", "9:16", "1:1", "custom"]);
+export type CoverAspectRatio = z.infer<typeof CoverAspectRatioSchema>;
+
+export const VideoCoverItemSchema = z.object({
+  id: z.string().min(1),
+  url: z.string().min(1),
+  label: z.string().default("封面"),
+  aspect: CoverAspectRatioSchema.default("16:9"),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  isPrimary: z.boolean().default(false),
+  createdAt: z.string(),
+});
+export type VideoCoverItem = z.infer<typeof VideoCoverItemSchema>;
+
 export const TimelineProjectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().default(""),
   collectionId: z.string().nullable().optional(),
   episodeNumber: z.number().int().min(1).nullable().optional(),
+  coverUrl: z.string().nullable().optional(),
+  covers: z.array(VideoCoverItemSchema).default([]),
   version: z.number().int().min(1).default(1),
   createdAt: z.string(),
   updatedAt: z.string(),

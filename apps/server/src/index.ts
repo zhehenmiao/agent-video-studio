@@ -895,6 +895,238 @@ async function main() {
     }
   });
 
+  app.post("/api/v1/projects/:id/cover", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProjectForRender(id);
+    if (!project) return reply.code(404).send({ error: "Project not found" });
+    const q = request.query as {
+      renderJobId?: string;
+      label?: string;
+      aspect?: "16:9" | "4:3" | "3:4" | "9:16" | "1:1" | "custom";
+      width?: string;
+      height?: string;
+      isPrimary?: string;
+    };
+
+    let nextCoverUrl: string | null = null;
+    let targetRenderJobId: string | null = q.renderJobId || null;
+    let label = q.label;
+    let aspect = q.aspect;
+    let width = q.width ? Number(q.width) : undefined;
+    let height = q.height ? Number(q.height) : undefined;
+    let isPrimary = q.isPrimary !== undefined ? q.isPrimary !== "0" && q.isPrimary !== "false" : true;
+    let clearAll = false;
+
+    if (request.isMultipart()) {
+      const file = await request.file();
+      if (!file) return reply.code(400).send({ error: "Missing multipart file field" });
+      const safeName = sanitizeFilename(file.filename || "cover.png");
+      const ext = path.extname(safeName) || ".png";
+      const storedName = `cover_${sanitizeFilename(id)}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}${ext}`;
+      const destPath = path.join(config.assetsDir, storedName);
+      await pipeline(file.file, fs.createWriteStream(destPath));
+      nextCoverUrl = `/media/assets/${storedName}`;
+    } else {
+      const body = (request.body ?? {}) as {
+        coverUrl?: string | null;
+        url?: string | null;
+        assetId?: string | null;
+        renderJobId?: string | null;
+        label?: string;
+        aspect?: "16:9" | "4:3" | "3:4" | "9:16" | "1:1" | "custom";
+        width?: number;
+        height?: number;
+        isPrimary?: boolean;
+        clear?: boolean;
+      };
+      if (body.renderJobId) targetRenderJobId = body.renderJobId;
+      if (body.label !== undefined) label = body.label;
+      if (body.aspect !== undefined) aspect = body.aspect;
+      if (body.width !== undefined) width = body.width;
+      if (body.height !== undefined) height = body.height;
+      if (body.isPrimary !== undefined) isPrimary = body.isPrimary;
+
+      const rawUrl = body.coverUrl !== undefined ? body.coverUrl : body.url;
+      if (body.clear || rawUrl === null) {
+        clearAll = true;
+      } else if (body.assetId) {
+        const asset = project.assets[body.assetId];
+        if (!asset) {
+          return reply.code(404).send({ error: `Asset "${body.assetId}" not found in project or collection` });
+        }
+        nextCoverUrl = asset.url;
+      } else if (typeof rawUrl === "string" && rawUrl.trim()) {
+        nextCoverUrl = rawUrl.trim();
+      } else {
+        return reply.code(400).send({ error: "Provide cover image file, coverUrl, assetId, or clear: true" });
+      }
+    }
+
+    let updatedProject;
+    let addedCover = null;
+    if (clearAll) {
+      updatedProject = store.setProjectCover(id, null);
+    } else {
+      const res = store.addProjectCover(id, {
+        url: nextCoverUrl!,
+        label,
+        aspect,
+        width: Number.isFinite(width) ? width : undefined,
+        height: Number.isFinite(height) ? height : undefined,
+        isPrimary,
+      });
+      updatedProject = res.project;
+      addedCover = res.cover;
+    }
+    hub.broadcastProject(updatedProject);
+
+    let updatedJob = null;
+    if (targetRenderJobId) {
+      updatedJob = store.updateRenderJobMeta(targetRenderJobId, {
+        coverUrl: clearAll ? null : updatedProject.coverUrl ?? nextCoverUrl,
+      });
+      if (updatedJob) hub.broadcastRenderJob(updatedJob);
+    }
+
+    return {
+      ok: true,
+      coverUrl: updatedProject.coverUrl ?? null,
+      covers: updatedProject.covers ?? [],
+      ...(addedCover ? { cover: addedCover } : {}),
+      project: updatedProject,
+      ...(updatedJob ? { job: updatedJob } : {}),
+    };
+  });
+
+  app.get("/api/v1/projects/:id/covers", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "Project not found" });
+    return { coverUrl: project.coverUrl ?? null, covers: project.covers ?? [] };
+  });
+
+  app.post("/api/v1/projects/:id/covers", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProjectForRender(id);
+    if (!project) return reply.code(404).send({ error: "Project not found" });
+    const q = request.query as {
+      label?: string;
+      aspect?: "16:9" | "4:3" | "3:4" | "9:16" | "1:1" | "custom";
+      width?: string;
+      height?: string;
+      isPrimary?: string;
+      renderJobId?: string;
+    };
+
+    let url = "";
+    let label = q.label;
+    let aspect = q.aspect;
+    let width = q.width ? Number(q.width) : undefined;
+    let height = q.height ? Number(q.height) : undefined;
+    let isPrimary = q.isPrimary !== undefined ? q.isPrimary === "1" || q.isPrimary === "true" : undefined;
+    let targetRenderJobId: string | null = q.renderJobId || null;
+
+    if (request.isMultipart()) {
+      const file = await request.file();
+      if (!file) return reply.code(400).send({ error: "Missing multipart file field" });
+      const safeName = sanitizeFilename(file.filename || "cover.png");
+      const ext = path.extname(safeName) || ".png";
+      const storedName = `cover_${sanitizeFilename(id)}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}${ext}`;
+      const destPath = path.join(config.assetsDir, storedName);
+      await pipeline(file.file, fs.createWriteStream(destPath));
+      url = `/media/assets/${storedName}`;
+    } else {
+      const body = (request.body ?? {}) as {
+        url?: string;
+        coverUrl?: string;
+        assetId?: string;
+        label?: string;
+        aspect?: "16:9" | "4:3" | "3:4" | "9:16" | "1:1" | "custom";
+        width?: number;
+        height?: number;
+        isPrimary?: boolean;
+        renderJobId?: string;
+      };
+      if (body.label !== undefined) label = body.label;
+      if (body.aspect !== undefined) aspect = body.aspect;
+      if (body.width !== undefined) width = body.width;
+      if (body.height !== undefined) height = body.height;
+      if (body.isPrimary !== undefined) isPrimary = body.isPrimary;
+      if (body.renderJobId) targetRenderJobId = body.renderJobId;
+      if (body.assetId) {
+        const asset = project.assets[body.assetId];
+        if (!asset) return reply.code(404).send({ error: `Asset "${body.assetId}" not found` });
+        url = asset.url;
+      } else if (typeof (body.url || body.coverUrl) === "string" && (body.url || body.coverUrl)!.trim()) {
+        url = (body.url || body.coverUrl)!.trim();
+      } else {
+        return reply.code(400).send({ error: "Provide cover file, url/coverUrl, or assetId" });
+      }
+    }
+
+    const res = store.addProjectCover(id, {
+      url,
+      label,
+      aspect,
+      width: Number.isFinite(width) ? width : undefined,
+      height: Number.isFinite(height) ? height : undefined,
+      isPrimary,
+    });
+    hub.broadcastProject(res.project);
+    if (targetRenderJobId && res.cover.isPrimary) {
+      const uj = store.updateRenderJobMeta(targetRenderJobId, { coverUrl: res.cover.url });
+      if (uj) hub.broadcastRenderJob(uj);
+    }
+    return {
+      ok: true,
+      cover: res.cover,
+      coverUrl: res.project.coverUrl ?? null,
+      covers: res.project.covers ?? [],
+      project: res.project,
+    };
+  });
+
+  app.patch("/api/v1/projects/:id/covers/:coverId", async (request, reply) => {
+    const { id, coverId } = request.params as { id: string; coverId: string };
+    const body = (request.body ?? {}) as {
+      label?: string;
+      aspect?: "16:9" | "4:3" | "3:4" | "9:16" | "1:1" | "custom";
+      isPrimary?: boolean;
+    };
+    try {
+      const res = store.updateProjectCover(id, coverId, body);
+      if (!res) return reply.code(404).send({ error: "Cover not found" });
+      hub.broadcastProject(res.project);
+      return {
+        ok: true,
+        cover: res.cover,
+        coverUrl: res.project.coverUrl ?? null,
+        covers: res.project.covers ?? [],
+        project: res.project,
+      };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/v1/projects/:id/covers/:coverId", async (request, reply) => {
+    const { id, coverId } = request.params as { id: string; coverId: string };
+    try {
+      const res = store.deleteProjectCover(id, coverId);
+      if (!res) return reply.code(404).send({ error: "Cover not found" });
+      hub.broadcastProject(res.project);
+      return {
+        ok: true,
+        deletedId: coverId,
+        coverUrl: res.project.coverUrl ?? null,
+        covers: res.project.covers ?? [],
+        project: res.project,
+      };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/v1/projects/:id/assets/:assetId/promote", async (request, reply) => {
     const { id, assetId } = request.params as { id: string; assetId: string };
     try {
@@ -2465,10 +2697,11 @@ async function main() {
 
   app.patch("/api/v1/renders/:jobId", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
-    const body = (request.body ?? {}) as { title?: string; note?: string };
+    const body = (request.body ?? {}) as { title?: string; note?: string; coverUrl?: string | null };
     const updated = store.updateRenderJobMeta(jobId, {
       ...(body.title !== undefined ? { title: String(body.title) } : {}),
       ...(body.note !== undefined ? { note: String(body.note) } : {}),
+      ...(body.coverUrl !== undefined ? { coverUrl: body.coverUrl === null ? null : String(body.coverUrl) } : {}),
     });
     if (!updated) return reply.code(404).send({ error: "Render job not found" });
     hub.broadcastRenderJob(updated);

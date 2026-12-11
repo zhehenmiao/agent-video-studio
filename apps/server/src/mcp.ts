@@ -1328,6 +1328,138 @@ export function createStudioMcpServer(deps: {
   );
 
   server.tool(
+    "project_set_cover",
+    "Add or set a video cover (supports multiple covers per video across aspect ratios such as 16:9, 4:3, 3:4, 9:16, 1:1, custom) or clear all covers. Accepts an existing project/collection assetId, a coverUrl (e.g. from qa_render_still or asset_upload_local_file), optional label/aspect/width/height/isPrimary, or clear=true.",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().optional(),
+      coverUrl: z.string().optional(),
+      label: z.string().max(60).optional(),
+      aspect: z.enum(["16:9", "4:3", "3:4", "9:16", "1:1", "custom"]).optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
+      isPrimary: z.boolean().optional(),
+      renderJobId: z.string().optional(),
+      clear: z.boolean().optional(),
+    },
+    async ({ projectId, assetId, coverUrl, label, aspect, width, height, isPrimary, renderJobId, clear }) => {
+      try {
+        const project = store.getProjectForRender(projectId);
+        if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+
+        if (clear) {
+          const updated = store.setProjectCover(projectId, null);
+          hub.broadcastProject(updated);
+          if (renderJobId) {
+            const uj = store.updateRenderJobMeta(renderJobId, { coverUrl: null });
+            if (uj) hub.broadcastRenderJob(uj);
+          }
+          return ok({ ok: true, projectId, coverUrl: null, covers: [] });
+        }
+
+        let resolvedUrl: string | null = null;
+        if (assetId) {
+          const asset = project.assets[assetId];
+          if (!asset) return fail(new Error(`Asset "${assetId}" not found.`));
+          resolvedUrl = asset.url;
+        } else if (coverUrl && coverUrl.trim()) {
+          resolvedUrl = coverUrl.trim();
+        } else {
+          return fail(new Error("Provide assetId, coverUrl, or clear=true."));
+        }
+
+        const res = store.addProjectCover(projectId, {
+          url: resolvedUrl,
+          label,
+          aspect,
+          width,
+          height,
+          isPrimary: isPrimary ?? true,
+        });
+        hub.broadcastProject(res.project);
+        let updatedJob = null;
+        if (renderJobId) {
+          updatedJob = store.updateRenderJobMeta(renderJobId, { coverUrl: res.cover.url });
+          if (updatedJob) hub.broadcastRenderJob(updatedJob);
+        }
+        return ok({
+          ok: true,
+          projectId,
+          cover: res.cover,
+          coverUrl: res.project.coverUrl ?? null,
+          absoluteCoverUrl: res.project.coverUrl ? `${config.publicBaseUrl}${res.project.coverUrl}` : null,
+          covers: res.project.covers.map((c) => ({
+            ...c,
+            absoluteUrl: `${config.publicBaseUrl}${c.url}`,
+          })),
+          ...(updatedJob ? { job: updatedJob } : {}),
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "project_list_covers",
+    "List all multi-aspect video covers attached to a project (e.g. 16:9 Bilibili, 3:4 Xiaohongshu, 9:16 Douyin).",
+    { projectId: z.string().min(1) },
+    async ({ projectId }) => {
+      const project = store.getProject(projectId);
+      if (!project) return fail(new Error(`Project "${projectId}" not found.`));
+      return ok({
+        projectId,
+        coverUrl: project.coverUrl ?? null,
+        covers: (project.covers ?? []).map((c) => ({
+          ...c,
+          absoluteUrl: `${config.publicBaseUrl}${c.url}`,
+        })),
+      });
+    },
+  );
+
+  server.tool(
+    "project_update_cover",
+    "Update a specific video cover's label, aspect ratio, or promote it to primary cover.",
+    {
+      projectId: z.string().min(1),
+      coverId: z.string().min(1),
+      label: z.string().max(60).optional(),
+      aspect: z.enum(["16:9", "4:3", "3:4", "9:16", "1:1", "custom"]).optional(),
+      isPrimary: z.boolean().optional(),
+    },
+    async ({ projectId, coverId, label, aspect, isPrimary }) => {
+      try {
+        const res = store.updateProjectCover(projectId, coverId, { label, aspect, isPrimary });
+        if (!res) return fail(new Error(`Cover "${coverId}" not found.`));
+        hub.broadcastProject(res.project);
+        return ok({ ok: true, cover: res.cover, covers: res.project.covers });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "project_delete_cover",
+    "Delete a specific cover from a project's multi-cover list.",
+    {
+      projectId: z.string().min(1),
+      coverId: z.string().min(1),
+    },
+    async ({ projectId, coverId }) => {
+      try {
+        const res = store.deleteProjectCover(projectId, coverId);
+        if (!res) return fail(new Error(`Cover "${coverId}" not found.`));
+        hub.broadcastProject(res.project);
+        return ok({ ok: true, deletedId: coverId, coverUrl: res.project.coverUrl ?? null, covers: res.project.covers });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
     "render_list",
     "List rendered videos (MP4/WebM) and images (stills/contact-sheets) in the Render Output Vault, optionally filtered by projectId, collectionId, or kind.",
     {
@@ -1351,6 +1483,7 @@ export function createStudioMcpServer(deps: {
           items: res.items.map((it) => ({
             ...it,
             absoluteOutputUrl: it.outputUrl ? `${config.publicBaseUrl}${it.outputUrl}` : null,
+            absoluteCoverUrl: it.coverUrl ? `${config.publicBaseUrl}${it.coverUrl}` : null,
           })),
         });
       } catch (err) {
@@ -1361,15 +1494,16 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "render_update",
-    "Rename or add a note to a rendered video/image in the Render Output Vault.",
+    "Rename, add a note, or set/clear the cover image for a rendered video/image in the Render Output Vault.",
     {
       jobId: z.string().min(1),
       title: z.string().max(120).optional(),
       note: z.string().max(400).optional(),
+      coverUrl: z.string().nullable().optional(),
     },
-    async ({ jobId, title, note }) => {
+    async ({ jobId, title, note, coverUrl }) => {
       try {
-        const updated = store.updateRenderJobMeta(jobId, { title, note });
+        const updated = store.updateRenderJobMeta(jobId, { title, note, coverUrl });
         if (!updated) return fail(new Error(`Render job "${jobId}" not found.`));
         hub.broadcastRenderJob(updated);
         return ok({ job: updated });

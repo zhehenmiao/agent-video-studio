@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from "react";
 import {
   Check,
+  Download,
+  Eye,
   Folder,
   FolderOpen,
   FolderPlus,
+  ImagePlus,
   Layers,
   Loader2,
   Pencil,
@@ -19,6 +22,7 @@ import {
   type ProjectSummary,
   type VideoCollectionSummary,
 } from "../api";
+import { VideoCoverManagerModal } from "./VideoCoverManagerModal";
 
 interface CollectionManagerModalProps {
   collections: VideoCollectionSummary[];
@@ -85,6 +89,8 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
   const [editProjEp, setEditProjEp] = useState("");
   const [savingProjId, setSavingProjId] = useState<string | null>(null);
   const [deletingProjId, setDeletingProjId] = useState<string | null>(null);
+  const [coverManagerProject, setCoverManagerProject] = useState<ProjectSummary | null>(null);
+  const [previewCover, setPreviewCover] = useState<{ name: string; url: string } | null>(null);
 
   const selectedCollection = useMemo(
     () => collections.find((c) => c.id === selectedScope) ?? null,
@@ -687,12 +693,93 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                         return (
                           <div
                             key={p.id}
-                            className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 transition ba-shadow-sm ${
+                            className={`rounded-2xl border overflow-hidden flex flex-col justify-between transition ba-shadow-sm ${
                               isCurrent
                                 ? "border-[var(--ba-primary)] bg-[var(--ba-soft)]/70"
                                 : "border-[var(--ba-border)] bg-[var(--ba-panel)] hover:border-[var(--ba-primary)]"
                             }`}
                           >
+                            {/* Video Cover Preview Strip */}
+                            <div className="relative aspect-video bg-gradient-to-br from-[#DCEEFF] via-[#EDF6FF] to-[#CFE7FF] dark:from-[#122038] dark:via-[#162744] dark:to-[#0F1B30] border-b border-[var(--ba-border)]/70 overflow-hidden group">
+                              {p.coverUrl ? (
+                                <>
+                                  <img
+                                    src={p.coverUrl}
+                                    alt={`${p.name} 配套封面`}
+                                    loading="lazy"
+                                    onClick={() => setCoverManagerProject(p)}
+                                    className="w-full h-full object-cover cursor-pointer group-hover:scale-[1.02] transition"
+                                  />
+                                  <div className="absolute top-2 right-2 flex items-center gap-1 opacity-95">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewCover({ name: p.name, url: p.coverUrl! })}
+                                      title="查看当前主封面大图"
+                                      className="p-1.5 rounded-lg bg-black/65 hover:bg-black/85 text-white backdrop-blur-xs cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                    </button>
+                                    <a
+                                      href={p.coverUrl}
+                                      download={`${p.name}-cover.png`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title="下载主封面"
+                                      className="p-1.5 rounded-lg bg-black/65 hover:bg-black/85 text-white backdrop-blur-xs"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCoverManagerProject(p)}
+                                      title="管理多比例配套封面（新增 / 切换主封面 / 删除）"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--ba-primary)]/90 hover:bg-[var(--ba-primary)] text-white text-xs font-bold backdrop-blur-xs cursor-pointer"
+                                    >
+                                      <ImagePlus className="w-3.5 h-3.5" />
+                                      管理 ({p.covers?.length || 1})
+                                    </button>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCoverManagerProject(p)}
+                                    className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1 cursor-pointer"
+                                    title="点击查看或管理全部比例封面"
+                                  >
+                                    <span className="px-2 py-0.5 rounded-md bg-black/70 text-white text-xs font-bold backdrop-blur-xs">
+                                      {p.covers && p.covers.length > 1
+                                        ? `${p.covers.length} 张封面`
+                                        : "配套封面"}
+                                    </span>
+                                    {Array.from(new Set((p.covers ?? []).map((c) => c.aspect)))
+                                      .slice(0, 4)
+                                      .map((asp) => (
+                                        <span
+                                          key={asp}
+                                          className="px-1.5 py-0.5 rounded-md bg-black/65 text-sky-200 text-xs font-mono font-bold backdrop-blur-xs"
+                                        >
+                                          {asp}
+                                        </span>
+                                      ))}
+                                  </button>
+                                </>
+                              ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[var(--ba-muted)]">
+                                  <span className="text-xs font-mono opacity-75">
+                                    {p.width}×{p.height} · {durSec}s
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCoverManagerProject(p)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel)]/90 hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-xs font-bold shadow-xs cursor-pointer"
+                                  >
+                                    <ImagePlus className="w-3.5 h-3.5" />
+                                    上传多比例封面
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                             <div className="space-y-1">
                               {editingProjId === p.id ? (
                                 <div className="space-y-2">
@@ -837,6 +924,7 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                                 {isCurrent ? "继续编辑" : "打开"}
                               </button>
                             </div>
+                            </div>
                           </div>
                         );
                       })}
@@ -848,6 +936,57 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
           </div>
         </div>
       </div>
+      {coverManagerProject && (
+        <VideoCoverManagerModal
+          projectId={coverManagerProject.id}
+          projectName={coverManagerProject.name}
+          initialCovers={coverManagerProject.covers}
+          onCoversUpdated={onCollectionsChanged}
+          onToast={onToast}
+          onClose={() => setCoverManagerProject(null)}
+        />
+      )}
+
+      {previewCover && (
+        <div
+          onClick={() => setPreviewCover(null)}
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-xs flex items-center justify-center p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-2xl border border-white/15 bg-[#0D1526] text-white overflow-hidden shadow-2xl flex flex-col max-h-[88vh]"
+          >
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+              <div className="font-bold text-sm truncate">配套封面 · {previewCover.name}</div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewCover.url}
+                  download={`${previewCover.name}-cover.png`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  下载封面图
+                </a>
+                <button
+                  onClick={() => setPreviewCover(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/15 text-white/80 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-black flex items-center justify-center p-4 overflow-auto">
+              <img
+                src={previewCover.url}
+                alt={previewCover.name}
+                className="max-w-full max-h-[72vh] object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
