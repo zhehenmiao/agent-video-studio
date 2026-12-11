@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileText,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -25,6 +26,7 @@ import {
   type VideoCollectionSummary,
 } from "../api";
 import { VideoCoverManagerModal } from "./VideoCoverManagerModal";
+import { VideoPublishCopyModal } from "./VideoPublishCopyModal";
 
 interface RenderVaultModalProps {
   currentProjectId: string | null;
@@ -92,6 +94,7 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
   const [previewTab, setPreviewTab] = useState<"media" | "cover">("media");
   const [activeCoverIdx, setActiveCoverIdx] = useState(0);
   const [coverManagerItem, setCoverManagerItem] = useState<RenderVaultItem | null>(null);
+  const [publishCopyItem, setPublishCopyItem] = useState<RenderVaultItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const fetchVault = useCallback(async () => {
@@ -125,6 +128,8 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
       (it) =>
         it.title.toLowerCase().includes(q) ||
         it.note.toLowerCase().includes(q) ||
+        it.publishTitle.toLowerCase().includes(q) ||
+        it.publishBody.toLowerCase().includes(q) ||
         it.projectName.toLowerCase().includes(q) ||
         (it.collectionName || "").toLowerCase().includes(q) ||
         it.filename.toLowerCase().includes(q) ||
@@ -564,6 +569,35 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                             </div>
                           )}
 
+                          {isVideo && (item.publishTitle || item.publishBody) && (
+                            <div className="rounded-xl border border-[var(--ba-border)]/80 bg-[var(--ba-panel-2)] px-2.5 py-1.5 space-y-0.5">
+                              <div className="flex items-start justify-between gap-1.5">
+                                <div className="text-xs font-bold text-[var(--ba-text)] line-clamp-1">
+                                  {item.publishTitle || "（未填发布标题）"}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const txt = [item.publishTitle, item.publishBody].filter(Boolean).join("\n\n");
+                                    void navigator.clipboard.writeText(txt).then(
+                                      () => onToast("已复制发布标题与正文", "info"),
+                                      () => onToast("复制失败", "error"),
+                                    );
+                                  }}
+                                  title="一键复制标题与正文"
+                                  className="p-0.5 rounded hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] shrink-0 cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {item.publishBody && (
+                                <div className="text-xs text-[var(--ba-muted)] line-clamp-2 whitespace-pre-line leading-snug">
+                                  {item.publishBody}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ba-muted)] pt-0.5">
                             {item.collectionName && (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-[var(--ba-panel-2)] border border-[var(--ba-border)] font-semibold text-[var(--ba-text)]">
@@ -631,6 +665,21 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
                                     : "传封面"}
                                 </button>
                               )}
+                              {isVideo && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPublishCopyItem(item)}
+                                  title="查看 / 编辑 / 复制该视频的发布标题与正文"
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                    item.publishTitle || item.publishBody
+                                      ? "border-[var(--ba-primary)]/40 bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                                      : "border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)]"
+                                  }`}
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  文案
+                                </button>
+                              )}
                               {isImage && (
                                 <button
                                   type="button"
@@ -696,6 +745,21 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
           }}
           onToast={onToast}
           onClose={() => setCoverManagerItem(null)}
+        />
+      )}
+
+      {publishCopyItem && (
+        <VideoPublishCopyModal
+          projectId={publishCopyItem.projectId}
+          projectName={publishCopyItem.projectName}
+          initialTitle={publishCopyItem.publishTitle}
+          initialBody={publishCopyItem.publishBody}
+          onSaved={async () => {
+            await fetchVault();
+            if (onCoverChanged) await onCoverChanged();
+          }}
+          onToast={onToast}
+          onClose={() => setPublishCopyItem(null)}
         />
       )}
 

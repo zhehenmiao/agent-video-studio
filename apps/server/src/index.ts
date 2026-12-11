@@ -1127,6 +1127,26 @@ async function main() {
     }
   });
 
+  app.patch("/api/v1/projects/:id/publish", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { publishTitle?: string; publishBody?: string };
+    try {
+      const updated = store.setProjectPublishCopy(id, {
+        ...(body.publishTitle !== undefined ? { publishTitle: String(body.publishTitle) } : {}),
+        ...(body.publishBody !== undefined ? { publishBody: String(body.publishBody) } : {}),
+      });
+      hub.broadcastProject(updated);
+      return {
+        ok: true,
+        publishTitle: updated.publishTitle ?? "",
+        publishBody: updated.publishBody ?? "",
+        project: updated,
+      };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/v1/projects/:id/assets/:assetId/promote", async (request, reply) => {
     const { id, assetId } = request.params as { id: string; assetId: string };
     try {

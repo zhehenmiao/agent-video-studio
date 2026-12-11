@@ -258,6 +258,12 @@ export class StudioStore {
     if (!colNames.has("cover_url")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN cover_url TEXT;");
     }
+    if (!colNames.has("publish_title")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN publish_title TEXT NOT NULL DEFAULT '';");
+    }
+    if (!colNames.has("publish_body")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN publish_body TEXT NOT NULL DEFAULT '';");
+    }
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS idx_projects_collection ON projects(collection_id, episode_number, updated_at DESC);",
     );
@@ -434,8 +440,8 @@ export class StudioStore {
     const json = JSON.stringify(project);
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, description, collection_id, episode_number, cover_url, version, data_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, description, collection_id, episode_number, cover_url, publish_title, publish_body, version, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         project.id,
@@ -444,6 +450,8 @@ export class StudioStore {
         project.collectionId ?? null,
         project.episodeNumber ?? null,
         project.coverUrl ?? null,
+        project.publishTitle ?? "",
+        project.publishBody ?? "",
         project.version,
         json,
         project.createdAt,
@@ -476,6 +484,8 @@ export class StudioStore {
     episodeNumber: number | null;
     coverUrl: string | null;
     covers: VideoCoverItem[];
+    publishTitle: string;
+    publishBody: string;
     version: number;
     width: number;
     height: number;
@@ -489,7 +499,7 @@ export class StudioStore {
       collectionId === undefined
         ? (this.db
             .prepare(
-              "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+              "SELECT id, name, description, collection_id, episode_number, cover_url, publish_title, publish_body, version, data_json, updated_at FROM projects ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
             )
             .all() as Array<{
             id: string;
@@ -498,6 +508,8 @@ export class StudioStore {
             collection_id: string | null;
             episode_number: number | null;
             cover_url: string | null;
+            publish_title: string | null;
+            publish_body: string | null;
             version: number;
             data_json: string;
             updated_at: string;
@@ -505,7 +517,7 @@ export class StudioStore {
         : collectionId === null || collectionId === "ungrouped"
           ? (this.db
               .prepare(
-                "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects WHERE collection_id IS NULL OR collection_id = '' ORDER BY updated_at DESC",
+                "SELECT id, name, description, collection_id, episode_number, cover_url, publish_title, publish_body, version, data_json, updated_at FROM projects WHERE collection_id IS NULL OR collection_id = '' ORDER BY updated_at DESC",
               )
               .all() as Array<{
               id: string;
@@ -514,13 +526,15 @@ export class StudioStore {
               collection_id: string | null;
               episode_number: number | null;
               cover_url: string | null;
+              publish_title: string | null;
+              publish_body: string | null;
               version: number;
               data_json: string;
               updated_at: string;
             }>)
           : (this.db
               .prepare(
-                "SELECT id, name, description, collection_id, episode_number, cover_url, version, data_json, updated_at FROM projects WHERE collection_id = ? ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
+                "SELECT id, name, description, collection_id, episode_number, cover_url, publish_title, publish_body, version, data_json, updated_at FROM projects WHERE collection_id = ? ORDER BY COALESCE(episode_number, 999999) ASC, updated_at DESC",
               )
               .all(collectionId) as Array<{
               id: string;
@@ -529,6 +543,8 @@ export class StudioStore {
               collection_id: string | null;
               episode_number: number | null;
               cover_url: string | null;
+              publish_title: string | null;
+              publish_body: string | null;
               version: number;
               data_json: string;
               updated_at: string;
@@ -548,6 +564,8 @@ export class StudioStore {
         episodeNumber: r.episode_number ?? parsed.episodeNumber ?? null,
         coverUrl: primaryUrl,
         covers: normalizedCovers,
+        publishTitle: (r.publish_title ?? parsed.publishTitle ?? "").trim(),
+        publishBody: r.publish_body ?? parsed.publishBody ?? "",
         version: r.version,
         width: parsed.meta.width,
         height: parsed.meta.height,
@@ -624,13 +642,15 @@ export class StudioStore {
 
   getProject(id: string): TimelineProject | null {
     const row = this.db
-      .prepare("SELECT data_json, collection_id, episode_number, cover_url FROM projects WHERE id = ?")
+      .prepare("SELECT data_json, collection_id, episode_number, cover_url, publish_title, publish_body FROM projects WHERE id = ?")
       .get(id) as
       | {
           data_json: string;
           collection_id: string | null;
           episode_number: number | null;
           cover_url: string | null;
+          publish_title: string | null;
+          publish_body: string | null;
         }
       | undefined;
     if (!row) return null;
@@ -640,7 +660,38 @@ export class StudioStore {
     const covers = this.normalizeProjectCovers(parsed.covers, row.cover_url ?? parsed.coverUrl ?? null);
     parsed.covers = covers;
     parsed.coverUrl = covers.find((c) => c.isPrimary)?.url ?? covers[0]?.url ?? null;
+    parsed.publishTitle = (row.publish_title ?? parsed.publishTitle ?? "").trim();
+    parsed.publishBody = row.publish_body ?? parsed.publishBody ?? "";
     return parsed;
+  }
+
+  setProjectPublishCopy(
+    projectId: string,
+    patch: { publishTitle?: string; publishBody?: string },
+  ): TimelineProject {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project "${projectId}" not found.`);
+    const nextTitle =
+      patch.publishTitle !== undefined
+        ? patch.publishTitle.trim().slice(0, 200)
+        : (project.publishTitle ?? "");
+    const nextBody =
+      patch.publishBody !== undefined
+        ? patch.publishBody.slice(0, 10_000)
+        : (project.publishBody ?? "");
+    const now = new Date().toISOString();
+    const updated: TimelineProject = {
+      ...project,
+      publishTitle: nextTitle,
+      publishBody: nextBody,
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        "UPDATE projects SET publish_title = ?, publish_body = ?, data_json = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(nextTitle, nextBody, JSON.stringify(updated), now, projectId);
+    return updated;
   }
 
   private saveProjectCovers(project: TimelineProject, covers: VideoCoverItem[]): TimelineProject {
@@ -1660,6 +1711,8 @@ export class StudioStore {
                 p.name AS project_name,
                 p.collection_id AS project_collection_id,
                 p.cover_url AS project_cover_url,
+                p.publish_title AS project_publish_title,
+                p.publish_body AS project_publish_body,
                 p.data_json AS project_data_json,
                 c.name AS collection_name,
                 c.color AS collection_color
@@ -1726,6 +1779,8 @@ export class StudioStore {
         note: rawNote,
         coverUrl,
         covers: projCovers,
+        publishTitle: String(row.project_publish_title || "").trim(),
+        publishBody: String(row.project_publish_body || ""),
         projectName,
         collectionId: (row.project_collection_id as string | null) ?? null,
         collectionName: (row.collection_name as string | null) ?? null,
@@ -2664,6 +2719,8 @@ export interface RenderVaultItem extends RenderJob {
   note: string;
   coverUrl: string | null;
   covers: VideoCoverItem[];
+  publishTitle: string;
+  publishBody: string;
   projectName: string;
   collectionId: string | null;
   collectionName: string | null;

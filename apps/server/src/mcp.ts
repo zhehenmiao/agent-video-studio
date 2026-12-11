@@ -1460,6 +1460,30 @@ export function createStudioMcpServer(deps: {
   );
 
   server.tool(
+    "project_set_publish_copy",
+    "Set or update the publishing title and body copy (description, hashtags, chapters) attached to a video project so it displays alongside the video and covers in the Video Library and Render Output Vault.",
+    {
+      projectId: z.string().min(1),
+      publishTitle: z.string().max(200).optional(),
+      publishBody: z.string().max(10000).optional(),
+    },
+    async ({ projectId, publishTitle, publishBody }) => {
+      try {
+        const updated = store.setProjectPublishCopy(projectId, { publishTitle, publishBody });
+        hub.broadcastProject(updated);
+        return ok({
+          ok: true,
+          projectId,
+          publishTitle: updated.publishTitle ?? "",
+          publishBody: updated.publishBody ?? "",
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
     "render_list",
     "List rendered videos (MP4/WebM) and images (stills/contact-sheets) in the Render Output Vault, optionally filtered by projectId, collectionId, or kind.",
     {

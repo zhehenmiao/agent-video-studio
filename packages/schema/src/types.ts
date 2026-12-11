@@ -257,6 +257,8 @@ export const TimelineProjectSchema = z.object({
   episodeNumber: z.number().int().min(1).nullable().optional(),
   coverUrl: z.string().nullable().optional(),
   covers: z.array(VideoCoverItemSchema).default([]),
+  publishTitle: z.string().default(""),
+  publishBody: z.string().default(""),
   version: z.number().int().min(1).default(1),
   createdAt: z.string(),
   updatedAt: z.string(),

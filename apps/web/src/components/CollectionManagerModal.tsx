@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
 import {
   Check,
+  Copy,
   Download,
   Eye,
+  FileText,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -23,6 +25,7 @@ import {
   type VideoCollectionSummary,
 } from "../api";
 import { VideoCoverManagerModal } from "./VideoCoverManagerModal";
+import { VideoPublishCopyModal } from "./VideoPublishCopyModal";
 
 interface CollectionManagerModalProps {
   collections: VideoCollectionSummary[];
@@ -90,6 +93,7 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
   const [savingProjId, setSavingProjId] = useState<string | null>(null);
   const [deletingProjId, setDeletingProjId] = useState<string | null>(null);
   const [coverManagerProject, setCoverManagerProject] = useState<ProjectSummary | null>(null);
+  const [publishCopyProject, setPublishCopyProject] = useState<ProjectSummary | null>(null);
   const [previewCover, setPreviewCover] = useState<{ name: string; url: string } | null>(null);
 
   const selectedCollection = useMemo(
@@ -891,6 +895,60 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                                       </span>
                                     )}
                                   </div>
+
+                                  {/* Publish Title & Body Summary Box */}
+                                  <div className="mt-2 rounded-xl border border-[var(--ba-border)]/80 bg-[var(--ba-panel-2)] px-2.5 py-2 space-y-1">
+                                    {p.publishTitle || p.publishBody ? (
+                                      <>
+                                        <div className="flex items-start justify-between gap-1.5">
+                                          <div className="text-xs font-bold text-[var(--ba-text)] line-clamp-1">
+                                            {p.publishTitle || "（未填发布标题）"}
+                                          </div>
+                                          <div className="flex items-center gap-0.5 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const txt = [p.publishTitle, p.publishBody].filter(Boolean).join("\n\n");
+                                                void navigator.clipboard.writeText(txt).then(
+                                                  () => onToast("已复制发布标题与正文", "info"),
+                                                  () => onToast("复制失败", "error"),
+                                                );
+                                              }}
+                                              title="一键复制发布标题与正文"
+                                              className="p-1 rounded hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] cursor-pointer"
+                                            >
+                                              <Copy className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setPublishCopyProject(p)}
+                                              title="编辑发布标题与正文"
+                                              className="p-1 rounded hover:bg-[var(--ba-soft)] text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
+                                            >
+                                              <FileText className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                        {p.publishBody && (
+                                          <div className="text-xs text-[var(--ba-muted)] line-clamp-2 whitespace-pre-line leading-relaxed">
+                                            {p.publishBody}
+                                          </div>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPublishCopyProject(p)}
+                                        className="w-full flex items-center justify-between text-xs text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
+                                      >
+                                        <span className="inline-flex items-center gap-1">
+                                          <FileText className="w-3 h-3" />
+                                          填写配套视频标题与正文
+                                        </span>
+                                        <span className="font-semibold text-[var(--ba-blue-text)]">+ 编辑</span>
+                                      </button>
+                                    )}
+                                  </div>
                                 </>
                               )}
                             </div>
@@ -944,6 +1002,18 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
           onCoversUpdated={onCollectionsChanged}
           onToast={onToast}
           onClose={() => setCoverManagerProject(null)}
+        />
+      )}
+
+      {publishCopyProject && (
+        <VideoPublishCopyModal
+          projectId={publishCopyProject.id}
+          projectName={publishCopyProject.name}
+          initialTitle={publishCopyProject.publishTitle}
+          initialBody={publishCopyProject.publishBody}
+          onSaved={onCollectionsChanged}
+          onToast={onToast}
+          onClose={() => setPublishCopyProject(null)}
         />
       )}
 

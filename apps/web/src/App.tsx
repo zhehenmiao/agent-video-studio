@@ -7,6 +7,7 @@ import {
   Clapperboard,
   Copy,
   Download,
+  FileText,
   Film,
   ImagePlus,
   Layers,
@@ -64,6 +65,7 @@ import { PublicShareView } from "./components/PublicShareView";
 import { CollectionManagerModal } from "./components/CollectionManagerModal";
 import { RenderVaultModal } from "./components/RenderVaultModal";
 import { VideoCoverManagerModal } from "./components/VideoCoverManagerModal";
+import { VideoPublishCopyModal } from "./components/VideoPublishCopyModal";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -141,6 +143,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [showCollectionsModal, setShowCollectionsModal] = useState(false);
   const [showRenderVault, setShowRenderVault] = useState(false);
   const [showCoverManager, setShowCoverManager] = useState(false);
+  const [showPublishCopyModal, setShowPublishCopyModal] = useState(false);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
@@ -635,6 +638,16 @@ const DirectorConsoleApp: React.FC = () => {
                     配套封面管理 ({project.covers?.length ?? (project.coverUrl ? 1 : 0)})
                   </button>
                   <button
+                    onClick={() => {
+                      setShowProjectMenu(false);
+                      setShowPublishCopyModal(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[var(--ba-icon)]" />
+                    视频标题与正文
+                  </button>
+                  <button
                     onClick={() => void handleCloneProject()}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--ba-soft)] text-left cursor-pointer whitespace-nowrap"
                   >
@@ -1058,6 +1071,24 @@ const DirectorConsoleApp: React.FC = () => {
           }}
           onToast={flashToast}
           onClose={() => setShowCoverManager(false)}
+        />
+      )}
+
+      {showPublishCopyModal && project && (
+        <VideoPublishCopyModal
+          projectId={project.id}
+          projectName={project.name}
+          initialTitle={project.publishTitle ?? ""}
+          initialBody={project.publishBody ?? ""}
+          onSaved={async () => {
+            const list = await studioApi.listProjects();
+            setProjects(list.projects);
+            setCollections(list.collections ?? []);
+            const cur = await studioApi.getProject(project.id);
+            setProject(cur.project);
+          }}
+          onToast={flashToast}
+          onClose={() => setShowPublishCopyModal(false)}
         />
       )}
 

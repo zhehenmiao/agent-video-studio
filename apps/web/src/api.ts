@@ -53,6 +53,8 @@ export interface RenderVaultItem extends RenderJob {
   note: string;
   coverUrl: string | null;
   covers: VideoCoverItem[];
+  publishTitle: string;
+  publishBody: string;
   projectName: string;
   collectionId: string | null;
   collectionName: string | null;
@@ -71,6 +73,8 @@ export interface ProjectSummary {
   episodeNumber: number | null;
   coverUrl: string | null;
   covers: VideoCoverItem[];
+  publishTitle: string;
+  publishBody: string;
   version: number;
   width: number;
   height: number;
@@ -271,6 +275,20 @@ export const studioApi = {
       `/api/v1/projects/${encodeURIComponent(projectId)}/covers/${encodeURIComponent(coverId)}`,
       { method: "DELETE" },
     ),
+
+  updateProjectPublishCopy: (
+    projectId: string,
+    patch: { publishTitle?: string; publishBody?: string },
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      publishTitle: string;
+      publishBody: string;
+      project: TimelineProject;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/publish`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
 
   setProjectCover: (
     projectId: string,
