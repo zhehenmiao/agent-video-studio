@@ -260,6 +260,27 @@ const DirectorConsoleApp: React.FC = () => {
     void bootstrap();
   }, [bootstrap]);
 
+  // Periodically refresh worker online/standby status (and immediately when tab regains focus)
+  useEffect(() => {
+    let disposed = false;
+    const refreshServerInfo = () => {
+      if (document.visibilityState === "hidden") return;
+      void studioApi
+        .getServerInfo()
+        .then((info) => {
+          if (!disposed) setServerInfo(info);
+        })
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(refreshServerInfo, 15_000);
+    window.addEventListener("focus", refreshServerInfo);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshServerInfo);
+    };
+  }, []);
+
   // WebSocket live synchronization (project updates, renders, AND live client review comments!)
   useEffect(() => {
     if (!project?.id) return;
