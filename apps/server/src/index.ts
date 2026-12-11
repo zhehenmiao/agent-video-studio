@@ -2438,6 +2438,24 @@ async function main() {
     return reply.code(202).send({ job });
   });
 
+  app.get("/api/v1/renders", async (request) => {
+    const q = request.query as {
+      projectId?: string;
+      collectionId?: string;
+      kind?: string;
+      includeIncomplete?: string;
+      limit?: string;
+    };
+    const result = store.listRenderVault({
+      projectId: q.projectId || undefined,
+      collectionId: q.collectionId || undefined,
+      kind: q.kind || "all",
+      includeIncomplete: q.includeIncomplete === "1" || q.includeIncomplete === "true",
+      limit: q.limit ? Number(q.limit) : 150,
+    });
+    return result;
+  });
+
   app.get("/api/v1/renders/:jobId", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
     const job = store.getRenderJob(jobId);
@@ -2445,9 +2463,28 @@ async function main() {
     return { job };
   });
 
+  app.patch("/api/v1/renders/:jobId", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const body = (request.body ?? {}) as { title?: string; note?: string };
+    const updated = store.updateRenderJobMeta(jobId, {
+      ...(body.title !== undefined ? { title: String(body.title) } : {}),
+      ...(body.note !== undefined ? { note: String(body.note) } : {}),
+    });
+    if (!updated) return reply.code(404).send({ error: "Render job not found" });
+    hub.broadcastRenderJob(updated);
+    return { job: updated };
+  });
+
+  app.delete("/api/v1/renders/:jobId", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const res = store.deleteRenderJob(jobId);
+    if (!res) return reply.code(404).send({ error: "Render job not found" });
+    return { ok: true, id: jobId, freedBytes: res.freedBytes };
+  });
+
   app.get("/api/v1/projects/:id/renders", async (request) => {
     const { id } = request.params as { id: string };
-    return { jobs: store.listRenderJobs(id, 20) };
+    return { jobs: store.listRenderJobs(id, 30) };
   });
 
   // ── Local PC Render Worker Endpoints (4K Offloading) ────────────────────

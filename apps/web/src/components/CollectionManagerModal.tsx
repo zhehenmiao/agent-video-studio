@@ -26,6 +26,7 @@ interface CollectionManagerModalProps {
   currentProjectId: string | null;
   onSelectProject: (projectId: string) => void;
   onProjectCreated: (project: TimelineProject, collection: VideoCollection | null) => void;
+  onProjectDeleted?: (projectId: string) => Promise<void>;
   onCollectionsChanged: () => Promise<void>;
   onToast: (text: string, tone?: "info" | "agent" | "error") => void;
   onClose: () => void;
@@ -57,6 +58,7 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
   currentProjectId,
   onSelectProject,
   onProjectCreated,
+  onProjectDeleted,
   onCollectionsChanged,
   onToast,
   onClose,
@@ -78,6 +80,11 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
   const [newEpName, setNewEpName] = useState("");
   const [creatingEp, setCreatingEp] = useState(false);
   const [movingProjId, setMovingProjId] = useState<string | null>(null);
+  const [editingProjId, setEditingProjId] = useState<string | null>(null);
+  const [editProjName, setEditProjName] = useState("");
+  const [editProjEp, setEditProjEp] = useState("");
+  const [savingProjId, setSavingProjId] = useState<string | null>(null);
+  const [deletingProjId, setDeletingProjId] = useState<string | null>(null);
 
   const selectedCollection = useMemo(
     () => collections.find((c) => c.id === selectedScope) ?? null,
@@ -107,6 +114,7 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
   };
 
   const openEditCollection = (c: VideoCollectionSummary) => {
+    setSelectedScope(c.id);
     setColName(c.name);
     setColDesc(c.description);
     setColColor(c.color || "#128AFA");
@@ -215,6 +223,61 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
     }
   };
 
+  const startEditProject = (p: ProjectSummary) => {
+    setEditingProjId(p.id);
+    setEditProjName(p.name);
+    setEditProjEp(p.episodeNumber ? String(p.episodeNumber) : "");
+  };
+
+  const handleSaveProject = async (p: ProjectSummary) => {
+    const trimmedName = editProjName.trim();
+    if (!trimmedName) return;
+    setSavingProjId(p.id);
+    try {
+      if (trimmedName !== p.name) {
+        await studioApi.applyOperation(
+          p.id,
+          { type: "project.updateMeta", name: trimmedName },
+          "ui_rename_project",
+        );
+      }
+      if (p.collectionId) {
+        const parsedEp = editProjEp.trim() ? Math.max(1, Math.round(Number(editProjEp))) : null;
+        const nextEp = parsedEp && Number.isFinite(parsedEp) ? parsedEp : null;
+        if (nextEp !== (p.episodeNumber ?? null)) {
+          await studioApi.assignProjectCollection(p.id, p.collectionId, nextEp);
+        }
+      }
+      setEditingProjId(null);
+      await onCollectionsChanged();
+      onToast(`已更新视频「${trimmedName}」`, "info");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "保存视频修改失败", "error");
+    } finally {
+      setSavingProjId(null);
+    }
+  };
+
+  const handleDeleteProject = async (p: ProjectSummary) => {
+    if (!window.confirm(`确定要永久删除视频工程「${p.name}」吗？\n\n此操作不可撤销（合集共享素材库中的素材不受影响）。`)) {
+      return;
+    }
+    setDeletingProjId(p.id);
+    try {
+      await studioApi.deleteProject(p.id);
+      if (onProjectDeleted) {
+        await onProjectDeleted(p.id);
+      } else {
+        await onCollectionsChanged();
+      }
+      onToast(`已删除视频「${p.name}」`, "info");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "删除视频失败", "error");
+    } finally {
+      setDeletingProjId(null);
+    }
+  };
+
   return (
     <div
       onClick={onClose}
@@ -298,19 +361,19 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                 collections.map((c) => {
                   const active = selectedScope === c.id;
                   return (
-                    <button
+                    <div
                       key={c.id}
                       onClick={() => {
                         setSelectedScope(c.id);
                         setShowColForm(null);
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-xl transition cursor-pointer border space-y-0.5 ${
+                      className={`group w-full text-left px-3 py-2 rounded-xl transition cursor-pointer border space-y-0.5 ${
                         active
                           ? "bg-[var(--ba-soft)] text-[var(--ba-blue-text)] border-[var(--ba-primary)]"
                           : "bg-[var(--ba-panel)] text-[var(--ba-text)] border-[var(--ba-border)] hover:border-[var(--ba-primary)]"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-1.5">
                         <span className="flex items-center gap-2 min-w-0 font-bold text-sm truncate">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -318,9 +381,33 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                           />
                           <span className="truncate">{c.name}</span>
                         </span>
-                        <span className="text-xs font-mono text-[var(--ba-muted)] shrink-0">
-                          {c.projectCount}
-                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditCollection(c);
+                            }}
+                            title="编辑合集名称与预设"
+                            className="p-1 rounded-md text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-panel-2)] cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteCollection(c);
+                            }}
+                            title="解散合集（不删除视频）"
+                            className="p-1 rounded-md text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-bg)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                          <span className="text-xs font-mono text-[var(--ba-muted)] pl-1">
+                            {c.projectCount}
+                          </span>
+                        </div>
                       </div>
                       <div className="text-xs text-[var(--ba-muted)] font-mono flex items-center justify-between pl-4">
                         <span>
@@ -328,7 +415,7 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                         </span>
                         {c.sharedAssetCount > 0 && <span>{c.sharedAssetCount} 共享</span>}
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}
@@ -607,41 +694,118 @@ export const CollectionManagerModal: React.FC<CollectionManagerModalProps> = ({
                             }`}
                           >
                             <div className="space-y-1">
-                              <div className="flex items-start justify-between gap-2">
-                                <button
-                                  onClick={() => {
-                                    onSelectProject(p.id);
-                                    onClose();
-                                  }}
-                                  className="text-left min-w-0 flex-1 cursor-pointer group"
-                                >
+                              {editingProjId === p.id ? (
+                                <div className="space-y-2">
                                   <div className="flex items-center gap-1.5">
-                                    {p.episodeNumber && (
-                                      <span className="px-1.5 py-0.2 rounded bg-[var(--ba-primary)] text-white text-xs font-mono font-bold shrink-0">
-                                        EP{String(p.episodeNumber).padStart(2, "0")}
+                                    {p.collectionId && (
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={editProjEp}
+                                        onChange={(e) => setEditProjEp(e.target.value)}
+                                        placeholder="EP"
+                                        title="集数编号（可选）"
+                                        className="w-16 rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-xs font-mono text-[var(--ba-text)]"
+                                      />
+                                    )}
+                                    <input
+                                      type="text"
+                                      value={editProjName}
+                                      onChange={(e) => setEditProjName(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") void handleSaveProject(p);
+                                        if (e.key === "Escape") setEditingProjId(null);
+                                      }}
+                                      autoFocus
+                                      placeholder="视频名称..."
+                                      className="flex-1 min-w-0 rounded-lg px-2.5 py-1 border border-[var(--ba-primary)] bg-[var(--ba-elevated)] text-sm font-semibold text-[var(--ba-text)]"
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingProjId(null)}
+                                      className="px-2 py-1 rounded-lg border border-[var(--ba-border)] text-xs text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
+                                    >
+                                      取消
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={savingProjId === p.id || !editProjName.trim()}
+                                      onClick={() => void handleSaveProject(p)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-primary)] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      {savingProjId === p.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Check className="w-3 h-3" />
+                                      )}
+                                      保存
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <button
+                                      onClick={() => {
+                                        onSelectProject(p.id);
+                                        onClose();
+                                      }}
+                                      className="text-left min-w-0 flex-1 cursor-pointer group"
+                                    >
+                                      <div className="flex items-center gap-1.5">
+                                        {p.episodeNumber && (
+                                          <span className="px-1.5 py-0.2 rounded bg-[var(--ba-primary)] text-white text-xs font-mono font-bold shrink-0">
+                                            EP{String(p.episodeNumber).padStart(2, "0")}
+                                          </span>
+                                        )}
+                                        <span className="font-bold text-sm text-[var(--ba-text)] group-hover:text-[var(--ba-blue-text)] truncate">
+                                          {p.name}
+                                        </span>
+                                      </div>
+                                    </button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {isCurrent && (
+                                        <span className="px-2 py-0.5 rounded-full bg-[var(--ba-primary)] text-white text-xs font-bold">
+                                          当前打开
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditProject(p)}
+                                        title="重命名视频 / 修改集数"
+                                        className="p-1 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] hover:bg-[var(--ba-soft)] cursor-pointer"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={deletingProjId === p.id}
+                                        onClick={() => void handleDeleteProject(p)}
+                                        title="永久删除该视频工程"
+                                        className="p-1 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-bg)] cursor-pointer disabled:opacity-50"
+                                      >
+                                        {deletingProjId === p.id ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="text-xs font-mono text-[var(--ba-muted)] flex flex-wrap items-center gap-2">
+                                    <span>
+                                      {p.width}×{p.height} · {p.fps}fps · {durSec}s
+                                    </span>
+                                    {p.collectionName && selectedScope === "all" && (
+                                      <span className="px-1.5 py-0.2 rounded bg-[var(--ba-panel-2)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] font-sans font-semibold">
+                                        {p.collectionName}
                                       </span>
                                     )}
-                                    <span className="font-bold text-sm text-[var(--ba-text)] group-hover:text-[var(--ba-blue-text)] truncate">
-                                      {p.name}
-                                    </span>
                                   </div>
-                                </button>
-                                {isCurrent && (
-                                  <span className="px-2 py-0.5 rounded-full bg-[var(--ba-primary)] text-white text-xs font-bold shrink-0">
-                                    当前打开
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs font-mono text-[var(--ba-muted)] flex flex-wrap items-center gap-2">
-                                <span>
-                                  {p.width}×{p.height} · {p.fps}fps · {durSec}s
-                                </span>
-                                {p.collectionName && selectedScope === "all" && (
-                                  <span className="px-1.5 py-0.2 rounded bg-[var(--ba-panel-2)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] font-sans font-semibold">
-                                    {p.collectionName}
-                                  </span>
-                                )}
-                              </div>
+                                </>
+                              )}
                             </div>
 
                             <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--ba-border)]/70">

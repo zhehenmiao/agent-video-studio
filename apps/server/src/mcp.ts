@@ -1327,6 +1327,73 @@ export function createStudioMcpServer(deps: {
     },
   );
 
+  server.tool(
+    "render_list",
+    "List rendered videos (MP4/WebM) and images (stills/contact-sheets) in the Render Output Vault, optionally filtered by projectId, collectionId, or kind.",
+    {
+      projectId: z.string().optional(),
+      collectionId: z.string().optional(),
+      kind: z.enum(["all", "video", "image", "mp4", "still", "contact-sheet"]).optional(),
+      includeIncomplete: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+    async ({ projectId, collectionId, kind, includeIncomplete, limit }) => {
+      try {
+        const res = store.listRenderVault({
+          projectId,
+          collectionId,
+          kind: kind ?? "all",
+          includeIncomplete: Boolean(includeIncomplete),
+          limit: limit ?? 50,
+        });
+        return ok({
+          ...res,
+          items: res.items.map((it) => ({
+            ...it,
+            absoluteOutputUrl: it.outputUrl ? `${config.publicBaseUrl}${it.outputUrl}` : null,
+          })),
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "render_update",
+    "Rename or add a note to a rendered video/image in the Render Output Vault.",
+    {
+      jobId: z.string().min(1),
+      title: z.string().max(120).optional(),
+      note: z.string().max(400).optional(),
+    },
+    async ({ jobId, title, note }) => {
+      try {
+        const updated = store.updateRenderJobMeta(jobId, { title, note });
+        if (!updated) return fail(new Error(`Render job "${jobId}" not found.`));
+        hub.broadcastRenderJob(updated);
+        return ok({ job: updated });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "render_delete",
+    "Delete a rendered video/image record and safely remove its file from server disk to free storage.",
+    { jobId: z.string().min(1) },
+    async ({ jobId }) => {
+      try {
+        const res = store.deleteRenderJob(jobId);
+        if (!res) return fail(new Error(`Render job "${jobId}" not found.`));
+        return ok({ ok: true, id: jobId, freedBytes: res.freedBytes });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
   // ── Shared Copilot <-> External Agent Handoff Board ─────────────────────
   server.tool(
     "handoff_list_tasks",

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Archive,
   Check,
   Copy,
   Download,
@@ -10,6 +11,7 @@ import {
   KeyRound,
   Loader2,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
 import type { RenderJob, WorkflowId } from "@studio/schema";
@@ -166,6 +168,8 @@ export const ExportAndQaModal: React.FC<{
     opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number; tenBit?: boolean },
   ) => void;
   onExportJianying: (mode: "zip" | "local-worker") => Promise<void>;
+  onDeleteJob?: (jobId: string) => Promise<void>;
+  onOpenVault?: () => void;
   onClose: () => void;
 }> = ({
   jobs,
@@ -177,6 +181,8 @@ export const ExportAndQaModal: React.FC<{
   onChangeResolution,
   onStartRender,
   onExportJianying,
+  onDeleteJob,
+  onOpenVault,
   onClose,
 }) => {
   const [codec, setCodec] = useState<"h264" | "h265" | "vp9-alpha">("h264");
@@ -215,17 +221,28 @@ export const ExportAndQaModal: React.FC<{
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-md overflow-hidden flex flex-col max-h-[86vh] text-[var(--ba-text)]"
       >
-        <div className="px-5 py-3.5 border-b border-[var(--ba-border)] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[var(--ba-border)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-bold text-[0.9375rem]">
             <Film className="w-4 h-4 text-[var(--ba-blue-text)]" />
             渲染队列与视觉自检（{resolutionLabel}）
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenVault && (
+              <button
+                onClick={onOpenVault}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-soft)] hover:bg-[var(--ba-soft-hover)] text-[var(--ba-blue-text)] text-xs font-bold cursor-pointer"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                成片与图片仓库
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1 text-[var(--ba-muted)] hover:text-[var(--ba-text)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto text-sm bg-[var(--ba-panel-2)]">
@@ -485,6 +502,15 @@ export const ExportAndQaModal: React.FC<{
                         >
                           <Download className="w-3 h-3" /> 打开 / 下载
                         </a>
+                      )}
+                      {onDeleteJob && (
+                        <button
+                          onClick={() => void onDeleteJob(job.id)}
+                          title="删除该渲染记录及产物文件"
+                          className="p-1.5 rounded-lg border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Archive,
   BookOpen,
   Bot,
   ChevronDown,
@@ -60,6 +61,7 @@ import { AiDirectorDrawer } from "./components/AiDirectorDrawer";
 import { ShareReviewModal } from "./components/ShareReviewModal";
 import { PublicShareView } from "./components/PublicShareView";
 import { CollectionManagerModal } from "./components/CollectionManagerModal";
+import { RenderVaultModal } from "./components/RenderVaultModal";
 
 function getShareRouteToken(): string | null {
   const m = window.location.pathname.match(/^\/share\/([a-zA-Z0-9_-]+)\/?$/);
@@ -135,6 +137,7 @@ const DirectorConsoleApp: React.FC = () => {
   const [showTemplateLibrary, setShowTemplateLibrary] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showCollectionsModal, setShowCollectionsModal] = useState(false);
+  const [showRenderVault, setShowRenderVault] = useState(false);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
   const [showAiDirector, setShowAiDirector] = useState(true);
   const [directorPrompt, setDirectorPrompt] = useState<{ text: string; nonce: number } | null>(
@@ -761,6 +764,15 @@ const DirectorConsoleApp: React.FC = () => {
             <span className="hidden lg:inline">Skill 库</span>
           </button>
 
+          <button
+            onClick={() => setShowRenderVault(true)}
+            title="成片与渲染图仓库（查看、预览、改名、删除已渲染视频与图片）"
+            className="h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] hover:bg-[var(--ba-soft)] text-[var(--ba-text)] text-[0.8125rem] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer"
+          >
+            <Archive className="w-3.5 h-3.5 text-[var(--ba-icon)] shrink-0" />
+            <span className="hidden md:inline">成片库</span>
+          </button>
+
           {/* Settings + MCP + Share compact group */}
           <div className="inline-flex items-center h-8.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-elevated)] overflow-hidden shrink-0">
               <button
@@ -976,7 +988,37 @@ const DirectorConsoleApp: React.FC = () => {
           }}
           onStartRender={handleStartRender}
           onExportJianying={handleExportJianying}
+          onDeleteJob={async (jobId) => {
+            if (!window.confirm("确定删除该渲染记录及其输出文件吗？")) return;
+            try {
+              const res = await studioApi.deleteRenderItem(jobId);
+              setRenderJobs((prev) => prev.filter((j) => j.id !== jobId));
+              flashToast(
+                res.freedBytes > 0
+                  ? `已删除渲染文件（释放 ${(res.freedBytes / (1024 * 1024)).toFixed(2)} MB）`
+                  : "已删除渲染记录",
+                "info",
+              );
+            } catch (err) {
+              flashToast(err instanceof Error ? err.message : "删除渲染记录失败", "error");
+            }
+          }}
+          onOpenVault={() => {
+            setShowExportModal(false);
+            setShowRenderVault(true);
+          }}
           onClose={() => setShowExportModal(false)}
+        />
+      )}
+
+      {showRenderVault && (
+        <RenderVaultModal
+          currentProjectId={project?.id ?? null}
+          collections={collections}
+          onSelectProject={(pid) => void loadProject(pid)}
+          onRenderDeleted={(jobId) => setRenderJobs((prev) => prev.filter((j) => j.id !== jobId))}
+          onToast={flashToast}
+          onClose={() => setShowRenderVault(false)}
         />
       )}
 
@@ -997,6 +1039,15 @@ const DirectorConsoleApp: React.FC = () => {
             setCurrentCollection(createdCol);
             setSharedAssets(createdCol?.sharedAssets ?? {});
             void loadProject(createdProj.id);
+          }}
+          onProjectDeleted={async (deletedId) => {
+            if (project?.id === deletedId) {
+              await bootstrap();
+            } else {
+              const list = await studioApi.listProjects();
+              setProjects(list.projects);
+              setCollections(list.collections ?? []);
+            }
           }}
           onCollectionsChanged={async () => {
             const list = await studioApi.listProjects();

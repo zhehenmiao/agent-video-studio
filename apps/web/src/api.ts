@@ -46,6 +46,18 @@ export interface VideoCollectionSummary extends VideoCollection {
   sharedAssetCount: number;
 }
 
+export interface RenderVaultItem extends RenderJob {
+  title: string;
+  note: string;
+  projectName: string;
+  collectionId: string | null;
+  collectionName: string | null;
+  collectionColor: string | null;
+  fileSizeBytes: number;
+  fileExists: boolean;
+  filename: string;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -599,6 +611,39 @@ export const studioApi = {
         method: "POST",
         body: JSON.stringify(body),
       },
+    ),
+
+  listRenderVault: (opts?: {
+    projectId?: string;
+    collectionId?: string;
+    kind?: "all" | "video" | "image" | "mp4" | "still" | "contact-sheet";
+    includeIncomplete?: boolean;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (opts?.projectId) qs.set("projectId", opts.projectId);
+    if (opts?.collectionId) qs.set("collectionId", opts.collectionId);
+    if (opts?.kind) qs.set("kind", opts.kind);
+    if (opts?.includeIncomplete) qs.set("includeIncomplete", "1");
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    const q = qs.toString();
+    return apiFetch<{
+      items: RenderVaultItem[];
+      totalBytes: number;
+      counts: { all: number; video: number; image: number };
+    }>(`/api/v1/renders${q ? `?${q}` : ""}`);
+  },
+
+  updateRenderItem: (jobId: string, patch: { title?: string; note?: string }) =>
+    apiFetch<{ job: RenderJob }>(`/api/v1/renders/${encodeURIComponent(jobId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+
+  deleteRenderItem: (jobId: string) =>
+    apiFetch<{ ok: boolean; id: string; freedBytes: number }>(
+      `/api/v1/renders/${encodeURIComponent(jobId)}`,
+      { method: "DELETE" },
     ),
 
   exportJianying: (

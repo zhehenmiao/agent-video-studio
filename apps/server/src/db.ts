@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import {
   Actor,
   applyTimelineOperation,
@@ -1353,6 +1355,211 @@ export class StudioStore {
     return recovered;
   }
 
+  private resolveSafeRenderFilePath(job: Pick<RenderJob, "outputPath" | "outputUrl">): string | null {
+    const allowedRoots = [path.resolve(config.rendersDir), path.resolve(config.qaDir)];
+    const isInsideAllowed = (candidate: string): boolean => {
+      const resolved = path.resolve(candidate);
+      return allowedRoots.some(
+        (root) => resolved === root || resolved.startsWith(root + path.sep),
+      );
+    };
+
+    if (job.outputUrl) {
+      if (job.outputUrl.startsWith("/media/renders/")) {
+        const base = path.basename(job.outputUrl.slice("/media/renders/".length));
+        if (base && base !== "." && base !== "..") {
+          const p = path.join(config.rendersDir, base);
+          if (isInsideAllowed(p) && fs.existsSync(p)) return p;
+        }
+      } else if (job.outputUrl.startsWith("/media/qa/")) {
+        const base = path.basename(job.outputUrl.slice("/media/qa/".length));
+        if (base && base !== "." && base !== "..") {
+          const p = path.join(config.qaDir, base);
+          if (isInsideAllowed(p) && fs.existsSync(p)) return p;
+        }
+      }
+    }
+
+    if (job.outputPath && isInsideAllowed(job.outputPath) && fs.existsSync(job.outputPath)) {
+      return path.resolve(job.outputPath);
+    }
+
+    return null;
+  }
+
+  listRenderVault(opts?: {
+    projectId?: string;
+    collectionId?: string;
+    kind?: string;
+    includeIncomplete?: boolean;
+    limit?: number;
+  }): {
+    items: RenderVaultItem[];
+    totalBytes: number;
+    counts: { all: number; video: number; image: number };
+  } {
+    const limit = Math.max(1, Math.min(300, opts?.limit ?? 150));
+    const where: string[] = [];
+    const args: Array<string | number> = [];
+
+    if (opts?.projectId) {
+      where.push("r.project_id = ?");
+      args.push(opts.projectId);
+    }
+    if (opts?.collectionId) {
+      if (opts.collectionId === "__ungrouped__") {
+        where.push("(p.collection_id IS NULL OR p.collection_id = '')");
+      } else {
+        where.push("p.collection_id = ?");
+        args.push(opts.collectionId);
+      }
+    }
+    if (!opts?.includeIncomplete) {
+      where.push("r.status = 'completed' AND r.output_url IS NOT NULL AND r.output_url != ''");
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT r.*,
+                p.name AS project_name,
+                p.collection_id AS project_collection_id,
+                c.name AS collection_name,
+                c.color AS collection_color
+         FROM render_jobs r
+         LEFT JOIN projects p ON p.id = r.project_id
+         LEFT JOIN collections c ON c.id = p.collection_id
+         ${whereSql}
+         ORDER BY r.created_at DESC
+         LIMIT ?`,
+      )
+      .all(...args, limit) as Array<Record<string, unknown>>;
+
+    const allMapped: RenderVaultItem[] = rows.map((row) => {
+      const job = this.mapJobRow(row);
+      const safePath = this.resolveSafeRenderFilePath(job);
+      let fileSizeBytes = 0;
+      let fileExists = false;
+      if (safePath) {
+        try {
+          const st = fs.statSync(safePath);
+          if (st.isFile()) {
+            fileSizeBytes = st.size;
+            fileExists = true;
+          }
+        } catch {}
+      }
+      const filename = job.outputUrl
+        ? path.basename(job.outputUrl)
+        : job.outputPath
+          ? path.basename(job.outputPath)
+          : job.id;
+      const projectName = String(row.project_name || "已删除工程");
+      const rawTitle = typeof job.params?.title === "string" ? job.params.title.trim() : "";
+      const rawNote = typeof job.params?.note === "string" ? job.params.note.trim() : "";
+      const defaultTitle =
+        rawTitle ||
+        `${projectName} · ${
+          job.kind === "mp4"
+            ? `${String(job.params?.codec || "h264").toUpperCase()}${job.params?.tenBit ? " 10-bit" : ""} 成片`
+            : job.kind === "still"
+              ? `单帧 #${job.params?.frame ?? 0}`
+              : job.kind === "contact-sheet"
+                ? "4×2 抽帧拼图"
+                : "剪映草稿"
+        }`;
+
+      return {
+        ...job,
+        title: defaultTitle,
+        note: rawNote,
+        projectName,
+        collectionId: (row.project_collection_id as string | null) ?? null,
+        collectionName: (row.collection_name as string | null) ?? null,
+        collectionColor: (row.collection_color as string | null) ?? null,
+        fileSizeBytes,
+        fileExists,
+        filename,
+      };
+    });
+
+    const isVideoItem = (it: RenderVaultItem) => it.kind === "mp4";
+    const isImageItem = (it: RenderVaultItem) => it.kind === "still" || it.kind === "contact-sheet";
+
+    const counts = {
+      all: allMapped.length,
+      video: allMapped.filter(isVideoItem).length,
+      image: allMapped.filter(isImageItem).length,
+    };
+
+    const kindFilter = opts?.kind || "all";
+    const items =
+      kindFilter === "video"
+        ? allMapped.filter(isVideoItem)
+        : kindFilter === "image"
+          ? allMapped.filter(isImageItem)
+          : kindFilter !== "all"
+            ? allMapped.filter((it) => it.kind === kindFilter)
+            : allMapped;
+
+    const totalBytes = items.reduce((sum, it) => sum + it.fileSizeBytes, 0);
+    return { items, totalBytes, counts };
+  }
+
+  updateRenderJobMeta(
+    id: string,
+    patch: { title?: string; note?: string },
+  ): RenderJob | null {
+    const existing = this.getRenderJob(id);
+    if (!existing) return null;
+    const nextParams: Record<string, unknown> = { ...(existing.params ?? {}) };
+    if (patch.title !== undefined) {
+      const cleaned = patch.title.trim().slice(0, 120);
+      if (cleaned) nextParams.title = cleaned;
+      else delete nextParams.title;
+    }
+    if (patch.note !== undefined) {
+      const cleaned = patch.note.trim().slice(0, 400);
+      if (cleaned) nextParams.note = cleaned;
+      else delete nextParams.note;
+    }
+    return this.updateRenderJob(id, { params: nextParams });
+  }
+
+  deleteRenderJob(id: string): { deleted: RenderJob; freedBytes: number } | null {
+    const existing = this.getRenderJob(id);
+    if (!existing) return null;
+
+    const safeFile = this.resolveSafeRenderFilePath(existing);
+    this.db.prepare("DELETE FROM render_jobs WHERE id = ?").run(id);
+
+    let freedBytes = 0;
+    if (safeFile) {
+      const otherRef = this.db
+        .prepare("SELECT id FROM render_jobs WHERE output_path = ? OR output_url = ? LIMIT 1")
+        .get(existing.outputPath ?? "", existing.outputUrl ?? "") as { id: string } | undefined;
+      if (!otherRef) {
+        try {
+          const st = fs.statSync(safeFile);
+          if (st.isFile()) {
+            freedBytes = st.size;
+            fs.unlinkSync(safeFile);
+          }
+        } catch {}
+      }
+    }
+
+    const safeChunkId = id.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const chunkDir = path.join(config.chunksDir, `render_${safeChunkId}`);
+    if (fs.existsSync(chunkDir)) {
+      try {
+        fs.rmSync(chunkDir, { recursive: true, force: true });
+      } catch {}
+    }
+
+    return { deleted: existing, freedBytes };
+  }
+
   private mapJobRow(r: Record<string, unknown>): RenderJob {
     return {
       id: String(r.id),
@@ -2192,6 +2399,18 @@ export class StudioStore {
       .run(projectId, taskId);
     return Number(res.changes ?? 0) > 0;
   }
+}
+
+export interface RenderVaultItem extends RenderJob {
+  title: string;
+  note: string;
+  projectName: string;
+  collectionId: string | null;
+  collectionName: string | null;
+  collectionColor: string | null;
+  fileSizeBytes: number;
+  fileExists: boolean;
+  filename: string;
 }
 
 export interface HandoffTaskRecord {
