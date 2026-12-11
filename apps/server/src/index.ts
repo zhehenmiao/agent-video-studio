@@ -473,6 +473,71 @@ async function main() {
     };
   });
 
+  const deleteProjectAsset = (
+    projectId: string,
+    assetId: string,
+    actor: "human" | "agent" | "system" = "human",
+  ) => {
+    const project = store.getProject(projectId);
+    if (!project) {
+      const err = new Error(`Project "${projectId}" not found`) as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+    const target = project.assets[assetId];
+    if (!target) {
+      const err = new Error(`Asset "${assetId}" not found`) as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const applied = store.applyOperation(
+      projectId,
+      { type: "asset.delete", assetId },
+      actor,
+      "asset_delete",
+    );
+    hub.broadcastProject(applied.project, applied.entry);
+
+    let fileRemoved = false;
+    let freedBytes = 0;
+    const localPath = target.localPath;
+    if (localPath && fs.existsSync(localPath)) {
+      const resolvedFile = path.resolve(localPath);
+      const resolvedAssetsRoot = path.resolve(config.assetsDir);
+      const isInsideAssetsDir =
+        resolvedFile.startsWith(resolvedAssetsRoot + path.sep) ||
+        resolvedFile === resolvedAssetsRoot;
+      if (isInsideAssetsDir) {
+        // Only remove physical file if no other project (e.g. cloned project) still references it
+        const stillReferenced = store.listProjects().some((summary) => {
+          if (summary.id === projectId) return false;
+          const other = store.getProject(summary.id);
+          if (!other) return false;
+          return Object.values(other.assets).some(
+            (a) => a.localPath && path.resolve(a.localPath) === resolvedFile,
+          );
+        });
+        if (!stillReferenced) {
+          try {
+            freedBytes = fs.statSync(resolvedFile).size;
+            fs.rmSync(resolvedFile, { force: true });
+            fileRemoved = true;
+          } catch {}
+        }
+      }
+    }
+
+    return {
+      ok: true as const,
+      deletedAssetId: assetId,
+      deletedName: target.name,
+      fileRemoved,
+      freedBytes,
+      project: applied.project,
+    };
+  };
+
   // ── WebSocket Live Sync ─────────────────────────────────────────────────
   app.get("/ws", { websocket: true }, (socket, request) => {
     const q = request.query as Record<string, string | undefined>;
@@ -492,6 +557,7 @@ async function main() {
       renderQueue,
       settings,
       importUrlAsset,
+      deleteProjectAsset,
       exportJianyingZip,
     });
     const transport = new StreamableHTTPServerTransport({
@@ -1614,6 +1680,27 @@ async function main() {
       "Chunked asset upload completed & verified",
     );
     return reply.code(201).send({ asset, project: applied.project, verifiedBytes: assembledBytes, sha256: actualSha256 });
+  });
+
+  app.delete("/api/v1/projects/:id/assets/:assetId", async (request, reply) => {
+    const { id, assetId } = request.params as { id: string; assetId: string };
+    const actor = ActorSchema.catch("human").parse(request.headers["x-studio-actor"]);
+    try {
+      const result = deleteProjectAsset(id, assetId, actor);
+      app.log.info(
+        {
+          projectId: id,
+          assetId,
+          fileRemoved: result.fileRemoved,
+          freedBytes: result.freedBytes,
+        },
+        "Deleted project asset",
+      );
+      return result;
+    } catch (err) {
+      const code = (err as { statusCode?: number })?.statusCode || 400;
+      return reply.code(code).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post("/api/v1/projects/:id/assets/import-url", async (request, reply) => {

@@ -597,6 +597,9 @@ function applySingle(
 
     case "asset.delete": {
       delete draft.assets[op.assetId];
+      if (Array.isArray(draft.audioTracks)) {
+        draft.audioTracks = draft.audioTracks.filter((t) => t.assetId !== op.assetId);
+      }
       return `移除素材「${op.assetId}」`;
     }
 

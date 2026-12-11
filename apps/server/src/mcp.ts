@@ -66,6 +66,18 @@ export function createStudioMcpServer(deps: {
   renderQueue: RenderQueue;
   settings: SettingsManager;
   importUrlAsset: (projectId: string, url: string, name?: string) => Promise<unknown>;
+  deleteProjectAsset: (
+    projectId: string,
+    assetId: string,
+    actor?: "human" | "agent" | "system",
+  ) => {
+    ok: true;
+    deletedAssetId: string;
+    deletedName: string;
+    fileRemoved: boolean;
+    freedBytes: number;
+    project: unknown;
+  };
   exportJianyingZip: (projectId: string, draftName?: string) => {
     draftName: string;
     zipFilename: string;
@@ -74,7 +86,7 @@ export function createStudioMcpServer(deps: {
     stats: Record<string, number>;
   };
 }) {
-  const { store, hub, renderQueue, settings, importUrlAsset, exportJianyingZip } = deps;
+  const { store, hub, renderQueue, settings, importUrlAsset, deleteProjectAsset, exportJianyingZip } = deps;
 
   const server = new McpServer(
     {
@@ -478,6 +490,29 @@ export function createStudioMcpServer(deps: {
       try {
         const asset = await importUrlAsset(projectId, url, name);
         return ok({ asset });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "asset_delete",
+    "Delete an uploaded media asset from a project (also removes any audio tracks referencing it and frees server disk space if no other project references the file).",
+    {
+      projectId: z.string().min(1),
+      assetId: z.string().min(1),
+    },
+    async ({ projectId, assetId }) => {
+      try {
+        const res = deleteProjectAsset(projectId, assetId, "agent");
+        return ok({
+          ok: true,
+          deletedAssetId: res.deletedAssetId,
+          deletedName: res.deletedName,
+          fileRemoved: res.fileRemoved,
+          freedBytes: res.freedBytes,
+        });
       } catch (err) {
         return fail(err);
       }

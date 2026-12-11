@@ -121,6 +121,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const [extractingAssetId, setExtractingAssetId] = useState<string | null>(null);
   const [trimmingSilenceId, setTrimmingSilenceId] = useState<string | null>(null);
   const [analyzingRefId, setAnalyzingRefId] = useState<string | null>(null);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
   const [refResult, setRefResult] = useState<{ assetId: string; data: ReferenceAnalysisResult } | null>(
     null,
   );
@@ -360,6 +361,33 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
       onProjectUpdated(res.project);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "删除音轨失败", "error");
+    }
+  };
+
+  const handleDeleteAsset = async (asset: MediaAsset) => {
+    const sizeText = asset.sizeBytes ? `（${formatBytes(asset.sizeBytes)}）` : "";
+    if (
+      !window.confirm(
+        `确定删除云端素材「${asset.name}」${sizeText}吗？\n将从当前工程移除并清理关联音轨，且若未被其他工程引用会同步删除服务器硬盘文件。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingAssetId(asset.id);
+    try {
+      const res = await studioApi.deleteAsset(project.id, asset.id);
+      if (refResult?.assetId === asset.id) setRefResult(null);
+      onProjectUpdated(res.project);
+      onToast(
+        res.fileRemoved && res.freedBytes > 0
+          ? `已删除素材「${asset.name}」，释放服务器空间 ${formatBytes(res.freedBytes)}`
+          : `已从工程移除素材「${asset.name}」`,
+        "info",
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "删除素材失败", "error");
+    } finally {
+      setDeletingAssetId(null);
     }
   };
 
@@ -792,13 +820,26 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-[0.8125rem] text-[var(--ba-text)] truncate">
+                          <div className="font-semibold text-[0.8125rem] text-[var(--ba-text)] truncate" title={asset.name}>
                             {asset.name}
                           </div>
                           <div className="text-xs text-[var(--ba-muted)] font-mono truncate">
                             asset://{asset.id}
+                            {asset.sizeBytes ? ` · ${formatBytes(asset.sizeBytes)}` : ""}
                           </div>
                         </div>
+                        <button
+                          disabled={deletingAssetId === asset.id}
+                          onClick={() => void handleDeleteAsset(asset)}
+                          title="删除云端素材并释放服务器硬盘空间"
+                          className="p-1.5 rounded-lg text-[var(--ba-muted)] hover:text-[var(--ba-pink-text)] hover:bg-[var(--ba-pink-bg)] transition cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          {deletingAssetId === asset.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">

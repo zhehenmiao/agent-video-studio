@@ -457,6 +457,22 @@ export const studioApi = {
       },
     ),
 
+  deleteAsset: (projectId: string, assetId: string) =>
+    apiFetch<{
+      ok: boolean;
+      deletedAssetId: string;
+      deletedName: string;
+      fileRemoved: boolean;
+      freedBytes: number;
+      project: TimelineProject;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+      {
+        method: "DELETE",
+        headers: { "X-Studio-Actor": "human" },
+      },
+    ),
+
   startRender: (
     projectId: string,
     body: {
