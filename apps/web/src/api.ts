@@ -732,8 +732,11 @@ export const studioApi = {
       frame?: number;
       count?: number;
       codec?: "h264" | "h265" | "vp9-alpha";
+      rateControl?: "crf" | "vbr";
       crf?: number;
       tenBit?: boolean;
+      bitrateMbps?: number;
+      maxrateMbps?: number;
       draftName?: string;
     },
   ) =>

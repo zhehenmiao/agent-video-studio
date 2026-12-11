@@ -1262,19 +1262,29 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "render_mp4",
-    "Queue a full video export (H.264 MP4, H.265/HEVC 4K MP4, or VP9 Alpha transparent WebM) in the render queue. Returns immediately to avoid Cloudflare 100s timeout.",
+    "Queue a full video export (H.264 MP4, H.265/HEVC 4K MP4, or VP9 Alpha transparent WebM) in the render queue. Supports rateControl='crf' (default) or rateControl='vbr' with bitrateKbps (e.g. 22000), videoBitrate (e.g. '22M'/'25000k'), or bitrateMbps (e.g. 25), auto-configuring maxrate=1.25x, bufsize=2x, yuv420p, full BT.709 color tags, and +faststart. Returns immediately to avoid Cloudflare 100s timeout.",
     {
       projectId: z.string().min(1),
       codec: z.enum(["h264", "h265", "vp9-alpha"]).optional(),
+      rateControl: z.enum(["crf", "vbr"]).optional(),
       crf: z.number().int().min(10).max(35).optional(),
       tenBit: z.boolean().optional(),
+      bitrateKbps: z.number().min(2000).max(120000).optional(),
+      videoBitrate: z.union([z.string(), z.number()]).optional(),
+      bitrateMbps: z.number().min(2).max(120).optional(),
+      maxrateMbps: z.number().min(2).max(180).optional(),
     },
-    async ({ projectId, codec, crf, tenBit }) => {
+    async ({ projectId, codec, rateControl, crf, tenBit, bitrateKbps, videoBitrate, bitrateMbps, maxrateMbps }) => {
       try {
         const job = renderQueue.enqueue(projectId, "mp4", {
           ...(codec ? { codec } : {}),
+          ...(rateControl ? { rateControl } : {}),
           ...(crf !== undefined ? { crf } : {}),
           ...(tenBit !== undefined ? { tenBit } : {}),
+          ...(bitrateKbps !== undefined ? { bitrateKbps } : {}),
+          ...(videoBitrate !== undefined ? { videoBitrate } : {}),
+          ...(bitrateMbps !== undefined ? { bitrateMbps } : {}),
+          ...(maxrateMbps !== undefined ? { maxrateMbps } : {}),
         });
         return ok({ job });
       } catch (err) {

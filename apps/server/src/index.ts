@@ -2673,6 +2673,11 @@ async function main() {
       codec?: "h264" | "h265" | "vp9-alpha";
       crf?: number;
       tenBit?: boolean;
+      rateControl?: "crf" | "vbr";
+      bitrateMbps?: number;
+      bitrateKbps?: number;
+      videoBitrate?: string | number;
+      maxrateMbps?: number;
       draftName?: string;
       draftsDir?: string;
     };
@@ -2684,6 +2689,11 @@ async function main() {
       ...(body.codec !== undefined ? { codec: body.codec } : {}),
       ...(body.crf !== undefined ? { crf: body.crf } : {}),
       ...(body.tenBit !== undefined ? { tenBit: Boolean(body.tenBit) } : {}),
+      ...(body.rateControl === "vbr" || body.rateControl === "crf" ? { rateControl: body.rateControl } : {}),
+      ...(typeof body.bitrateMbps === "number" && body.bitrateMbps > 0 ? { bitrateMbps: body.bitrateMbps } : {}),
+      ...(typeof body.bitrateKbps === "number" && body.bitrateKbps > 0 ? { bitrateKbps: body.bitrateKbps } : {}),
+      ...(body.videoBitrate !== undefined && body.videoBitrate !== "" ? { videoBitrate: body.videoBitrate } : {}),
+      ...(typeof body.maxrateMbps === "number" && body.maxrateMbps > 0 ? { maxrateMbps: body.maxrateMbps } : {}),
       ...(body.draftName !== undefined ? { draftName: body.draftName } : {}),
       ...(body.draftsDir !== undefined ? { draftsDir: body.draftsDir } : {}),
     });

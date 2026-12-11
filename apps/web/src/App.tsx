@@ -491,7 +491,14 @@ const DirectorConsoleApp: React.FC = () => {
 
   const handleStartRender = async (
     kind: "mp4" | "still" | "contact-sheet",
-    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number; tenBit?: boolean },
+    opts?: {
+      codec?: "h264" | "h265" | "vp9-alpha";
+      rateControl?: "crf" | "vbr";
+      crf?: number;
+      tenBit?: boolean;
+      bitrateMbps?: number;
+      maxrateMbps?: number;
+    },
   ) => {
     if (!project) return;
     try {
@@ -500,8 +507,11 @@ const DirectorConsoleApp: React.FC = () => {
         ...(kind === "still" ? { frame: currentFrame } : {}),
         ...(kind === "contact-sheet" ? { count: 8 } : {}),
         ...(kind === "mp4" && opts?.codec ? { codec: opts.codec } : {}),
+        ...(kind === "mp4" && opts?.rateControl ? { rateControl: opts.rateControl } : {}),
         ...(kind === "mp4" && opts?.crf !== undefined ? { crf: opts.crf } : {}),
         ...(kind === "mp4" && opts?.codec === "h265" && opts?.tenBit ? { tenBit: true } : {}),
+        ...(kind === "mp4" && opts?.bitrateMbps !== undefined ? { bitrateMbps: opts.bitrateMbps } : {}),
+        ...(kind === "mp4" && opts?.maxrateMbps !== undefined ? { maxrateMbps: opts.maxrateMbps } : {}),
       });
       setRenderJobs((prev) => [res.job, ...prev]);
       flashToast(`已加入渲染队列（${res.job.id}）`, "info");
@@ -1003,12 +1013,24 @@ const DirectorConsoleApp: React.FC = () => {
           jobs={renderJobs}
           currentFrame={currentFrame}
           serverInfo={serverInfo}
-          resolutionLabel={`${project.meta.width}×${project.meta.height}`}
+          resolutionLabel={`${project.meta.width}×${project.meta.height} · ${project.meta.fps}fps`}
           currentWidth={project.meta.width}
           currentHeight={project.meta.height}
-          onChangeResolution={async (width, height) => {
+          currentFps={project.meta.fps}
+          onChangeResolution={async (width, height, fps) => {
+            const nextMeta: { width: number; height: number; fps?: number; durationInFrames?: number } = {
+              width,
+              height,
+            };
+            if (fps && fps !== project.meta.fps) {
+              nextMeta.fps = fps;
+              nextMeta.durationInFrames = Math.max(
+                1,
+                Math.round(project.meta.durationInFrames * (fps / Math.max(1, project.meta.fps))),
+              );
+            }
             await handleApplyOp(
-              { type: "project.updateMeta", meta: { width, height } },
+              { type: "project.updateMeta", meta: nextMeta },
               "ui_export_resolution",
             );
           }}

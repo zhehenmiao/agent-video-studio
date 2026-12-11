@@ -1062,6 +1062,9 @@ export async function renderHyperframesJob(params: {
   codec?: "h264" | "h265" | "vp9-alpha";
   crf?: number;
   tenBit?: boolean;
+  rateControl?: "crf" | "vbr";
+  bitrateMbps?: number;
+  maxrateMbps?: number;
   resolveAssetLocalPath: (assetId: string) => string | null;
   onProgress?: (pct: number) => void;
   onWebglDetected?: (info: { webglMode: "hardware-gpu" | "software-gl"; webglRenderer: string }) => void;
@@ -1175,6 +1178,34 @@ export async function renderHyperframesJob(params: {
     const isAlpha = videoCodec === "vp9-alpha";
     const isTenBit = videoCodec === "h265" && Boolean(params.tenBit);
     const crf = params.crf ?? (videoCodec === "h265" ? 20 : isAlpha ? 24 : 18);
+    const rateControl = params.rateControl;
+    const rawBitrateMbps =
+      typeof params.bitrateMbps === "number" && Number.isFinite(params.bitrateMbps) && params.bitrateMbps > 0
+        ? params.bitrateMbps
+        : rateControl === "vbr"
+          ? 25
+          : undefined;
+    const rawMaxrateMbps =
+      typeof params.maxrateMbps === "number" && Number.isFinite(params.maxrateMbps) && params.maxrateMbps > 0
+        ? params.maxrateMbps
+        : undefined;
+    const useVbr = rateControl === "vbr" || (rateControl !== "crf" && rawBitrateMbps !== undefined);
+    const rateControlArgs: string[] = (() => {
+      const gop = Math.max(24, Math.min(300, Math.round(fps * 2)));
+      if (useVbr && rawBitrateMbps !== undefined) {
+        const targetKbps = Math.round(Math.max(2, Math.min(120, rawBitrateMbps)) * 1000);
+        const maxKbps =
+          rawMaxrateMbps !== undefined
+            ? Math.max(targetKbps, Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000))
+            : Math.round(targetKbps * 1.25);
+        return ["-b:v", `${targetKbps}k`, "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+      }
+      if (rawMaxrateMbps !== undefined) {
+        const maxKbps = Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000);
+        return ["-crf", String(crf), "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+      }
+      return ["-crf", String(crf)];
+    })();
 
     const mixedWav = path.join(tempDir, "mixed_audio.wav");
     const audioRes = await mixProjectAudioWithFfmpeg({
@@ -1230,12 +1261,13 @@ export async function renderHyperframesJob(params: {
         "bt709",
         "-color_trc",
         "bt709",
-        "-crf",
-        String(crf),
+        ...rateControlArgs,
         "-tag:v",
         "hvc1",
         "-preset",
         "medium",
+        "-movflags",
+        "+faststart",
       );
     } else {
       ffArgs.push(
@@ -1253,8 +1285,7 @@ export async function renderHyperframesJob(params: {
         "bt709",
         "-color_trc",
         "bt709",
-        "-crf",
-        String(crf),
+        ...rateControlArgs,
         "-preset",
         "medium",
         "-movflags",

@@ -101,6 +101,29 @@ export class RenderQueue {
         const ext = videoCodec === "vp9-alpha" ? "webm" : "mp4";
         const crf = typeof job.params.crf === "number" ? job.params.crf : undefined;
         const tenBit = videoCodec === "h265" && Boolean(job.params.tenBit);
+        const rateControl =
+          job.params.rateControl === "vbr" || job.params.rateControl === "crf"
+            ? job.params.rateControl
+            : undefined;
+        const parseBitrateMbps = (val: unknown): number | undefined => {
+          if (typeof val === "number" && Number.isFinite(val) && val > 0) return val >= 500 ? val / 1000 : val;
+          if (typeof val === "string") {
+            const m = val.trim().match(/^(\d+(?:\.\d+)?)\s*([mMkK])?$/);
+            if (m) {
+              const num = Number(m[1]);
+              const unit = (m[2] || "").toLowerCase();
+              if (num > 0) return unit === "k" ? num / 1000 : unit === "m" ? num : num >= 500 ? num / 1000 : num;
+            }
+          }
+          return undefined;
+        };
+        const bitrateMbps =
+          parseBitrateMbps(job.params.bitrateMbps) ??
+          (typeof job.params.bitrateKbps === "number" && job.params.bitrateKbps > 0
+            ? job.params.bitrateKbps / 1000
+            : undefined) ??
+          parseBitrateMbps(job.params.videoBitrate);
+        const maxrateMbps = parseBitrateMbps(job.params.maxrateMbps);
         const filename = `${project.id}-${project.meta.width}x${project.meta.height}-${videoCodec}-${job.id}.${ext}`;
         const outputPath = path.join(config.rendersDir, filename);
 
@@ -128,6 +151,9 @@ export class RenderQueue {
           codec: videoCodec,
           crf,
           tenBit,
+          rateControl,
+          bitrateMbps,
+          maxrateMbps,
           resolveAssetLocalPath,
           onProgress: (pct) => this.updateJob(job.id, { progress: Math.min(99, pct) }),
           onWebglDetected: handleWebglDetected,

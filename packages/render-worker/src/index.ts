@@ -567,6 +567,41 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       const isTenBit = videoCodec === "h265" && Boolean(job.params.tenBit);
       const ext = isAlpha ? "webm" : "mp4";
       const crf = typeof job.params.crf === "number" ? job.params.crf : videoCodec === "h265" ? 20 : isAlpha ? 24 : 18;
+      const parseBitrateMbps = (val: unknown): number | undefined => {
+        if (typeof val === "number" && Number.isFinite(val) && val > 0) return val >= 500 ? val / 1000 : val;
+        if (typeof val === "string") {
+          const m = val.trim().match(/^(\d+(?:\.\d+)?)\s*([mMkK])?$/);
+          if (m) {
+            const num = Number(m[1]);
+            const unit = (m[2] || "").toLowerCase();
+            if (num > 0) return unit === "k" ? num / 1000 : unit === "m" ? num : num >= 500 ? num / 1000 : num;
+          }
+        }
+        return undefined;
+      };
+      const rateControl = job.params.rateControl === "vbr" || job.params.rateControl === "crf" ? job.params.rateControl : undefined;
+      const rawBitrateMbps =
+        parseBitrateMbps(job.params.bitrateMbps) ??
+        (typeof job.params.bitrateKbps === "number" && job.params.bitrateKbps > 0 ? job.params.bitrateKbps / 1000 : undefined) ??
+        parseBitrateMbps(job.params.videoBitrate) ??
+        (rateControl === "vbr" ? 25 : undefined);
+      const rawMaxrateMbps = parseBitrateMbps(job.params.maxrateMbps);
+      const useVbr = rateControl === "vbr" || (rateControl !== "crf" && rawBitrateMbps !== undefined);
+      const rateControlArgs: string[] = (() => {
+        const gop = Math.max(24, Math.min(300, Math.round(fps * 2)));
+        if (useVbr && rawBitrateMbps !== undefined) {
+          const targetKbps = Math.round(Math.max(2, Math.min(120, rawBitrateMbps)) * 1000);
+          const maxKbps = rawMaxrateMbps !== undefined
+            ? Math.max(targetKbps, Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000))
+            : Math.round(targetKbps * 1.25);
+          return ["-b:v", `${targetKbps}k`, "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+        }
+        if (rawMaxrateMbps !== undefined) {
+          const maxKbps = Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000);
+          return ["-crf", String(crf), "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+        }
+        return ["-crf", String(crf)];
+      })();
       const filename = `${project.id}-${width}x${height}-${videoCodec}-${job.id}.${ext}`;
       const localPath = path.join(projDir, filename);
 
@@ -607,12 +642,13 @@ async function processJob(job: RenderJob, project: TimelineProject) {
           "bt709",
           "-color_trc",
           "bt709",
-          "-crf",
-          String(crf),
+          ...rateControlArgs,
           "-tag:v",
           "hvc1",
           "-preset",
           "medium",
+          "-movflags",
+          "+faststart",
         );
       } else {
         ffArgs.push(
@@ -630,8 +666,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
           "bt709",
           "-color_trc",
           "bt709",
-          "-crf",
-          String(crf),
+          ...rateControlArgs,
           "-preset",
           "medium",
           "-movflags",

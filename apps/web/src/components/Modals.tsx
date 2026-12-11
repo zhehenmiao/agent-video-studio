@@ -162,10 +162,18 @@ export const ExportAndQaModal: React.FC<{
   resolutionLabel: string;
   currentWidth: number;
   currentHeight: number;
-  onChangeResolution: (width: number, height: number) => Promise<void>;
+  currentFps: number;
+  onChangeResolution: (width: number, height: number, fps?: number) => Promise<void>;
   onStartRender: (
     kind: "mp4" | "still" | "contact-sheet",
-    opts?: { codec?: "h264" | "h265" | "vp9-alpha"; crf?: number; tenBit?: boolean },
+    opts?: {
+      codec?: "h264" | "h265" | "vp9-alpha";
+      rateControl?: "crf" | "vbr";
+      crf?: number;
+      tenBit?: boolean;
+      bitrateMbps?: number;
+      maxrateMbps?: number;
+    },
   ) => void;
   onExportJianying: (mode: "zip" | "local-worker") => Promise<void>;
   onDeleteJob?: (jobId: string) => Promise<void>;
@@ -178,6 +186,7 @@ export const ExportAndQaModal: React.FC<{
   resolutionLabel,
   currentWidth,
   currentHeight,
+  currentFps,
   onChangeResolution,
   onStartRender,
   onExportJianying,
@@ -186,10 +195,88 @@ export const ExportAndQaModal: React.FC<{
   onClose,
 }) => {
   const [codec, setCodec] = useState<"h264" | "h265" | "vp9-alpha">("h264");
+  const [rateMode, setRateMode] = useState<"crf" | "vbr">("crf");
   const [crf, setCrf] = useState<number>(18);
+  const [bitrateMbps, setBitrateMbps] = useState<number>(25);
+  const [maxrateMbps, setMaxrateMbps] = useState<number>(30);
   const [tenBit, setTenBit] = useState<boolean>(false);
+  const [activePlatformId, setActivePlatformId] = useState<string | null>(null);
   const [jyBusy, setJyBusy] = useState<null | "zip" | "local-worker">(null);
   const [resBusy, setResBusy] = useState(false);
+
+  const isPortrait = currentHeight > currentWidth;
+  const platformPresets = [
+    {
+      id: "douyin-2k",
+      name: "抖音 2K 60fps（防二压）",
+      desc: isPortrait
+        ? "1440×2560 · 60fps · H.264 · 25M VBR (≤30M)"
+        : "2560×1440 · 60fps · H.264 · 25M VBR (≤30M)",
+      w: isPortrait ? 1440 : 2560,
+      h: isPortrait ? 2560 : 1440,
+      fps: 60,
+      codec: "h264" as const,
+      rateMode: "vbr" as const,
+      bitrateMbps: 25,
+      maxrateMbps: 30,
+    },
+    {
+      id: "bilibili-4k",
+      name: "B站 4K 60fps（高码率）",
+      desc: "3840×2160 · 60fps · H.265 · 25M VBR (≤35M)",
+      w: 3840,
+      h: 2160,
+      fps: 60,
+      codec: "h265" as const,
+      rateMode: "vbr" as const,
+      bitrateMbps: 25,
+      maxrateMbps: 35,
+    },
+    {
+      id: "xhs-2k",
+      name: "小红书 2K 竖屏（防糊）",
+      desc: "1440×1920 (3:4) · 60fps · H.264 · 15M VBR (≤20M)",
+      w: 1440,
+      h: 1920,
+      fps: 60,
+      codec: "h264" as const,
+      rateMode: "vbr" as const,
+      bitrateMbps: 15,
+      maxrateMbps: 20,
+    },
+    {
+      id: "master-crf16",
+      name: "通用母带（CRF 16）",
+      desc: "保持当前画幅 · H.264 · CRF 16 恒定画质",
+      w: currentWidth,
+      h: currentHeight,
+      fps: currentFps,
+      codec: "h264" as const,
+      rateMode: "crf" as const,
+      crf: 16,
+    },
+  ];
+
+  const applyPlatformPreset = async (preset: (typeof platformPresets)[number]) => {
+    setActivePlatformId(preset.id);
+    setCodec(preset.codec);
+    setTenBit(false);
+    setRateMode(preset.rateMode);
+    if (preset.rateMode === "vbr") {
+      setBitrateMbps(preset.bitrateMbps ?? 25);
+      setMaxrateMbps(preset.maxrateMbps ?? 30);
+    } else {
+      setCrf(preset.crf ?? 16);
+    }
+    if (preset.w !== currentWidth || preset.h !== currentHeight || preset.fps !== currentFps) {
+      setResBusy(true);
+      try {
+        await onChangeResolution(preset.w, preset.h, preset.fps);
+      } finally {
+        setResBusy(false);
+      }
+    }
+  };
 
   const exportResPresets = [
     { label: "1080p", sub: "1920×1080", w: 1920, h: 1080 },
@@ -269,6 +356,37 @@ export const ExportAndQaModal: React.FC<{
             </div>
           )}
 
+          {/* One-Click Platform Anti-Recompression Presets */}
+          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2.5 ba-shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold text-[0.8125rem]">
+                一键平台防二压预设（自动匹配分辨率 · 帧率 · BT.709 · 目标码率）
+              </div>
+              {resBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-blue-text)]" />}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {platformPresets.map((preset) => {
+                const active = activePlatformId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={resBusy}
+                    onClick={() => void applyPlatformPreset(preset)}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      active
+                        ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                        : "border-[var(--ba-border)] bg-[var(--ba-panel-2)] hover:border-[var(--ba-primary)] text-[var(--ba-text)]"
+                    }`}
+                  >
+                    <div className="text-[0.8125rem] font-bold">{preset.name}</div>
+                    <div className="text-xs font-mono text-[var(--ba-muted)] mt-0.5">{preset.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Resolution Selector */}
           <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-2.5 ba-shadow-sm">
             <div className="flex items-center justify-between">
@@ -307,57 +425,169 @@ export const ExportAndQaModal: React.FC<{
             </div>
           </div>
 
-          {/* Codec & Quality selector */}
-          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] flex flex-wrap items-center justify-between gap-3 ba-shadow-sm">
-            <div className="space-y-0.5">
-              <div className="font-bold text-[0.8125rem]">视频编码格式与画质（CRF）</div>
-              <div className="text-xs text-[var(--ba-muted)]">
-                4K 推荐 H.265 省一半体积；需叠加到剪映/PR 选 VP9 透明通道
+          {/* Codec & Bitrate / CRF selector */}
+          <div className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] space-y-3 ba-shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="font-bold text-[0.8125rem]">视频编码格式与码率控制</div>
+                <div className="text-xs text-[var(--ba-muted)]">
+                  抖音 2K 60fps 推荐 20~30 Mbps VBR；B站 4K 推荐 H.265 20~30 Mbps；透明叠层选 VP9
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={codec}
+                  onChange={(e) => {
+                    const next = e.target.value as "h264" | "h265" | "vp9-alpha";
+                    setActivePlatformId(null);
+                    setCodec(next);
+                    if (next !== "h265") setTenBit(false);
+                    if (next === "vp9-alpha") setRateMode("crf");
+                    setCrf(next === "h265" ? 20 : next === "vp9-alpha" ? 24 : 18);
+                  }}
+                  className="rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-semibold text-[var(--ba-text)]"
+                >
+                  <option value="h264">H.264 通用 MP4（兼容性最强）</option>
+                  <option value="h265">H.265 / HEVC 4K MP4（体积减半）</option>
+                  <option value="vp9-alpha">VP9 透明通道 WebM（Alpha 叠层）</option>
+                </select>
+                {codec === "h265" && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ba-text)] cursor-pointer select-none px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)]">
+                    <input
+                      type="checkbox"
+                      checked={tenBit}
+                      onChange={(e) => setTenBit(e.target.checked)}
+                      className="accent-[var(--ba-primary)]"
+                    />
+                    10-bit (Main 10)
+                  </label>
+                )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <select
-                value={codec}
-                onChange={(e) => {
-                  const next = e.target.value as "h264" | "h265" | "vp9-alpha";
-                  setCodec(next);
-                  if (next !== "h265") setTenBit(false);
-                  setCrf(next === "h265" ? 20 : next === "vp9-alpha" ? 24 : 18);
-                }}
-                className="rounded-lg px-2.5 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-semibold text-[var(--ba-text)]"
-              >
-                <option value="h264">H.264 通用 MP4（兼容性最强）</option>
-                <option value="h265">H.265 / HEVC 4K MP4（体积减半）</option>
-                <option value="vp9-alpha">VP9 透明通道 WebM（Alpha 叠层）</option>
-              </select>
-              <select
-                value={crf}
-                onChange={(e) => setCrf(Number(e.target.value))}
-                className="rounded-lg px-2 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-mono text-[var(--ba-text)]"
-              >
-                <option value={15}>CRF 15 极高</option>
-                <option value={16}>CRF 16 高质</option>
-                <option value={18}>CRF 18 母带</option>
-                <option value={20}>CRF 20 均衡</option>
-                <option value={24}>CRF 24 轻量</option>
-              </select>
-              {codec === "h265" && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ba-text)] cursor-pointer select-none px-2 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel-2)]">
-                  <input
-                    type="checkbox"
-                    checked={tenBit}
-                    onChange={(e) => setTenBit(e.target.checked)}
-                    className="accent-[var(--ba-primary)]"
-                  />
-                  10-bit (Main 10)
-                </label>
-              )}
-            </div>
+
+            {codec !== "vp9-alpha" && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[var(--ba-border)]/70">
+                <div className="inline-flex rounded-xl border border-[var(--ba-border)] bg-[var(--ba-panel-2)] p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePlatformId(null);
+                      setRateMode("crf");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                      rateMode === "crf"
+                        ? "bg-[var(--ba-primary)] text-white"
+                        : "text-[var(--ba-muted)] hover:text-[var(--ba-text)]"
+                    }`}
+                  >
+                    CRF 恒定画质
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePlatformId(null);
+                      setRateMode("vbr");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                      rateMode === "vbr"
+                        ? "bg-[var(--ba-primary)] text-white"
+                        : "text-[var(--ba-muted)] hover:text-[var(--ba-text)]"
+                    }`}
+                  >
+                    目标码率 VBR（防平台二压）
+                  </button>
+                </div>
+
+                {rateMode === "crf" ? (
+                  <select
+                    value={crf}
+                    onChange={(e) => {
+                      setActivePlatformId(null);
+                      setCrf(Number(e.target.value));
+                    }}
+                    className="rounded-lg px-2 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[0.8125rem] font-mono text-[var(--ba-text)]"
+                  >
+                    <option value={12}>CRF 12 视觉无损</option>
+                    <option value={15}>CRF 15 极高</option>
+                    <option value={16}>CRF 16 高质</option>
+                    <option value={18}>CRF 18 母带</option>
+                    <option value={20}>CRF 20 均衡</option>
+                    <option value={24}>CRF 24 轻量</option>
+                  </select>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <div className="inline-flex items-center gap-1">
+                      {[12, 15, 20, 22, 25, 30, 40].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => {
+                            setActivePlatformId(null);
+                            setBitrateMbps(v);
+                            setMaxrateMbps(Math.round(v * 1.25));
+                          }}
+                          className={`px-2 py-1 rounded-lg border font-mono font-bold cursor-pointer ${
+                            bitrateMbps === v
+                              ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                              : "border-[var(--ba-border)] bg-[var(--ba-panel-2)] text-[var(--ba-muted)] hover:text-[var(--ba-text)]"
+                          }`}
+                        >
+                          {v}M
+                        </button>
+                      ))}
+                    </div>
+                    <label className="inline-flex items-center gap-1 text-[var(--ba-muted)]">
+                      目标
+                      <input
+                        type="number"
+                        min={2}
+                        max={120}
+                        step={1}
+                        value={bitrateMbps}
+                        onChange={(e) => {
+                          const v = Math.max(2, Math.min(120, Number(e.target.value) || 20));
+                          setActivePlatformId(null);
+                          setBitrateMbps(v);
+                          if (maxrateMbps < v) setMaxrateMbps(Math.round(v * 1.25));
+                        }}
+                        className="w-16 rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-elevated)] font-mono text-[var(--ba-text)]"
+                      />
+                      Mbps
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[var(--ba-muted)]">
+                      上限
+                      <input
+                        type="number"
+                        min={2}
+                        max={180}
+                        step={1}
+                        value={maxrateMbps}
+                        onChange={(e) => {
+                          const v = Math.max(bitrateMbps, Math.min(180, Number(e.target.value) || bitrateMbps));
+                          setActivePlatformId(null);
+                          setMaxrateMbps(v);
+                        }}
+                        className="w-16 rounded-lg px-2 py-1 border border-[var(--ba-border)] bg-[var(--ba-elevated)] font-mono text-[var(--ba-text)]"
+                      />
+                      Mbps
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-3">
             <button
-              onClick={() => onStartRender("mp4", { codec, crf, ...(codec === "h265" && tenBit ? { tenBit: true } : {}) })}
+              onClick={() =>
+                onStartRender("mp4", {
+                  codec,
+                  ...(codec === "h265" && tenBit ? { tenBit: true } : {}),
+                  ...(codec !== "vp9-alpha" && rateMode === "vbr"
+                    ? { rateControl: "vbr", bitrateMbps, maxrateMbps }
+                    : { rateControl: "crf", crf }),
+                })
+              }
               className="p-3.5 rounded-2xl border border-[var(--ba-primary)] bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-left space-y-1.5 transition cursor-pointer shadow-sm"
             >
               <Film className="w-5 h-5 text-white" />
@@ -366,7 +596,11 @@ export const ExportAndQaModal: React.FC<{
               </div>
               <div className="text-[0.8125rem] text-white/85">
                 {codec.toUpperCase()}
-                {codec === "h265" && tenBit ? " · 10-bit" : ""} · CRF {crf} 异步渲染
+                {codec === "h265" && tenBit ? " · 10-bit" : ""} ·{" "}
+                {codec !== "vp9-alpha" && rateMode === "vbr"
+                  ? `${bitrateMbps}M VBR (≤${maxrateMbps}M)`
+                  : `CRF ${crf}`}{" "}
+                异步渲染
               </div>
             </button>
 
