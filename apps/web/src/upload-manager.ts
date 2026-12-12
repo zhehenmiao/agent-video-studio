@@ -8,6 +8,7 @@ export type UploadItemStatus =
   | "retrying"
   | "verifying"
   | "done"
+  | "cancelled"
   | "failed";
 
 export interface UploadProgressEvent {
@@ -136,6 +137,13 @@ interface XhrResult {
   text: string;
 }
 
+export class UploadCancelledError extends Error {
+  constructor(message = "已手动取消上传") {
+    super(message);
+    this.name = "UploadCancelledError";
+  }
+}
+
 class NetworkUploadError extends Error {
   readonly retryable: boolean;
   readonly status?: number;
@@ -151,17 +159,35 @@ function xhrSendWithWatchdog(opts: {
   url: string;
   body: FormData | ArrayBuffer | Blob;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
   onBytesLoaded: (loaded: number) => void;
   onStallTick: (stalledSec: number) => void;
 }): Promise<XhrResult> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      reject(new UploadCancelledError());
+      return;
+    }
     const xhr = new XMLHttpRequest();
     let lastActivityAt = Date.now();
     let settled = false;
 
+    const onSignalAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort();
+      } catch {}
+      reject(new UploadCancelledError());
+    };
+
     const cleanup = () => {
       window.clearInterval(watchdog);
+      opts.signal?.removeEventListener("abort", onSignalAbort);
     };
+
+    opts.signal?.addEventListener("abort", onSignalAbort, { once: true });
 
     const fail = (err: NetworkUploadError) => {
       if (settled) return;
@@ -272,21 +298,35 @@ async function fetchJsonWithAuth<T>(
 function sleepWithCountdown(
   ms: number,
   onTick: (remainSec: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new UploadCancelledError());
+      return;
+    }
     const end = Date.now() + ms;
     onTick(Math.ceil(ms / 1000));
+    const onAbort = () => {
+      window.clearInterval(iv);
+      window.clearTimeout(to);
+      reject(new UploadCancelledError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     const iv = window.setInterval(() => {
       const rem = end - Date.now();
       if (rem <= 0) {
         window.clearInterval(iv);
+        window.clearTimeout(to);
+        signal?.removeEventListener("abort", onAbort);
         resolve();
       } else {
         onTick(Math.ceil(rem / 1000));
       }
     }, 500);
-    window.setTimeout(() => {
+    const to = window.setTimeout(() => {
       window.clearInterval(iv);
+      signal?.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
   });
@@ -299,6 +339,7 @@ export async function uploadFileResumable(opts: {
   projectId: string;
   collectionId?: string | null;
   file: File;
+  signal?: AbortSignal;
   onUpdate: (ev: UploadProgressEvent) => void;
 }): Promise<{
   asset: MediaAsset;
@@ -306,7 +347,11 @@ export async function uploadFileResumable(opts: {
   collection?: VideoCollection;
   sharedAssets?: Record<string, MediaAsset>;
 }> {
-  const { projectId, collectionId, file, onUpdate } = opts;
+  const { projectId, collectionId, file, signal, onUpdate } = opts;
+  const checkCancelled = () => {
+    if (signal?.aborted) throw new UploadCancelledError();
+  };
+  checkCancelled();
   const endpointBase = collectionId
     ? `/api/v1/collections/${encodeURIComponent(collectionId)}/assets`
     : `/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
@@ -356,6 +401,7 @@ export async function uploadFileResumable(opts: {
           url: endpointBase,
           body: form,
           headers: { "X-Studio-Actor": "human" },
+          signal,
           onBytesLoaded: (loaded) => {
             const clamped = Math.min(totalBytes, loaded);
             const pct = Math.min(99.5, Number(((clamped / totalBytes) * 100).toFixed(1)));
@@ -401,6 +447,18 @@ export async function uploadFileResumable(opts: {
         });
         return parsed;
       } catch (err) {
+        if (err instanceof UploadCancelledError || signal?.aborted) {
+          onUpdate({
+            status: "cancelled",
+            percent: 0,
+            uploadedBytes: 0,
+            totalBytes,
+            speedBps: 0,
+            etaSec: null,
+            detail: "已手动取消上传",
+          });
+          throw err instanceof UploadCancelledError ? err : new UploadCancelledError();
+        }
         const e = err instanceof Error ? err : new Error(String(err));
         lastErr = e;
         const retryable = err instanceof NetworkUploadError ? err.retryable : true;
@@ -418,19 +476,23 @@ export async function uploadFileResumable(opts: {
           throw e;
         }
         const delayMs = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
-        await sleepWithCountdown(delayMs, (rem) => {
-          onUpdate({
-            status: "retrying",
-            percent: 0,
-            uploadedBytes: 0,
-            totalBytes,
-            speedBps: 0,
-            etaSec: null,
-            retryAttempt: attempt,
-            maxRetries: MAX_RETRIES,
-            detail: `连接中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）: ${e.message}`,
-          });
-        });
+        await sleepWithCountdown(
+          delayMs,
+          (rem) => {
+            onUpdate({
+              status: "retrying",
+              percent: 0,
+              uploadedBytes: 0,
+              totalBytes,
+              speedBps: 0,
+              etaSec: null,
+              retryAttempt: attempt,
+              maxRetries: MAX_RETRIES,
+              detail: `连接中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）: ${e.message}`,
+            });
+          },
+          signal,
+        );
       }
     }
     throw lastErr ?? new Error("上传失败");
@@ -511,6 +573,7 @@ export async function uploadFileResumable(opts: {
   }
 
   for (let i = 0; i < totalChunks; i++) {
+    checkCancelled();
     if (uploadedSet.has(i)) continue;
     const startByte = i * chunkSize;
     const endByte = Math.min(file.size, startByte + chunkSize);
@@ -520,6 +583,7 @@ export async function uploadFileResumable(opts: {
     let lastErr: Error | null = null;
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      checkCancelled();
       try {
         const chunkUrl =
           `${endpointBase}/chunk` +
@@ -530,6 +594,7 @@ export async function uploadFileResumable(opts: {
           url: chunkUrl,
           body: slice,
           headers: { "Content-Type": "application/octet-stream" },
+          signal,
           onBytesLoaded: (loadedInChunk) => {
             const curTotal = Math.min(totalBytes, committedBytes + loadedInChunk);
             const pct = Math.min(99.0, Number(((curTotal / totalBytes) * 100).toFixed(1)));
@@ -568,6 +633,21 @@ export async function uploadFileResumable(opts: {
         chunkUploaded = true;
         break;
       } catch (err) {
+        if (err instanceof UploadCancelledError || signal?.aborted) {
+          const pct = Math.min(98, Math.round((committedBytes / totalBytes) * 100));
+          onUpdate({
+            status: "cancelled",
+            percent: pct,
+            uploadedBytes: committedBytes,
+            totalBytes,
+            speedBps: 0,
+            etaSec: null,
+            chunkIndex: i + 1,
+            totalChunks,
+            detail: `已手动取消（已传 ${uploadedSet.size}/${totalChunks} 片，可随时继续）`,
+          });
+          throw err instanceof UploadCancelledError ? err : new UploadCancelledError();
+        }
         const e = err instanceof Error ? err : new Error(String(err));
         lastErr = e;
         const retryable = err instanceof NetworkUploadError ? err.retryable : true;
@@ -589,21 +669,25 @@ export async function uploadFileResumable(opts: {
         }
         const delayMs = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
         const pct = Math.min(98, Math.round((committedBytes / totalBytes) * 100));
-        await sleepWithCountdown(delayMs, (rem) => {
-          onUpdate({
-            status: "retrying",
-            percent: pct,
-            uploadedBytes: committedBytes,
-            totalBytes,
-            speedBps: 0,
-            etaSec: null,
-            chunkIndex: i + 1,
-            totalChunks,
-            retryAttempt: attempt,
-            maxRetries: MAX_RETRIES,
-            detail: `分片 ${i + 1}/${totalChunks} 中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）`,
-          });
-        });
+        await sleepWithCountdown(
+          delayMs,
+          (rem) => {
+            onUpdate({
+              status: "retrying",
+              percent: pct,
+              uploadedBytes: committedBytes,
+              totalBytes,
+              speedBps: 0,
+              etaSec: null,
+              chunkIndex: i + 1,
+              totalChunks,
+              retryAttempt: attempt,
+              maxRetries: MAX_RETRIES,
+              detail: `分片 ${i + 1}/${totalChunks} 中断，第 ${attempt}/${MAX_RETRIES} 次重试（${rem}s 后）`,
+            });
+          },
+          signal,
+        );
       }
     }
 

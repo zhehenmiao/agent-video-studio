@@ -2769,6 +2769,10 @@ async function main() {
     if (!Number.isInteger(index) || index < 0) {
       throw new Error("Non-negative integer index required");
     }
+    const existing = store.getRenderJob(jobId);
+    if (existing?.params?.uploadCancelled && q.source !== "manual") {
+      throw Object.assign(new Error("Upload cancelled by user"), { statusCode: 409, cancelled: true });
+    }
     const dir = getRenderChunkDir(jobId);
     fs.mkdirSync(dir, { recursive: true });
     const partPath = path.join(dir, `${String(index).padStart(6, "0")}.part`);
@@ -2776,7 +2780,6 @@ async function main() {
     fs.writeFileSync(tmpPath, bodyBuf);
     fs.renameSync(tmpPath, partPath);
 
-    const existing = store.getRenderJob(jobId);
     const totalChunks = Math.max(1, Number(q.totalChunks || existing?.params?.totalChunks || 1));
     const totalBytes = Math.max(0, Number(q.totalBytes || existing?.params?.totalBytes || 0));
     const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part"));
@@ -2812,6 +2815,7 @@ async function main() {
         ...(q.filename ? { filename: q.filename } : {}),
         ...(q.source ? { uploadSource: q.source } : {}),
         ...(q.chunkSizeBytes ? { chunkSizeBytes: Number(q.chunkSizeBytes) } : {}),
+        uploadCancelled: false,
         uploadError: null,
       },
     });
@@ -3048,7 +3052,12 @@ async function main() {
     try {
       return handleRenderChunkWrite(jobId, q, chunkBuf);
     } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      const code = Number((err as { statusCode?: number }).statusCode || 400);
+      const cancelled = Boolean((err as { cancelled?: boolean }).cancelled);
+      return reply.code(code).send({
+        error: err instanceof Error ? err.message : String(err),
+        ...(cancelled ? { cancelled: true } : {}),
+      });
     }
   });
 
@@ -3105,6 +3114,35 @@ async function main() {
     return { job: updated };
   });
 
+  app.post("/api/v1/renders/:jobId/cancel-upload", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const existing = store.getRenderJob(jobId);
+    if (!existing) return reply.code(404).send({ error: "Render job not found" });
+    const body = (request.body ?? {}) as { deleteIfManual?: boolean };
+
+    if (body.deleteIfManual && existing.params?.uploadSource === "manual" && !existing.outputUrl) {
+      const del = store.deleteRenderJob(jobId);
+      return { ok: true, deleted: true, id: jobId, freedBytes: del?.freedBytes ?? 0 };
+    }
+
+    const msg = "已手动取消云端上传（本机文件与已传分片已保留，可随时断点续传或手动补传）";
+    const updated = store.updateRenderJob(jobId, {
+      status: "failed",
+      error: msg,
+      params: {
+        phase: "upload_failed",
+        renderProgress: 100,
+        uploadCancelled: true,
+        uploadError: "已手动取消上传",
+        uploadSpeedBps: 0,
+        uploadEtaSec: 0,
+        retryUploadRequested: false,
+      },
+    });
+    if (updated) hub.broadcastRenderJob(updated);
+    return { ok: true, deleted: false, job: updated };
+  });
+
   app.post("/api/v1/renders/:jobId/retry-upload", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
     const existing = store.getRenderJob(jobId);
@@ -3115,6 +3153,7 @@ async function main() {
       params: {
         phase: "uploading",
         renderProgress: 100,
+        uploadCancelled: false,
         uploadError: null,
         retryUploadRequested: true,
       },

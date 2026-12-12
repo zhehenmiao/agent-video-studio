@@ -212,10 +212,12 @@ export const ExportAndQaModal: React.FC<{
   const [jyBusy, setJyBusy] = useState<null | "zip" | "local-worker">(null);
   const [resBusy, setResBusy] = useState(false);
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
   const [manualUploadState, setManualUploadState] = useState<RenderUploadProgress | null>(null);
   const [manualUploadErr, setManualUploadErr] = useState<string | null>(null);
   const manualFileRef = useRef<HTMLInputElement>(null);
   const manualTargetJobRef = useRef<RenderJob | null>(null);
+  const manualAbortRef = useRef<AbortController | null>(null);
 
   const formatSpeed = (bps: number) => {
     if (!bps || bps <= 0) return "计算中...";
@@ -238,17 +240,35 @@ export const ExportAndQaModal: React.FC<{
     manualTargetJobRef.current = null;
     if (!file || !target) return;
     setManualUploadErr(null);
+    const ac = new AbortController();
+    manualAbortRef.current = ac;
     try {
       await studioApi.uploadRenderFileChunked({
         file,
         projectId: target.projectId,
         jobId: target.id,
+        signal: ac.signal,
         onProgress: (p) => setManualUploadState(p),
       });
       setManualUploadState(null);
     } catch (err) {
       setManualUploadErr(err instanceof Error ? err.message : "手动补传失败");
       setManualUploadState(null);
+    } finally {
+      manualAbortRef.current = null;
+    }
+  };
+
+  const handleCancelActiveUpload = async (jobId: string, isLocalManual: boolean) => {
+    if (isLocalManual && manualAbortRef.current) {
+      manualAbortRef.current.abort();
+      return;
+    }
+    setCancellingJobId(jobId);
+    try {
+      await studioApi.cancelRenderUpload(jobId);
+    } finally {
+      setCancellingJobId(null);
     }
   };
 
@@ -886,14 +906,27 @@ export const ExportAndQaModal: React.FC<{
                                 ? `（${formatMb(uploadedBytes)} / ${formatMb(totalBytes)} · 分片 ${uploadedChunks}/${totalChunks || 1}）`
                                 : ""}
                             </span>
-                            <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
-                              {isUploading || liveManual
-                                ? `${uploadPct}% · ${formatSpeed(speedBps)}${etaSec > 0 ? ` · 剩余 ${etaSec}s` : ""}`
-                                : isUploadFailed
-                                  ? `${uploadPct}%（已暂停，可断点续传）`
-                                  : renderPct < 100
-                                    ? "等待渲染完成"
-                                    : `${uploadPct}%`}
+                            <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 flex items-center gap-2">
+                              <span>
+                                {isUploading || liveManual
+                                  ? `${uploadPct}% · ${formatSpeed(speedBps)}${etaSec > 0 ? ` · 剩余 ${etaSec}s` : ""}`
+                                  : isUploadFailed
+                                    ? `${uploadPct}%（已暂停，可断点续传）`
+                                    : renderPct < 100
+                                      ? "等待渲染完成"
+                                      : `${uploadPct}%`}
+                              </span>
+                              {(isUploading || Boolean(liveManual)) && (
+                                <button
+                                  type="button"
+                                  disabled={cancellingJobId === job.id}
+                                  onClick={() => void handleCancelActiveUpload(job.id, Boolean(liveManual))}
+                                  title="手动取消本次云端上传（保留本机文件与已传分片）"
+                                  className="px-2 py-0.5 rounded-md border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] font-sans font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {cancellingJobId === job.id ? "取消中..." : "取消上传"}
+                                </button>
+                              )}
                             </span>
                           </div>
                           <div className="h-1.5 rounded-full bg-[var(--ba-soft)] overflow-hidden">

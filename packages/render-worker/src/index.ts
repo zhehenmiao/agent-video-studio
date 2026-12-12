@@ -448,6 +448,10 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
             },
             60_000,
           );
+          if (res.status === 409) {
+            console.log(`[worker] Upload cancelled by user for ${jobId}, stopping cleanly.`);
+            throw new UploadInterruptedError("已手动取消上传");
+          }
           if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}`);
           uploaded = true;
           sessionSentBytes += len;
@@ -463,6 +467,7 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
           }
           break;
         } catch (err) {
+          if (err instanceof UploadInterruptedError) throw err;
           lastErr = err instanceof Error ? err : new Error(String(err));
           if (attempt < 5) {
             const delay = Math.min(12_000, attempt * 1500);

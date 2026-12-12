@@ -48,6 +48,7 @@ import {
 import {
   formatBytes,
   formatSpeed,
+  UploadCancelledError,
   uploadFileResumable,
   type UploadItemStatus,
 } from "../upload-manager";
@@ -149,6 +150,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingRowsRef = useRef<UploadQueueRow[]>([]);
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const cancelledIdsRef = useRef<Set<string>>(new Set());
   const queueRunningRef = useRef(false);
 
   useEffect(() => {
@@ -177,11 +180,15 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   };
 
   const runSingleQueueUpload = async (row: UploadQueueRow) => {
+    if (cancelledIdsRef.current.has(row.id)) return;
+    const ac = new AbortController();
+    uploadControllersRef.current.set(row.id, ac);
     try {
       const res = await uploadFileResumable({
         projectId: project.id,
         collectionId: row.targetCollectionId,
         file: row.file,
+        signal: ac.signal,
         onUpdate: (ev) => {
           updateQueueRow(row.id, {
             status: ev.status,
@@ -201,6 +208,16 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
         onToast(`已上传素材「${res.asset.name}」`, "info");
       }
     } catch (err) {
+      if (err instanceof UploadCancelledError || ac.signal.aborted) {
+        updateQueueRow(row.id, {
+          status: "cancelled",
+          speedBps: 0,
+          detail: "已手动取消上传（已传分片已保留，可继续）",
+          error: undefined,
+        });
+        onToast(`已取消上传「${row.name}」`, "info");
+        return;
+      }
       const msg = err instanceof Error ? err.message : "上传失败";
       updateQueueRow(row.id, {
         status: "failed",
@@ -208,6 +225,8 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
         error: msg,
       });
       onToast(`「${row.name}」上传失败：${msg}`, "error");
+    } finally {
+      uploadControllersRef.current.delete(row.id);
     }
   };
 
@@ -249,13 +268,62 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
   };
 
   const handleRetryQueueItem = async (row: UploadQueueRow) => {
+    cancelledIdsRef.current.delete(row.id);
     updateQueueRow(row.id, {
       status: "queued",
       error: undefined,
-      detail: "已加入重试队列...",
+      detail: "已加入续传队列...",
     });
     pendingRowsRef.current.push(row);
     void drainUploadQueue();
+  };
+
+  const handleCancelQueueItem = (row: UploadQueueRow) => {
+    cancelledIdsRef.current.add(row.id);
+    pendingRowsRef.current = pendingRowsRef.current.filter((r) => r.id !== row.id);
+    const ac = uploadControllersRef.current.get(row.id);
+    if (ac) {
+      ac.abort();
+    } else {
+      updateQueueRow(row.id, {
+        status: "cancelled",
+        speedBps: 0,
+        detail: "已手动取消上传",
+      });
+      onToast(`已取消上传「${row.name}」`, "info");
+    }
+  };
+
+  const handleCancelAllUploads = () => {
+    const activeRows = uploadQueue.filter(
+      (r) =>
+        r.status === "queued" ||
+        r.status === "checking" ||
+        r.status === "uploading" ||
+        r.status === "retrying" ||
+        r.status === "verifying",
+    );
+    for (const r of activeRows) {
+      cancelledIdsRef.current.add(r.id);
+    }
+    pendingRowsRef.current = [];
+    for (const ac of uploadControllersRef.current.values()) {
+      ac.abort();
+    }
+    setUploadQueue((prev) =>
+      prev.map((r) =>
+        r.status === "queued" ||
+        r.status === "checking" ||
+        r.status === "uploading" ||
+        r.status === "retrying" ||
+        r.status === "verifying"
+          ? { ...r, status: "cancelled", speedBps: 0, detail: "已手动取消上传" }
+          : r,
+      ),
+    );
+    if (activeRows.length > 0) {
+      onToast(`已取消 ${activeRows.length} 个素材上传任务`, "info");
+    }
   };
 
   const handleAddAudioToFfmpeg = async (asset: MediaAsset, kind: AudioTrackItem["kind"]) => {
@@ -638,21 +706,45 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                 <span className="font-bold text-[var(--ba-text)]">
                   上传任务队列 ({uploadQueue.filter((r) => r.status === "done").length}/{uploadQueue.length})
                 </span>
-                {uploadQueue.some((r) => r.status === "done" || r.status === "failed") && (
-                  <button
-                    onClick={() =>
-                      setUploadQueue((prev) =>
-                        prev.filter((r) => r.status !== "done"),
-                      )
-                    }
-                    className="text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
-                  >
-                    清除已完成
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {uploadQueue.some(
+                    (r) =>
+                      r.status === "queued" ||
+                      r.status === "checking" ||
+                      r.status === "uploading" ||
+                      r.status === "retrying" ||
+                      r.status === "verifying",
+                  ) && (
+                    <button
+                      onClick={handleCancelAllUploads}
+                      className="text-[var(--ba-pink-text)] hover:underline font-semibold cursor-pointer"
+                    >
+                      全部取消
+                    </button>
+                  )}
+                  {uploadQueue.some((r) => r.status === "done" || r.status === "failed" || r.status === "cancelled") && (
+                    <button
+                      onClick={() =>
+                        setUploadQueue((prev) =>
+                          prev.filter((r) => r.status !== "done" && r.status !== "cancelled"),
+                        )
+                      }
+                      className="text-[var(--ba-muted)] hover:text-[var(--ba-blue-text)] cursor-pointer"
+                    >
+                      清除已完成/已取消
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
-                {uploadQueue.map((row) => (
+                {uploadQueue.map((row) => {
+                  const isActiveRow =
+                    row.status === "queued" ||
+                    row.status === "checking" ||
+                    row.status === "uploading" ||
+                    row.status === "retrying" ||
+                    row.status === "verifying";
+                  return (
                   <div
                     key={row.id}
                     className={`p-2 rounded-xl border text-xs space-y-1.5 ${
@@ -667,7 +759,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         {row.status === "done" ? (
                           <CheckCircle2 className="w-3.5 h-3.5 text-[var(--ba-blue-text)] shrink-0" />
-                        ) : row.status === "failed" ? (
+                        ) : row.status === "failed" || row.status === "cancelled" ? (
                           <XCircle className="w-3.5 h-3.5 text-[var(--ba-pink-text)] shrink-0" />
                         ) : row.status === "retrying" ? (
                           <AlertTriangle className="w-3.5 h-3.5 text-[var(--ba-yellow-text)] shrink-0" />
@@ -689,7 +781,7 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                     <div className="h-1.5 w-full rounded-full bg-[var(--ba-bg)] overflow-hidden">
                       <div
                         className={`h-full transition-all duration-200 ${
-                          row.status === "failed"
+                          row.status === "failed" || row.status === "cancelled"
                             ? "bg-[var(--ba-pink-solid)]"
                             : row.status === "retrying"
                               ? "bg-[var(--ba-yellow-solid)]"
@@ -699,11 +791,11 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                       />
                     </div>
 
-                    {/* Status line + manual retry button */}
+                    {/* Status line + manual cancel / retry button */}
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={`truncate font-mono ${
-                          row.status === "failed"
+                          row.status === "failed" || row.status === "cancelled"
                             ? "text-[var(--ba-pink-text)] font-semibold"
                             : row.status === "retrying"
                               ? "text-[var(--ba-yellow-text)] font-semibold"
@@ -719,19 +811,30 @@ export const AssetBoxPanel: React.FC<AssetBoxPanelProps> = ({
                             {formatSpeed(row.speedBps)}
                           </span>
                         )}
-                        {row.status === "failed" && (
+                        {isActiveRow && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelQueueItem(row)}
+                            title="手动取消该素材上传"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] font-bold cursor-pointer"
+                          >
+                            取消
+                          </button>
+                        )}
+                        {(row.status === "failed" || row.status === "cancelled") && (
                           <button
                             onClick={() => void handleRetryQueueItem(row)}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold cursor-pointer"
                           >
                             <RefreshCw className="w-3 h-3" />
-                            重试
+                            {row.status === "cancelled" ? "继续" : "重试"}
                           </button>
                         )}
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

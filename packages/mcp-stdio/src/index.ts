@@ -517,6 +517,9 @@ async function uploadLocalRenderDirect(params: {
             body: buf,
             signal: AbortSignal.timeout(60_000),
           });
+          if (res.status === 409) {
+            throw new Error("UPLOAD_CANCELLED: Upload cancelled by user");
+          }
           if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}: ${await res.text()}`);
           okChunk = true;
           sessionSentBytes += len;
@@ -525,6 +528,9 @@ async function uploadLocalRenderDirect(params: {
           break;
         } catch (err) {
           lastErr = err instanceof Error ? err : new Error(String(err));
+          if (lastErr.message.startsWith("UPLOAD_CANCELLED:")) {
+            throw new Error("Upload cancelled by user");
+          }
           if (attempt < 5) {
             await new Promise((r) => setTimeout(r, Math.min(10_000, attempt * 1500)));
           }

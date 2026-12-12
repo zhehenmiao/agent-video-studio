@@ -812,6 +812,15 @@ export const studioApi = {
       method: "POST",
     }),
 
+  cancelRenderUpload: (jobId: string, opts?: { deleteIfManual?: boolean }) =>
+    apiFetch<{ ok: boolean; deleted: boolean; job?: RenderJob }>(
+      `/api/v1/renders/${encodeURIComponent(jobId)}/cancel-upload`,
+      {
+        method: "POST",
+        body: JSON.stringify(opts ?? {}),
+      },
+    ),
+
   uploadRenderFileChunked: async (opts: {
     file: File;
     projectId: string;
@@ -839,6 +848,7 @@ export const studioApi = {
     const chunkSizeBytes = totalBytes <= thresholdBytes ? Math.max(1, totalBytes) : Math.max(256, sizeKb) * 1024;
     const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSizeBytes));
 
+    const isNewManualUpload = !opts.jobId;
     let jobId = opts.jobId || "";
     let targetFilename = file.name;
 
@@ -891,8 +901,19 @@ export const studioApi = {
       etaSec: 0,
     });
 
+    const notifyCancelled = async () => {
+      if (!jobId) return;
+      await apiFetch(`/api/v1/renders/${encodeURIComponent(jobId)}/cancel-upload`, {
+        method: "POST",
+        body: JSON.stringify({ deleteIfManual: isNewManualUpload }),
+      }).catch(() => {});
+    };
+
     for (let i = 0; i < totalChunks; i++) {
-      if (signal?.aborted) throw new Error("已取消上传");
+      if (signal?.aborted) {
+        await notifyCancelled();
+        throw new Error("已手动取消上传");
+      }
       if (uploadedSet.has(i)) continue;
 
       const start = i * chunkSizeBytes;
@@ -903,7 +924,10 @@ export const studioApi = {
       let sent = false;
       let lastErr: Error | null = null;
       for (let attempt = 1; attempt <= 5; attempt++) {
-        if (signal?.aborted) throw new Error("已取消上传");
+        if (signal?.aborted) {
+          await notifyCancelled();
+          throw new Error("已手动取消上传");
+        }
         try {
           const elapsedSec = Math.max(0.15, (Date.now() - startMs) / 1000);
           const speedBps = Math.round((sessionSentBytes + len) / elapsedSec);
@@ -949,7 +973,10 @@ export const studioApi = {
           });
           break;
         } catch (err) {
-          if (signal?.aborted) throw new Error("已取消上传");
+          if (signal?.aborted) {
+            await notifyCancelled();
+            throw new Error("已手动取消上传");
+          }
           lastErr = err instanceof Error ? err : new Error(String(err));
           if (attempt < 5) {
             onProgress?.({
