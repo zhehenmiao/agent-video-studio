@@ -55,15 +55,46 @@ const apiToken = (process.env.STUDIO_API_TOKEN || process.env.API_TOKEN || "").t
 const mcpUrl = `${baseUrl}/mcp`;
 const localOnly = process.argv.includes("--local-only");
 
-const MULTIPART_MAX_BYTES = 40 * 1024 * 1024; // 40 MB direct multipart; larger files auto-switch to 10MB chunks
-const CHUNK_SIZE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_CHUNK_THRESHOLD_KB = Math.max(256, Math.min(20480, Math.round(Number(process.env.UPLOAD_CHUNK_THRESHOLD_KB || 1024))));
+const DEFAULT_CHUNK_SIZE_KB = Math.max(256, Math.min(10240, Math.round(Number(process.env.UPLOAD_CHUNK_SIZE_KB || 1024))));
+
+async function fetchUploadChunkConfig(overrides?: {
+  chunkThresholdKb?: number;
+  chunkSizeKb?: number;
+}): Promise<{ chunkThresholdBytes: number; chunkSizeBytes: number; chunkThresholdKb: number; chunkSizeKb: number }> {
+  let thresholdKb = DEFAULT_CHUNK_THRESHOLD_KB;
+  let sizeKb = DEFAULT_CHUNK_SIZE_KB;
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/renders/upload-config`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (res.ok) {
+      const cfg = (await res.json()) as { chunkThresholdKb?: number; chunkSizeKb?: number };
+      if (typeof cfg.chunkThresholdKb === "number" && cfg.chunkThresholdKb >= 256) thresholdKb = cfg.chunkThresholdKb;
+      if (typeof cfg.chunkSizeKb === "number" && cfg.chunkSizeKb >= 256) sizeKb = cfg.chunkSizeKb;
+    }
+  } catch {}
+  if (typeof overrides?.chunkThresholdKb === "number" && Number.isFinite(overrides.chunkThresholdKb)) {
+    thresholdKb = Math.max(256, Math.min(20480, Math.round(overrides.chunkThresholdKb)));
+  }
+  if (typeof overrides?.chunkSizeKb === "number" && Number.isFinite(overrides.chunkSizeKb)) {
+    sizeKb = Math.max(256, Math.min(10240, Math.round(overrides.chunkSizeKb)));
+  }
+  return {
+    chunkThresholdKb: thresholdKb,
+    chunkSizeKb: sizeKb,
+    chunkThresholdBytes: thresholdKb * 1024,
+    chunkSizeBytes: sizeKb * 1024,
+  };
+}
 
 let mcpSessionId: string | null = null;
 
 const LOCAL_UPLOAD_TOOL_DEF = {
   name: "asset_upload_local_file",
   description:
-    "Upload a local file (image, video, audio, or 3D .glb/.gltf model) directly from this machine's disk to Agent Video Studio (either a projectId OR a shared collectionId) via multipart/form-data (auto-switches to 10MB chunked upload for files >40MB) without passing any file bytes through the LLM context. Returns assetId and asset://<assetId> reference ready for composition_set or audio_upsert.",
+    "Upload a local file (image, video, audio, or 3D .glb/.gltf model) directly from this machine's disk to Agent Video Studio (either a projectId OR a shared collectionId) using configurable resumable chunked upload (defaults to 1MB threshold & 1MB chunks from server settings) without passing any file bytes through the LLM context. Returns assetId and asset://<assetId> reference ready for composition_set or audio_upsert.",
   inputSchema: {
     type: "object",
     properties: {
@@ -84,10 +115,65 @@ const LOCAL_UPLOAD_TOOL_DEF = {
         type: "string",
         description: "Optional display filename override (defaults to the local file's basename).",
       },
+      chunkThresholdKb: {
+        type: "number",
+        description: "Optional override for chunked-upload threshold in KB (256-20480, defaults to server setting 1024).",
+      },
+      chunkSizeKb: {
+        type: "number",
+        description: "Optional override for chunk size in KB (256-10240, defaults to server setting 1024).",
+      },
     },
     required: ["filePath"],
   },
 };
+
+const LOCAL_RENDER_UPLOAD_TOOL_DEF = {
+  name: "render_upload_local_file",
+  description:
+    "Upload a local rendered video (MP4/WebM/MOV) or image (PNG/JPG/WebP) directly from this machine's disk into the cloud Render Output Vault (or resume an interrupted Worker render job via jobId) using resumable chunked upload. Streams live upload progress bar, speed (MB/s), and ETA to the cloud web UI.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: {
+        type: "string",
+        description: "Target project ID (required when creating a new Render Vault entry; optional if resuming an existing jobId).",
+      },
+      jobId: {
+        type: "string",
+        description: "Optional existing render jobId whose automatic upload was interrupted and needs resumable re-upload.",
+      },
+      filePath: {
+        type: "string",
+        description: "Absolute local path to the rendered MP4/WebM/PNG file on this machine.",
+      },
+      kind: {
+        type: "string",
+        enum: ["auto", "mp4", "still", "contact-sheet"],
+        description: "Output kind (default 'auto', inferred from extension).",
+      },
+      title: {
+        type: "string",
+        description: "Optional display title in the Render Output Vault.",
+      },
+      note: {
+        type: "string",
+        description: "Optional note in the Render Output Vault.",
+      },
+      chunkThresholdKb: {
+        type: "number",
+        description: "Optional override for chunked-upload threshold in KB (256-20480, defaults to server setting 1024).",
+      },
+      chunkSizeKb: {
+        type: "number",
+        description: "Optional override for chunk size in KB (256-10240, defaults to server setting 1024).",
+      },
+    },
+    required: ["filePath"],
+  },
+};
+
+const ALL_LOCAL_TOOLS = [LOCAL_UPLOAD_TOOL_DEF, LOCAL_RENDER_UPLOAD_TOOL_DEF];
 
 function inferMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -143,6 +229,8 @@ async function uploadLocalFileDirect(params: {
   collectionId?: string;
   filePath: string;
   name?: string;
+  chunkThresholdKb?: number;
+  chunkSizeKb?: number;
 }): Promise<{
   ok: true;
   scope: "project" | "collection";
@@ -176,8 +264,12 @@ async function uploadLocalFileDirect(params: {
 
   const displayName = (params.name && String(params.name).trim()) || path.basename(resolved);
   const mimeType = inferMimeType(displayName.includes(".") ? displayName : resolved);
+  const uploadCfg = await fetchUploadChunkConfig({
+    chunkThresholdKb: params.chunkThresholdKb,
+    chunkSizeKb: params.chunkSizeKb,
+  });
 
-  if (stat.size <= MULTIPART_MAX_BYTES) {
+  if (stat.size <= uploadCfg.chunkThresholdBytes) {
     const fileBuf = fs.readFileSync(resolved);
     let lastErr: Error | null = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
@@ -228,20 +320,21 @@ async function uploadLocalFileDirect(params: {
     throw lastErr ?? new Error("Upload failed after 3 attempts");
   }
 
-  // Large file (>40 MB): Cloudflare-Tunnel-safe 10MB chunked upload with 3x retry
+  // Configurable chunked upload (Cloudflare-Tunnel-safe, defaults to 1MB chunks with 5x retry)
   const uploadId = `mcp_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
-  const totalChunks = Math.max(1, Math.ceil(stat.size / CHUNK_SIZE_BYTES));
+  const chunkSizeBytes = uploadCfg.chunkSizeBytes;
+  const totalChunks = Math.max(1, Math.ceil(stat.size / chunkSizeBytes));
   const fd = fs.openSync(resolved, "r");
   try {
     for (let i = 0; i < totalChunks; i++) {
-      const start = i * CHUNK_SIZE_BYTES;
-      const len = Math.min(CHUNK_SIZE_BYTES, stat.size - start);
+      const start = i * chunkSizeBytes;
+      const len = Math.min(chunkSizeBytes, stat.size - start);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, start);
 
       let uploaded = false;
       let lastErr: Error | null = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let attempt = 1; attempt <= 5; attempt++) {
         try {
           const res = await fetch(
             `${endpointBase}/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${i}`,
@@ -249,7 +342,7 @@ async function uploadLocalFileDirect(params: {
               method: "POST",
               headers: authHeaders({ "Content-Type": "application/octet-stream" }),
               body: buf,
-              signal: AbortSignal.timeout(90_000),
+              signal: AbortSignal.timeout(60_000),
             },
           );
           if (!res.ok) throw new Error(`Chunk ${i} HTTP ${res.status}: ${await res.text()}`);
@@ -257,12 +350,12 @@ async function uploadLocalFileDirect(params: {
           break;
         } catch (err) {
           lastErr = err instanceof Error ? err : new Error(String(err));
-          if (attempt < 3) {
-            await new Promise((r) => setTimeout(r, attempt * 1500));
+          if (attempt < 5) {
+            await new Promise((r) => setTimeout(r, Math.min(10_000, attempt * 1500)));
           }
         }
       }
-      if (!uploaded) throw lastErr ?? new Error(`Chunk ${i} failed after 3 attempts`);
+      if (!uploaded) throw lastErr ?? new Error(`Chunk ${i} failed after 5 attempts`);
     }
   } finally {
     fs.closeSync(fd);
@@ -300,6 +393,195 @@ async function uploadLocalFileDirect(params: {
   };
 }
 
+async function uploadLocalRenderDirect(params: {
+  projectId?: string;
+  jobId?: string;
+  filePath: string;
+  kind?: "auto" | "mp4" | "still" | "contact-sheet";
+  title?: string;
+  note?: string;
+  chunkThresholdKb?: number;
+  chunkSizeKb?: number;
+}): Promise<{
+  ok: true;
+  jobId: string;
+  outputUrl: string | null;
+  absoluteOutputUrl: string | null;
+  sizeBytes: number;
+  totalChunks: number;
+  chunkSizeKb: number;
+  avgSpeedMbps: number;
+}> {
+  const rawPath = String(params.filePath || "").trim();
+  if (!rawPath) throw new Error("filePath is required.");
+  const resolvedPath = path.resolve(rawPath);
+  if (!fs.existsSync(resolvedPath)) throw new Error(`Local file not found: ${resolvedPath}`);
+  const stat = fs.statSync(resolvedPath);
+  if (!stat.isFile()) throw new Error(`Path is not a file: ${resolvedPath}`);
+
+  const totalBytes = stat.size;
+  const uploadCfg = await fetchUploadChunkConfig({
+    chunkThresholdKb: params.chunkThresholdKb,
+    chunkSizeKb: params.chunkSizeKb,
+  });
+  const chunkSizeBytes =
+    totalBytes <= uploadCfg.chunkThresholdBytes ? Math.max(1, totalBytes) : uploadCfg.chunkSizeBytes;
+  const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSizeBytes));
+  const filename = path.basename(resolvedPath);
+
+  let jobId = String(params.jobId || "").trim();
+  let targetFilename = filename;
+  if (!jobId) {
+    const projectId = String(params.projectId || "").trim();
+    if (!projectId) throw new Error("Provide either projectId (new Render Vault entry) or jobId (resume existing job).");
+    const initRes = await fetch(`${baseUrl}/api/v1/renders/manual/init`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        projectId,
+        kind: params.kind && params.kind !== "auto" ? params.kind : undefined,
+        filename,
+        totalBytes,
+        totalChunks,
+        chunkSizeBytes,
+        title: params.title,
+        note: params.note,
+        source: "agent",
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!initRes.ok) {
+      throw new Error(`Init render upload failed (HTTP ${initRes.status}): ${await initRes.text()}`);
+    }
+    const initData = (await initRes.json()) as { job: { id: string; params?: { filename?: string } } };
+    jobId = initData.job.id;
+    if (typeof initData.job.params?.filename === "string" && initData.job.params.filename) {
+      targetFilename = initData.job.params.filename;
+    }
+  }
+
+  // Resume check
+  const uploadedSet = new Set<number>();
+  let uploadedBytes = 0;
+  try {
+    const stRes = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (stRes.ok) {
+      const stData = (await stRes.json()) as { uploadedIndices?: number[]; uploadedBytes?: number };
+      for (const idx of stData.uploadedIndices ?? []) uploadedSet.add(idx);
+      uploadedBytes = Number(stData.uploadedBytes || 0);
+    }
+  } catch {}
+
+  const sha256 = crypto.createHash("sha256");
+  const startMs = Date.now();
+  let sessionSentBytes = 0;
+  let uploadedChunks = uploadedSet.size;
+  const fd = fs.openSync(resolvedPath, "r");
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * chunkSizeBytes;
+      const len = Math.min(chunkSizeBytes, totalBytes - start);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, start);
+      sha256.update(buf);
+
+      if (uploadedSet.has(i)) continue;
+
+      let okChunk = false;
+      let lastErr: Error | null = null;
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        try {
+          const elapsedSec = Math.max(0.15, (Date.now() - startMs) / 1000);
+          const speedBps = Math.round((sessionSentBytes + len) / elapsedSec);
+          const nextUploadedBytes = Math.min(totalBytes, uploadedBytes + len);
+          const etaSec = speedBps > 0 ? Math.ceil(Math.max(0, totalBytes - nextUploadedBytes) / speedBps) : 0;
+
+          const qs = new URLSearchParams({
+            index: String(i),
+            totalChunks: String(totalChunks),
+            totalBytes: String(totalBytes),
+            uploadedBytes: String(nextUploadedBytes),
+            speedBps: String(speedBps),
+            etaSec: String(etaSec),
+            filename: targetFilename,
+            source: "agent",
+            chunkSizeBytes: String(chunkSizeBytes),
+          });
+          const res = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`, {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/octet-stream" }),
+            body: buf,
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}: ${await res.text()}`);
+          okChunk = true;
+          sessionSentBytes += len;
+          uploadedBytes = nextUploadedBytes;
+          uploadedChunks += 1;
+          break;
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt < 5) {
+            await new Promise((r) => setTimeout(r, Math.min(10_000, attempt * 1500)));
+          }
+        }
+      }
+      if (!okChunk) {
+        const errMsg = lastErr?.message || `Chunk ${i + 1}/${totalChunks} failed`;
+        await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            error: errMsg,
+            localPath: resolvedPath,
+            filename: targetFilename,
+            totalBytes,
+            uploadedBytes,
+            uploadedChunks,
+            totalChunks,
+          }),
+        }).catch(() => {});
+        throw new Error(errMsg);
+      }
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const compRes = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/complete`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      filename: targetFilename,
+      totalBytes,
+      totalChunks,
+      sha256: sha256.digest("hex"),
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!compRes.ok) {
+    throw new Error(`Complete render upload failed (HTTP ${compRes.status}): ${await compRes.text()}`);
+  }
+  const compData = (await compRes.json()) as { job: { id: string; outputUrl?: string | null } };
+  const totalSec = Math.max(0.1, (Date.now() - startMs) / 1000);
+  const avgSpeedMbps = Number(((sessionSentBytes / (1024 * 1024)) / totalSec).toFixed(2));
+  const outputUrl = compData.job.outputUrl ?? null;
+  return {
+    ok: true,
+    jobId: compData.job.id,
+    outputUrl,
+    absoluteOutputUrl: outputUrl ? `${baseUrl}${outputUrl}` : null,
+    sizeBytes: totalBytes,
+    totalChunks,
+    chunkSizeKb: Math.round(chunkSizeBytes / 1024),
+    avgSpeedMbps,
+  };
+}
+
 function writeJsonRpc(msg: Record<string, unknown>) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
@@ -310,9 +592,10 @@ function injectLocalToolsIntoListPayload(payloadText: string): string {
       result?: { tools?: Array<{ name?: string }> };
     };
     if (parsed?.result && Array.isArray(parsed.result.tools)) {
-      const exists = parsed.result.tools.some((t) => t?.name === LOCAL_UPLOAD_TOOL_DEF.name);
-      if (!exists) {
-        parsed.result.tools = [...parsed.result.tools, LOCAL_UPLOAD_TOOL_DEF];
+      const existingNames = new Set(parsed.result.tools.map((t) => t?.name));
+      const missing = ALL_LOCAL_TOOLS.filter((t) => !existingNames.has(t.name));
+      if (missing.length > 0) {
+        parsed.result.tools = [...parsed.result.tools, ...missing];
       }
       return JSON.stringify(parsed);
     }
@@ -351,12 +634,16 @@ rl.on("line", async (line) => {
         collectionId?: string;
         filePath?: string;
         name?: string;
+        chunkThresholdKb?: number;
+        chunkSizeKb?: number;
       };
       const uploaded = await uploadLocalFileDirect({
         projectId: args.projectId,
         collectionId: args.collectionId,
         filePath: args.filePath ?? "",
         name: args.name,
+        chunkThresholdKb: args.chunkThresholdKb,
+        chunkSizeKb: args.chunkSizeKb,
       });
       if (reqId !== undefined) {
         writeJsonRpc({
@@ -376,6 +663,53 @@ rl.on("line", async (line) => {
           result: {
             isError: true,
             content: [{ type: "text", text: `asset_upload_local_file failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_RENDER_UPLOAD_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        jobId?: string;
+        filePath?: string;
+        kind?: "auto" | "mp4" | "still" | "contact-sheet";
+        title?: string;
+        note?: string;
+        chunkThresholdKb?: number;
+        chunkSizeKb?: number;
+      };
+      const uploaded = await uploadLocalRenderDirect({
+        projectId: args.projectId,
+        jobId: args.jobId,
+        filePath: args.filePath ?? "",
+        kind: args.kind,
+        title: args.title,
+        note: args.note,
+        chunkThresholdKb: args.chunkThresholdKb,
+        chunkSizeKb: args.chunkSizeKb,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(uploaded, null, 2) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `render_upload_local_file failed: ${msg}` }],
           },
         });
       }
@@ -406,7 +740,7 @@ rl.on("line", async (line) => {
       writeJsonRpc({
         jsonrpc: "2.0",
         id: reqId,
-        result: { tools: [LOCAL_UPLOAD_TOOL_DEF] },
+        result: { tools: ALL_LOCAL_TOOLS },
       });
       return;
     }

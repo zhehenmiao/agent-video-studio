@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   Check,
@@ -18,10 +18,13 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UploadCloud,
   X,
 } from "lucide-react";
 import {
   studioApi,
+  type ProjectSummary,
+  type RenderUploadProgress,
   type RenderVaultItem,
   type VideoCollectionSummary,
 } from "../api";
@@ -30,6 +33,7 @@ import { VideoPublishCopyModal } from "./VideoPublishCopyModal";
 
 interface RenderVaultModalProps {
   currentProjectId: string | null;
+  projects: ProjectSummary[];
   collections: VideoCollectionSummary[];
   onSelectProject: (projectId: string) => void;
   onRenderDeleted?: (jobId: string) => void;
@@ -66,6 +70,7 @@ function kindBadgeLabel(item: RenderVaultItem): string {
 
 export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
   currentProjectId,
+  projects,
   collections,
   onSelectProject,
   onRenderDeleted,
@@ -96,6 +101,46 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
   const [coverManagerItem, setCoverManagerItem] = useState<RenderVaultItem | null>(null);
   const [publishCopyItem, setPublishCopyItem] = useState<RenderVaultItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<RenderUploadProgress | null>(null);
+  const [uploadTargetProjectId, setUploadTargetProjectId] = useState<string>(
+    currentProjectId || projects[0]?.id || "",
+  );
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+
+  const formatSpeed = (bps: number) => {
+    if (!bps || bps <= 0) return "计算中...";
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+    return `${(bps / 1024).toFixed(0)} KB/s`;
+  };
+
+  const handleManualVaultUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const pid = uploadTargetProjectId || currentProjectId || projects[0]?.id;
+    if (!pid) {
+      onToast("请先创建一个视频工程再上传成片", "error");
+      return;
+    }
+    const ac = new AbortController();
+    uploadAbortRef.current = ac;
+    try {
+      await studioApi.uploadRenderFileChunked({
+        file,
+        projectId: pid,
+        signal: ac.signal,
+        onProgress: (p) => setUploadProgress(p),
+      });
+      setUploadProgress(null);
+      await fetchVault();
+      onToast(`已完成切片上传「${file.name}」并入库`, "info");
+    } catch (err) {
+      setUploadProgress(null);
+      onToast(err instanceof Error ? err.message : "上传失败", "error");
+    } finally {
+      uploadAbortRef.current = null;
+      if (uploadInputRef.current) uploadInputRef.current.value = "";
+    }
+  };
 
   const fetchVault = useCallback(async () => {
     setLoading(true);
@@ -246,6 +291,45 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {projects.length > 0 && (
+              <div className="inline-flex items-center gap-1">
+                {projects.length > 1 && (
+                  <select
+                    value={uploadTargetProjectId}
+                    onChange={(e) => setUploadTargetProjectId(e.target.value)}
+                    title="选择手动上传归属的视频工程"
+                    className="max-w-36 rounded-lg px-2 py-1.5 border border-[var(--ba-border)] bg-[var(--ba-elevated)] text-xs text-[var(--ba-text)] truncate cursor-pointer"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        归属: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={Boolean(uploadProgress)}
+                  onClick={() => uploadInputRef.current?.click()}
+                  title="手动选择本地视频或图片切片上传至成片库（支持断点续传）"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {uploadProgress ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <UploadCloud className="w-3.5 h-3.5" />
+                  )}
+                  手动切片上传
+                </button>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleManualVaultUpload(e.target.files?.[0])}
+                />
+              </div>
+            )}
             <button
               onClick={() => void fetchVault()}
               title="刷新仓库"
@@ -262,6 +346,44 @@ export const RenderVaultModal: React.FC<RenderVaultModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Live Manual Chunked Upload Progress Banner */}
+        {uploadProgress && (
+          <div className="px-5 py-3 border-b border-[var(--ba-border)] bg-[var(--ba-soft)] space-y-1.5 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold text-[var(--ba-blue-text)] min-w-0">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span className="truncate">正在切片上传：{uploadProgress.filename}</span>
+                <span className="font-mono text-[var(--ba-muted)] shrink-0">
+                  （{formatBytes(uploadProgress.uploadedBytes)} / {formatBytes(uploadProgress.totalBytes)} · 分片{" "}
+                  {uploadProgress.uploadedChunks}/{uploadProgress.totalChunks}）
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-mono font-bold text-[var(--ba-blue-text)]">
+                  {uploadProgress.retryingAttempt
+                    ? `网络波动，第 ${uploadProgress.retryingAttempt} 次重试...`
+                    : `${uploadProgress.percent}% · ${formatSpeed(uploadProgress.speedBps)}${
+                        uploadProgress.etaSec > 0 ? ` · 剩余 ${uploadProgress.etaSec}s` : ""
+                      }`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => uploadAbortRef.current?.abort()}
+                  className="px-2 py-0.5 rounded-md border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] text-[var(--ba-pink-text)] font-bold cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+            <div className="h-2 rounded-full bg-[var(--ba-panel)] overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-500 to-[var(--ba-primary)] transition-all"
+                style={{ width: `${Math.max(3, uploadProgress.percent)}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Filter Bar */}
         <div className="px-5 py-3 border-b border-[var(--ba-border)] bg-[var(--ba-panel-2)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">

@@ -9,6 +9,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  UploadCloud,
   Wifi,
   X,
   XCircle,
@@ -23,7 +24,7 @@ interface SettingsModalProps {
 type TestResult = { ok: boolean; latencyMs: number; message: string };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }) => {
-  const [tab, setTab] = useState<"director" | "tts" | "stock" | "ai">("director");
+  const [tab, setTab] = useState<"director" | "tts" | "stock" | "ai" | "upload">("director");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -185,6 +186,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
               ["tts", "配音与字幕 (TTS / Whisper)", Mic],
               ["stock", "免版权素材与音效", Search],
               ["ai", "AI 生图与生视频", Sparkles],
+              ["upload", "切片上传", UploadCloud],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -1139,6 +1141,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onSaved }
                             style={inputStyle}
                           />
                         </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {tab === "upload" && (
+                <div className="space-y-4">
+                  <section
+                    className="p-4 rounded-2xl border space-y-4"
+                    style={{ backgroundColor: "var(--ba-panel-2)", borderColor: "var(--studio-border)" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-sm">云端切片上传参数（Worker / 网页手动上传 / Agent 共用）</h3>
+                        <p className="text-xs opacity-70 mt-0.5">
+                          通过 Cloudflare Tunnel 上传大体积 2K/4K 视频或图片时，较小的分片能有效防止断流和超时；支持断点续传。
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[var(--ba-soft)] border border-[var(--ba-border)] text-xs font-mono font-bold text-[var(--ba-blue-text)] shrink-0">
+                        默认 1 MB / 1 MB
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[
+                        { label: "512 KB 最稳（弱网）", th: 512, sz: 512 },
+                        { label: "1 MB 均衡（推荐）", th: 1024, sz: 1024 },
+                        { label: "2 MB 较快", th: 2048, sz: 2048 },
+                        { label: "4 MB 高速", th: 4096, sz: 4096 },
+                      ].map((p) => {
+                        const curTh = data.upload?.chunkThresholdKb ?? 1024;
+                        const curSz = data.upload?.chunkSizeKb ?? 1024;
+                        const active = curTh === p.th && curSz === p.sz;
+                        return (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() =>
+                              setData({
+                                ...data,
+                                upload: { chunkThresholdKb: p.th, chunkSizeKb: p.sz },
+                              })
+                            }
+                            className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                              active
+                                ? "border-[var(--ba-primary)] bg-[var(--ba-soft)] text-[var(--ba-blue-text)]"
+                                : "border-[var(--ba-border)] bg-[var(--ba-panel)] text-[var(--ba-text)] hover:border-[var(--ba-primary)]"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold mb-1">
+                          切片触发阈值（KB，范围 256 ~ 20480）
+                        </label>
+                        <input
+                          type="number"
+                          min={256}
+                          max={20480}
+                          step={256}
+                          value={data.upload?.chunkThresholdKb ?? 1024}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              upload: {
+                                chunkThresholdKb: Math.max(256, Math.min(20480, Number(e.target.value) || 1024)),
+                                chunkSizeKb: data.upload?.chunkSizeKb ?? 1024,
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-3 py-2 border text-sm font-mono"
+                          style={inputStyle}
+                        />
+                        <p className="text-xs opacity-65 mt-1">
+                          超过此大小的文件自动启用分片断点续传（当前约 {((data.upload?.chunkThresholdKb ?? 1024) / 1024).toFixed(2)} MB）
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold mb-1">
+                          单个切片大小（KB，范围 256 ~ 10240）
+                        </label>
+                        <input
+                          type="number"
+                          min={256}
+                          max={10240}
+                          step={256}
+                          value={data.upload?.chunkSizeKb ?? 1024}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              upload: {
+                                chunkThresholdKb: data.upload?.chunkThresholdKb ?? 1024,
+                                chunkSizeKb: Math.max(256, Math.min(10240, Number(e.target.value) || 1024)),
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg px-3 py-2 border text-sm font-mono"
+                          style={inputStyle}
+                        />
+                        <p className="text-xs opacity-65 mt-1">
+                          每一片单独发送并在失败时重试 5 次（当前约 {((data.upload?.chunkSizeKb ?? 1024) / 1024).toFixed(2)} MB / 片）
+                        </p>
                       </div>
                     </div>
                   </section>

@@ -8,6 +8,7 @@
  * headless Chromium + independent FFmpeg audio mixing (-14 LUFS), saves outputs locally on disk,
  * and uploads them back to the server in 10MB chunks.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -148,10 +149,47 @@ async function apiJson<T>(urlPath: string, body?: unknown, timeoutMs = 25_000): 
   return res.json() as Promise<T>;
 }
 
+interface UploadChunkConfig {
+  chunkThresholdKb: number;
+  chunkSizeKb: number;
+}
+
+let activeUploadConfig: UploadChunkConfig = {
+  chunkThresholdKb: Math.max(256, Math.min(20480, Math.round(Number(process.env.UPLOAD_CHUNK_THRESHOLD_KB || 1024)))),
+  chunkSizeKb: Math.max(256, Math.min(10240, Math.round(Number(process.env.UPLOAD_CHUNK_SIZE_KB || 1024)))),
+};
+
+function syncUploadConfig(incoming?: Partial<UploadChunkConfig> | null) {
+  if (!incoming) return;
+  if (typeof incoming.chunkThresholdKb === "number" && Number.isFinite(incoming.chunkThresholdKb)) {
+    activeUploadConfig.chunkThresholdKb = Math.max(256, Math.min(20480, Math.round(incoming.chunkThresholdKb)));
+  }
+  if (typeof incoming.chunkSizeKb === "number" && Number.isFinite(incoming.chunkSizeKb)) {
+    activeUploadConfig.chunkSizeKb = Math.max(256, Math.min(10240, Math.round(incoming.chunkSizeKb)));
+  }
+}
+
+class UploadInterruptedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadInterruptedError";
+  }
+}
+
 async function reportProgress(
   jobId: string,
   progress: number,
-  extra?: { webglMode?: "hardware-gpu" | "software-gl"; webglRenderer?: string },
+  extra?: {
+    phase?: "rendering" | "uploading";
+    renderProgress?: number;
+    renderedFrames?: number;
+    totalFrames?: number;
+    localPath?: string;
+    filename?: string;
+    totalBytes?: number;
+    webglMode?: "hardware-gpu" | "software-gl";
+    webglRenderer?: string;
+  },
 ) {
   try {
     await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(jobId)}/progress`, {
@@ -322,24 +360,84 @@ async function mixLocalAudio(
 }
 
 async function uploadOutputChunked(jobId: string, filePath: string, filename: string) {
-  const CHUNK_SIZE = 10 * 1024 * 1024;
   const stat = fs.statSync(filePath);
-  const totalChunks = Math.max(1, Math.ceil(stat.size / CHUNK_SIZE));
+  const totalBytes = stat.size;
+  const thresholdBytes = activeUploadConfig.chunkThresholdKb * 1024;
+  const chunkSizeBytes = totalBytes <= thresholdBytes ? Math.max(1, totalBytes) : activeUploadConfig.chunkSizeKb * 1024;
+  const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSizeBytes));
+
+  // Notify server that local render is 100% done and cloud chunked upload is beginning
+  await reportProgress(jobId, 0, {
+    phase: "uploading",
+    renderProgress: 100,
+    localPath: filePath,
+    filename,
+    totalBytes,
+  });
+
+  // Check already uploaded chunks for resumable upload
+  const uploadedSet = new Set<number>();
+  let alreadyUploadedBytes = 0;
+  try {
+    const statusRes = await fetchWithTimeout(
+      `${STUDIO_URL}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
+      { headers: authHeaders() },
+      15_000,
+    );
+    if (statusRes.ok) {
+      const data = (await statusRes.json()) as { uploadedIndices?: number[]; uploadedBytes?: number };
+      for (const idx of data.uploadedIndices ?? []) uploadedSet.add(idx);
+      alreadyUploadedBytes = Number(data.uploadedBytes || 0);
+      if (uploadedSet.size > 0) {
+        console.log(
+          `[worker] Resuming upload for ${jobId}: ${uploadedSet.size}/${totalChunks} chunks already on server`,
+        );
+      }
+    }
+  } catch {}
+
+  const sha256 = crypto.createHash("sha256");
+  let uploadedBytes = alreadyUploadedBytes;
+  let uploadedChunks = uploadedSet.size;
+  let sessionSentBytes = 0;
+  const uploadStartMs = Date.now();
   const fd = fs.openSync(filePath, "r");
 
   try {
     for (let i = 0; i < totalChunks; i++) {
-      const start = i * CHUNK_SIZE;
-      const len = Math.min(CHUNK_SIZE, stat.size - start);
+      const start = i * chunkSizeBytes;
+      const len = Math.min(chunkSizeBytes, totalBytes - start);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, start);
+      sha256.update(buf);
+
+      if (uploadedSet.has(i)) continue;
 
       let uploaded = false;
       let lastErr: Error | null = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      const chunkStartMs = Date.now();
+      for (let attempt = 1; attempt <= 5; attempt++) {
         try {
+          const elapsedSec = Math.max(0.15, (Date.now() - uploadStartMs) / 1000);
+          const projectedSent = sessionSentBytes + len;
+          const speedBps = Math.round(projectedSent / elapsedSec);
+          const nextUploadedBytes = Math.min(totalBytes, uploadedBytes + len);
+          const remainingBytes = Math.max(0, totalBytes - nextUploadedBytes);
+          const etaSec = speedBps > 0 ? Math.ceil(remainingBytes / speedBps) : 0;
+
+          const qs = new URLSearchParams({
+            index: String(i),
+            totalChunks: String(totalChunks),
+            totalBytes: String(totalBytes),
+            uploadedBytes: String(nextUploadedBytes),
+            speedBps: String(speedBps),
+            etaSec: String(etaSec),
+            filename,
+            source: "worker",
+            chunkSizeBytes: String(chunkSizeBytes),
+          });
           const res = await fetchWithTimeout(
-            `${STUDIO_URL}/api/v1/worker/jobs/${encodeURIComponent(jobId)}/chunk?index=${i}`,
+            `${STUDIO_URL}/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`,
             {
               method: "POST",
               headers: authHeaders({
@@ -348,28 +446,75 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
               }),
               body: buf,
             },
-            90_000,
+            60_000,
           );
-          if (!res.ok) throw new Error(`Chunk ${i} upload failed (${res.status})`);
+          if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}`);
           uploaded = true;
+          sessionSentBytes += len;
+          uploadedBytes = nextUploadedBytes;
+          uploadedChunks += 1;
+          const chunkMs = Math.max(1, Date.now() - chunkStartMs);
+          if (totalChunks === 1 || uploadedChunks === totalChunks || uploadedChunks % 5 === 0) {
+            const pct = Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100);
+            const mbps = (speedBps / (1024 * 1024)).toFixed(2);
+            console.log(
+              `[worker] Upload ${jobId}: ${pct}% (${uploadedChunks}/${totalChunks}, ${(uploadedBytes / (1024 * 1024)).toFixed(2)}/${(totalBytes / (1024 * 1024)).toFixed(2)} MB @ ${mbps} MB/s, chunk ${chunkMs}ms)`,
+            );
+          }
           break;
         } catch (err) {
           lastErr = err instanceof Error ? err : new Error(String(err));
-          if (attempt < 3) {
-            const delay = attempt * 1500;
+          if (attempt < 5) {
+            const delay = Math.min(12_000, attempt * 1500);
             console.warn(
-              `[worker] Chunk ${i + 1}/${totalChunks} failed (attempt ${attempt}/3): ${lastErr.message}, retrying in ${delay}ms...`,
+              `[worker] Chunk ${i + 1}/${totalChunks} failed (attempt ${attempt}/5): ${lastErr.message}, retrying in ${delay}ms...`,
             );
             await new Promise((r) => setTimeout(r, delay));
           }
         }
       }
-      if (!uploaded) throw lastErr ?? new Error(`Chunk ${i} upload failed after 3 attempts`);
+      if (!uploaded) {
+        const errMsg = lastErr?.message || `Chunk ${i + 1}/${totalChunks} upload failed after 5 attempts`;
+        await apiJson(`/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
+          error: errMsg,
+          localPath: filePath,
+          filename,
+          totalBytes,
+          uploadedBytes,
+          uploadedChunks,
+          totalChunks,
+        }).catch(() => {});
+        throw new UploadInterruptedError(errMsg);
+      }
     }
   } finally {
     fs.closeSync(fd);
   }
-  await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(jobId)}/complete`, { filename });
+
+  try {
+    await apiJson(
+      `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/complete`,
+      {
+        filename,
+        totalBytes,
+        totalChunks,
+        sha256: sha256.digest("hex"),
+      },
+      120_000,
+    );
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    await apiJson(`/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
+      error: `合片校验失败: ${errMsg}`,
+      localPath: filePath,
+      filename,
+      totalBytes,
+      uploadedBytes,
+      uploadedChunks,
+      totalChunks,
+    }).catch(() => {});
+    throw new UploadInterruptedError(errMsg);
+  }
 }
 
 async function processJob(job: RenderJob, project: TimelineProject) {
@@ -380,6 +525,19 @@ async function processJob(job: RenderJob, project: TimelineProject) {
   );
 
   try {
+    // Fast-path: Resume interrupted upload without re-rendering when local file already exists!
+    const existingLocalPath = typeof job.params.localPath === "string" ? job.params.localPath : "";
+    if (job.params.retryUploadRequested && existingLocalPath && fs.existsSync(existingLocalPath)) {
+      const resumeFilename =
+        typeof job.params.filename === "string" && job.params.filename.trim()
+          ? job.params.filename.trim()
+          : path.basename(existingLocalPath);
+      console.log(`[worker] Resume-only upload for ${job.id} from local file: ${existingLocalPath}`);
+      await uploadOutputChunked(job.id, existingLocalPath, resumeFilename);
+      console.log(`[worker] Resumed upload & completed ${job.id}`);
+      return;
+    }
+
     const cachedFiles = await warmProjectAssetCache(project);
 
     if (job.kind === "jianying-draft") {
@@ -517,6 +675,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
       if (job.kind === "still") {
         const f = Math.max(0, Math.min(totalFrames - 1, Math.round(Number(job.params.frame ?? 0))));
+        await reportProgress(job.id, 40, { phase: "rendering", renderProgress: 40 });
         await seekTo(f);
         const filename = `${project.id}-f${f}-${job.id}.png`;
         const localPath = path.join(projDir, filename);
@@ -541,7 +700,13 @@ async function processJob(job: RenderJob, project: TimelineProject) {
             const fp = path.join(tileDir, `t${i}.png`);
             await page.screenshot({ path: fp, type: "png" });
             tiles.push(fp);
-            await reportProgress(job.id, Math.round(15 + ((i + 1) / frames.length) * 70));
+            const rPct = Math.round(15 + ((i + 1) / frames.length) * 80);
+            await reportProgress(job.id, rPct, {
+              phase: "rendering",
+              renderProgress: rPct,
+              renderedFrames: i + 1,
+              totalFrames: frames.length,
+            });
           }
           const sheetName = `${project.id}-sheet-${job.id}.png`;
           const sheetPath = path.join(projDir, sheetName);
@@ -696,10 +861,15 @@ async function processJob(job: RenderJob, project: TimelineProject) {
           if (!ffProc.stdin.write(buf)) {
             await new Promise<void>((r) => ffProc.stdin.once("drain", r));
           }
-          const pct = Math.min(93, Math.round(12 + ((f + 1) / totalFrames) * 81));
-          if (pct >= lastPct + 3) {
+          const pct = Math.min(99, Math.round(10 + ((f + 1) / totalFrames) * 89));
+          if (pct >= lastPct + 2 || f === totalFrames - 1) {
             lastPct = pct;
-            void reportProgress(job.id, pct);
+            void reportProgress(job.id, pct, {
+              phase: "rendering",
+              renderProgress: pct,
+              renderedFrames: f + 1,
+              totalFrames,
+            });
           }
         }
         ffProc.stdin.end();
@@ -718,7 +888,6 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       }
 
       console.log(`[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath}`);
-      await reportProgress(job.id, 96);
       await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);
     } finally {
@@ -726,6 +895,10 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await browser.close().catch(() => {});
     }
   } catch (err) {
+    if (err instanceof UploadInterruptedError) {
+      console.error(`[worker] Job ${job.id} local render succeeded, upload interrupted: ${err.message}`);
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[worker] Job ${job.id} failed:`, msg);
     await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(job.id)}/fail`, { error: msg }).catch(() => {});
@@ -765,20 +938,29 @@ async function loop() {
     ? null
     : setInterval(() => {
         if (shuttingDown) return;
-        void apiJson("/api/v1/worker/heartbeat", { workerName: WORKER_NAME }, 10_000).catch(
-          () => {},
-        );
+        void apiJson<{ upload?: Partial<UploadChunkConfig> }>(
+          "/api/v1/worker/heartbeat",
+          { workerName: WORKER_NAME },
+          10_000,
+        )
+          .then((r) => syncUploadConfig(r.upload))
+          .catch(() => {});
       }, 15_000);
   heartbeatTimer?.unref();
 
   try {
     while (!shuttingDown) {
       try {
-        const res = await apiJson<{ job: RenderJob | null; project?: TimelineProject }>(
+        const res = await apiJson<{
+          job: RenderJob | null;
+          project?: TimelineProject;
+          upload?: Partial<UploadChunkConfig>;
+        }>(
           "/api/v1/worker/claim",
           { workerName: WORKER_NAME },
           15_000,
         );
+        syncUploadConfig(res.upload);
         if (res.job && res.project) {
           await processJob(res.job, res.project);
           if (once) break;

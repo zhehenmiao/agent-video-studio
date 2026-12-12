@@ -40,7 +40,25 @@ export interface ServerInfo {
     lastSeenAt: string | null;
     renderMode: string;
   };
+  upload?: {
+    chunkThresholdKb: number;
+    chunkSizeKb: number;
+  };
   cardCount: number;
+}
+
+export interface RenderUploadProgress {
+  jobId: string;
+  filename: string;
+  percent: number;
+  uploadedBytes: number;
+  totalBytes: number;
+  uploadedChunks: number;
+  totalChunks: number;
+  chunkSizeBytes: number;
+  speedBps: number;
+  etaSec: number;
+  retryingAttempt?: number;
 }
 
 export interface VideoCollectionSummary extends VideoCollection {
@@ -781,6 +799,219 @@ export const studioApi = {
       { method: "DELETE" },
     ),
 
+  getRenderUploadConfig: () =>
+    apiFetch<{
+      chunkThresholdKb: number;
+      chunkSizeKb: number;
+      chunkThresholdBytes: number;
+      chunkSizeBytes: number;
+    }>("/api/v1/renders/upload-config"),
+
+  retryRenderUpload: (jobId: string) =>
+    apiFetch<{ job: RenderJob }>(`/api/v1/renders/${encodeURIComponent(jobId)}/retry-upload`, {
+      method: "POST",
+    }),
+
+  uploadRenderFileChunked: async (opts: {
+    file: File;
+    projectId: string;
+    jobId?: string;
+    kind?: "mp4" | "still" | "contact-sheet";
+    title?: string;
+    note?: string;
+    chunkThresholdKb?: number;
+    chunkSizeKb?: number;
+    signal?: AbortSignal;
+    onProgress?: (p: RenderUploadProgress) => void;
+  }): Promise<{ job: RenderJob }> => {
+    const { file, projectId, onProgress, signal } = opts;
+    const totalBytes = file.size;
+    let thresholdKb = opts.chunkThresholdKb ?? 1024;
+    let sizeKb = opts.chunkSizeKb ?? 1024;
+    if (opts.chunkThresholdKb === undefined || opts.chunkSizeKb === undefined) {
+      try {
+        const cfg = await studioApi.getRenderUploadConfig();
+        if (opts.chunkThresholdKb === undefined) thresholdKb = cfg.chunkThresholdKb;
+        if (opts.chunkSizeKb === undefined) sizeKb = cfg.chunkSizeKb;
+      } catch {}
+    }
+    const thresholdBytes = Math.max(256, thresholdKb) * 1024;
+    const chunkSizeBytes = totalBytes <= thresholdBytes ? Math.max(1, totalBytes) : Math.max(256, sizeKb) * 1024;
+    const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSizeBytes));
+
+    let jobId = opts.jobId || "";
+    let targetFilename = file.name;
+
+    if (!jobId) {
+      const initRes = await apiFetch<{ job: RenderJob }>("/api/v1/renders/manual/init", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId,
+          kind: opts.kind,
+          filename: file.name,
+          totalBytes,
+          totalChunks,
+          chunkSizeBytes,
+          title: opts.title,
+          note: opts.note,
+          source: "manual",
+        }),
+      });
+      jobId = initRes.job.id;
+      if (typeof initRes.job.params?.filename === "string" && initRes.job.params.filename) {
+        targetFilename = initRes.job.params.filename;
+      }
+    }
+
+    const uploadedSet = new Set<number>();
+    let uploadedBytes = 0;
+    try {
+      const st = await apiFetch<{ uploadedIndices?: number[]; uploadedBytes?: number }>(
+        `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
+      );
+      for (const idx of st.uploadedIndices ?? []) uploadedSet.add(idx);
+      uploadedBytes = Number(st.uploadedBytes || 0);
+    } catch {}
+
+    let uploadedChunks = uploadedSet.size;
+    let sessionSentBytes = 0;
+    const startMs = Date.now();
+    const token = getSavedToken();
+
+    onProgress?.({
+      jobId,
+      filename: file.name,
+      percent: totalBytes > 0 ? Math.min(99, Math.round((uploadedBytes / totalBytes) * 100)) : 0,
+      uploadedBytes,
+      totalBytes,
+      uploadedChunks,
+      totalChunks,
+      chunkSizeBytes,
+      speedBps: 0,
+      etaSec: 0,
+    });
+
+    for (let i = 0; i < totalChunks; i++) {
+      if (signal?.aborted) throw new Error("已取消上传");
+      if (uploadedSet.has(i)) continue;
+
+      const start = i * chunkSizeBytes;
+      const end = Math.min(totalBytes, start + chunkSizeBytes);
+      const slice = file.slice(start, end);
+      const len = end - start;
+
+      let sent = false;
+      let lastErr: Error | null = null;
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        if (signal?.aborted) throw new Error("已取消上传");
+        try {
+          const elapsedSec = Math.max(0.15, (Date.now() - startMs) / 1000);
+          const speedBps = Math.round((sessionSentBytes + len) / elapsedSec);
+          const nextUploadedBytes = Math.min(totalBytes, uploadedBytes + len);
+          const etaSec = speedBps > 0 ? Math.ceil(Math.max(0, totalBytes - nextUploadedBytes) / speedBps) : 0;
+
+          const qs = new URLSearchParams({
+            index: String(i),
+            totalChunks: String(totalChunks),
+            totalBytes: String(totalBytes),
+            uploadedBytes: String(nextUploadedBytes),
+            speedBps: String(speedBps),
+            etaSec: String(etaSec),
+            filename: targetFilename,
+            source: "manual",
+            chunkSizeBytes: String(chunkSizeBytes),
+          });
+          const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
+          if (token) headers.Authorization = `Bearer ${token}`;
+
+          const res = await fetch(`/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`, {
+            method: "POST",
+            headers,
+            body: slice,
+            signal,
+          });
+          if (!res.ok) throw new Error(`分片 ${i + 1}/${totalChunks} 上传失败 (HTTP ${res.status})`);
+          sent = true;
+          sessionSentBytes += len;
+          uploadedBytes = nextUploadedBytes;
+          uploadedChunks += 1;
+          onProgress?.({
+            jobId,
+            filename: file.name,
+            percent: totalBytes > 0 ? Math.min(99, Math.round((uploadedBytes / totalBytes) * 100)) : 99,
+            uploadedBytes,
+            totalBytes,
+            uploadedChunks,
+            totalChunks,
+            chunkSizeBytes,
+            speedBps,
+            etaSec,
+          });
+          break;
+        } catch (err) {
+          if (signal?.aborted) throw new Error("已取消上传");
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt < 5) {
+            onProgress?.({
+              jobId,
+              filename: file.name,
+              percent: totalBytes > 0 ? Math.min(99, Math.round((uploadedBytes / totalBytes) * 100)) : 0,
+              uploadedBytes,
+              totalBytes,
+              uploadedChunks,
+              totalChunks,
+              chunkSizeBytes,
+              speedBps: 0,
+              etaSec: 0,
+              retryingAttempt: attempt,
+            });
+            await new Promise((r) => setTimeout(r, Math.min(8000, attempt * 1500)));
+          }
+        }
+      }
+      if (!sent) {
+        const errMsg = lastErr?.message || `分片 ${i + 1}/${totalChunks} 上传失败`;
+        await apiFetch(`/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
+          method: "POST",
+          body: JSON.stringify({
+            error: errMsg,
+            filename: targetFilename,
+            totalBytes,
+            uploadedBytes,
+            uploadedChunks,
+            totalChunks,
+          }),
+        }).catch(() => {});
+        throw new Error(errMsg);
+      }
+    }
+
+    const done = await apiFetch<{ job: RenderJob }>(
+      `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          filename: targetFilename,
+          totalBytes,
+          totalChunks,
+        }),
+      },
+    );
+    onProgress?.({
+      jobId,
+      filename: file.name,
+      percent: 100,
+      uploadedBytes: totalBytes,
+      totalBytes,
+      uploadedChunks: totalChunks,
+      totalChunks,
+      chunkSizeBytes,
+      speedBps: 0,
+      etaSec: 0,
+    });
+    return done;
+  },
+
   exportJianying: (
     projectId: string,
     body: { mode: "zip" | "local-worker"; draftName?: string; draftsDir?: string },
@@ -1238,6 +1469,10 @@ export interface StudioClientSettings {
       model: string;
     };
     seedance: { apiBase: string; apiKey: string; configured: boolean; model: string };
+  };
+  upload?: {
+    chunkThresholdKb: number;
+    chunkSizeKb: number;
   };
 }
 

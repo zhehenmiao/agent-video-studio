@@ -89,6 +89,10 @@ export interface StudioProviderSettings {
       model: string;
     };
   };
+  upload: {
+    chunkThresholdKb: number;
+    chunkSizeKb: number;
+  };
 }
 
 const SETTINGS_KEY = "providers_v1";
@@ -173,6 +177,10 @@ export function getEnvDefaultSettings(): StudioProviderSettings {
         apiKey: envStr("SEEDANCE_API_KEY", envStr("ARK_API_KEY")),
         model: envStr("SEEDANCE_MODEL", "doubao-seedance-1-0-pro-250528"),
       },
+    },
+    upload: {
+      chunkThresholdKb: Math.max(256, Math.min(20480, Math.round(Number(process.env.UPLOAD_CHUNK_THRESHOLD_KB || 1024)))),
+      chunkSizeKb: Math.max(256, Math.min(10240, Math.round(Number(process.env.UPLOAD_CHUNK_SIZE_KB || 1024)))),
     },
   };
 }
@@ -283,6 +291,14 @@ function deepMergeSettings(
   next.aiMedia.seedance.apiKey = mergeLeafString(next.aiMedia.seedance.apiKey, pSeedance.apiKey, true);
   next.aiMedia.seedance.model = mergeLeafString(next.aiMedia.seedance.model, pSeedance.model);
 
+  const pUpload = (patch.upload ?? {}) as Record<string, unknown>;
+  if (typeof pUpload.chunkThresholdKb === "number" && Number.isFinite(pUpload.chunkThresholdKb)) {
+    next.upload.chunkThresholdKb = Math.max(256, Math.min(20480, Math.round(pUpload.chunkThresholdKb)));
+  }
+  if (typeof pUpload.chunkSizeKb === "number" && Number.isFinite(pUpload.chunkSizeKb)) {
+    next.upload.chunkSizeKb = Math.max(256, Math.min(10240, Math.round(pUpload.chunkSizeKb)));
+  }
+
   return next;
 }
 
@@ -385,6 +401,10 @@ export class SettingsManager {
           configured: Boolean(s.aiMedia.seedance.apiKey),
           model: s.aiMedia.seedance.model,
         },
+      },
+      upload: {
+        chunkThresholdKb: s.upload.chunkThresholdKb,
+        chunkSizeKb: s.upload.chunkSizeKb,
       },
     };
   }

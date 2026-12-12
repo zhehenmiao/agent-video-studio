@@ -470,6 +470,7 @@ async function main() {
       renderMode: config.renderMode,
       worker: renderQueue.getWorkerStatus(),
       cardCount: CARD_CATALOG.length,
+      upload: settings.getEffective().upload,
     };
   });
 
@@ -2745,6 +2746,383 @@ async function main() {
     return { ok: true, id: jobId, freedBytes: res.freedBytes };
   });
 
+  // ── Render Chunked Upload & Manual/Agent Upload APIs ────────────────────
+  const getRenderChunkDir = (jobId: string) =>
+    path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
+
+  const handleRenderChunkWrite = (
+    jobId: string,
+    q: {
+      index?: string;
+      totalChunks?: string;
+      totalBytes?: string;
+      uploadedBytes?: string;
+      speedBps?: string;
+      etaSec?: string;
+      filename?: string;
+      source?: string;
+      chunkSizeBytes?: string;
+    },
+    bodyBuf: Buffer,
+  ) => {
+    const index = Number(q.index);
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error("Non-negative integer index required");
+    }
+    const dir = getRenderChunkDir(jobId);
+    fs.mkdirSync(dir, { recursive: true });
+    const partPath = path.join(dir, `${String(index).padStart(6, "0")}.part`);
+    const tmpPath = `${partPath}.tmp_${Date.now().toString(36)}`;
+    fs.writeFileSync(tmpPath, bodyBuf);
+    fs.renameSync(tmpPath, partPath);
+
+    const existing = store.getRenderJob(jobId);
+    const totalChunks = Math.max(1, Number(q.totalChunks || existing?.params?.totalChunks || 1));
+    const totalBytes = Math.max(0, Number(q.totalBytes || existing?.params?.totalBytes || 0));
+    const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part"));
+    const uploadedChunks = parts.length;
+    let diskBytes = 0;
+    for (const p of parts) {
+      try {
+        diskBytes += fs.statSync(path.join(dir, p)).size;
+      } catch {}
+    }
+    const uploadedBytes = Math.max(diskBytes, Number(q.uploadedBytes || 0));
+    const uploadProgress =
+      totalBytes > 0
+        ? Math.min(99, Math.round((uploadedBytes / totalBytes) * 100))
+        : Math.min(99, Math.round((uploadedChunks / totalChunks) * 100));
+    const speedBps = Number(q.speedBps || 0);
+    const etaSec = Number(q.etaSec || 0);
+
+    const updated = store.updateRenderJob(jobId, {
+      status: "running",
+      progress: uploadProgress,
+      error: null,
+      params: {
+        phase: "uploading",
+        renderProgress: 100,
+        uploadProgress,
+        uploadedBytes,
+        ...(totalBytes > 0 ? { totalBytes } : {}),
+        uploadedChunks,
+        totalChunks,
+        ...(Number.isFinite(speedBps) && speedBps >= 0 ? { uploadSpeedBps: Math.round(speedBps) } : {}),
+        ...(Number.isFinite(etaSec) && etaSec >= 0 ? { uploadEtaSec: Math.round(etaSec) } : {}),
+        ...(q.filename ? { filename: q.filename } : {}),
+        ...(q.source ? { uploadSource: q.source } : {}),
+        ...(q.chunkSizeBytes ? { chunkSizeBytes: Number(q.chunkSizeBytes) } : {}),
+        uploadError: null,
+      },
+    });
+    if (updated) hub.broadcastRenderJob(updated);
+    return {
+      ok: true,
+      jobId,
+      index,
+      bytes: bodyBuf.length,
+      uploadedChunks,
+      totalChunks,
+      uploadedBytes,
+      uploadProgress,
+    };
+  };
+
+  const handleRenderChunkComplete = async (
+    jobId: string,
+    body: {
+      filename?: string;
+      localOnlyPath?: string;
+      totalBytes?: number;
+      sha256?: string;
+      totalChunks?: number;
+    },
+  ) => {
+    const existing = store.getRenderJob(jobId);
+    if (!existing) throw Object.assign(new Error("Render job not found"), { statusCode: 404 });
+
+    // Direct local disk jobs (e.g., Windows JianYing draft folder write) complete without chunk upload
+    if (body.localOnlyPath) {
+      const updated = store.updateRenderJob(jobId, {
+        status: "completed",
+        progress: 100,
+        outputPath: body.localOnlyPath,
+        outputUrl: null,
+        error: null,
+        params: {
+          phase: "completed",
+          renderProgress: 100,
+          uploadProgress: 100,
+          localPath: body.localOnlyPath,
+          uploadError: null,
+          retryUploadRequested: false,
+        },
+      });
+      if (updated) hub.broadcastRenderJob(updated);
+      return updated;
+    }
+
+    const dir = getRenderChunkDir(jobId);
+    if (!fs.existsSync(dir)) {
+      throw Object.assign(new Error("No uploaded chunks found for this render job"), { statusCode: 400 });
+    }
+    const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
+    const expectedChunks = Number(body.totalChunks || existing.params?.totalChunks || 0);
+    if (expectedChunks > 0 && parts.length < expectedChunks) {
+      throw Object.assign(
+        new Error(`Missing chunks: received ${parts.length}/${expectedChunks}`),
+        { statusCode: 400 },
+      );
+    }
+
+    const isVideo = existing.kind === "mp4";
+    const targetDir = isVideo ? config.rendersDir : config.qaDir;
+    const urlPrefix = isVideo ? "/media/renders/" : "/media/qa/";
+    const defaultExt = isVideo ? "mp4" : "png";
+    const safeName = sanitizeFilename(
+      body.filename ||
+        (typeof existing.params?.filename === "string" && existing.params.filename) ||
+        `${existing.projectId}-${jobId}.${defaultExt}`,
+    );
+    const destPath = path.join(targetDir, safeName);
+    const tmpDest = `${destPath}.tmp_${Date.now().toString(36)}`;
+
+    const hasher = body.sha256 ? crypto.createHash("sha256") : null;
+    const out = fs.createWriteStream(tmpDest);
+    let writtenBytes = 0;
+    try {
+      for (const part of parts) {
+        const chunkBuf = fs.readFileSync(path.join(dir, part));
+        writtenBytes += chunkBuf.length;
+        if (hasher) hasher.update(chunkBuf);
+        if (!out.write(chunkBuf)) {
+          await new Promise<void>((r) => out.once("drain", r));
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end(() => resolve());
+        out.on("error", reject);
+      });
+
+      const expectedBytes = Number(body.totalBytes || existing.params?.totalBytes || 0);
+      if (expectedBytes > 0 && writtenBytes !== expectedBytes) {
+        throw Object.assign(
+          new Error(`Size mismatch: merged ${writtenBytes} bytes, expected ${expectedBytes} bytes`),
+          { statusCode: 400 },
+        );
+      }
+      if (hasher && body.sha256) {
+        const actualSha = hasher.digest("hex");
+        if (actualSha.toLowerCase() !== body.sha256.trim().toLowerCase()) {
+          throw Object.assign(
+            new Error(`SHA-256 mismatch: expected ${body.sha256}, got ${actualSha}`),
+            { statusCode: 400 },
+          );
+        }
+      }
+
+      fs.renameSync(tmpDest, destPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest);
+      } catch {}
+      throw err;
+    }
+
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+
+    const updated = store.updateRenderJob(jobId, {
+      status: "completed",
+      progress: 100,
+      outputPath: destPath,
+      outputUrl: `${urlPrefix}${safeName}`,
+      error: null,
+      params: {
+        phase: "completed",
+        renderProgress: 100,
+        uploadProgress: 100,
+        uploadedBytes: writtenBytes,
+        totalBytes: writtenBytes,
+        filename: safeName,
+        uploadSpeedBps: 0,
+        uploadEtaSec: 0,
+        uploadError: null,
+        retryUploadRequested: false,
+      },
+    });
+    if (updated) hub.broadcastRenderJob(updated);
+    return updated;
+  };
+
+  app.get("/api/v1/renders/upload-config", async () => {
+    const u = settings.getEffective().upload;
+    return {
+      chunkThresholdKb: u.chunkThresholdKb,
+      chunkSizeKb: u.chunkSizeKb,
+      chunkThresholdBytes: u.chunkThresholdKb * 1024,
+      chunkSizeBytes: u.chunkSizeKb * 1024,
+    };
+  });
+
+  app.post("/api/v1/renders/manual/init", async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      projectId?: string;
+      kind?: "mp4" | "still" | "contact-sheet";
+      filename?: string;
+      totalBytes?: number;
+      totalChunks?: number;
+      chunkSizeBytes?: number;
+      title?: string;
+      note?: string;
+      source?: "manual" | "agent";
+      codec?: "h264" | "h265" | "vp9-alpha";
+    };
+    const projectId = String(body.projectId || "").trim();
+    if (!projectId || !store.getProject(projectId)) {
+      return reply.code(404).send({ error: "Project not found" });
+    }
+    const rawName = sanitizeFilename(body.filename || `upload_${Date.now().toString(36)}.mp4`);
+    const ext = path.extname(rawName).toLowerCase();
+    const inferredKind: "mp4" | "still" | "contact-sheet" =
+      body.kind === "mp4" || body.kind === "still" || body.kind === "contact-sheet"
+        ? body.kind
+        : [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext)
+          ? "still"
+          : "mp4";
+    const job = store.createRenderJob(projectId, inferredKind, {
+      phase: "uploading",
+      renderProgress: 100,
+      uploadProgress: 0,
+      uploadedBytes: 0,
+      totalBytes: Math.max(0, Number(body.totalBytes || 0)),
+      uploadedChunks: 0,
+      totalChunks: Math.max(1, Number(body.totalChunks || 1)),
+      chunkSizeBytes: Number(body.chunkSizeBytes || settings.getEffective().upload.chunkSizeKb * 1024),
+      filename: `${projectId}-${Date.now().toString(36)}-${rawName}`,
+      ...(body.title?.trim() ? { title: body.title.trim().slice(0, 120) } : {}),
+      ...(body.note?.trim() ? { note: body.note.trim().slice(0, 400) } : {}),
+      ...(body.codec ? { codec: body.codec } : {}),
+      uploadSource: body.source === "agent" ? "agent" : "manual",
+    });
+    const running = store.updateRenderJob(job.id, { status: "running", progress: 0 });
+    if (running) hub.broadcastRenderJob(running);
+    return reply.code(201).send({ job: running ?? job });
+  });
+
+  app.get("/api/v1/renders/:jobId/chunk/status", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const existing = store.getRenderJob(jobId);
+    if (!existing) return reply.code(404).send({ error: "Render job not found" });
+    const dir = getRenderChunkDir(jobId);
+    const uploadedIndices: number[] = [];
+    let uploadedBytes = 0;
+    if (fs.existsSync(dir)) {
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith(".part")) continue;
+        const idx = Number(f.slice(0, -5));
+        if (Number.isInteger(idx) && idx >= 0) {
+          uploadedIndices.push(idx);
+          try {
+            uploadedBytes += fs.statSync(path.join(dir, f)).size;
+          } catch {}
+        }
+      }
+    }
+    uploadedIndices.sort((a, b) => a - b);
+    return { jobId, uploadedIndices, uploadedBytes };
+  });
+
+  app.post("/api/v1/renders/:jobId/chunk", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    if (!store.getRenderJob(jobId)) return reply.code(404).send({ error: "Render job not found" });
+    const workerHeader = request.headers["x-worker-name"];
+    if (typeof workerHeader === "string" && workerHeader.trim()) {
+      renderQueue.recordWorkerHeartbeat(workerHeader.trim());
+    }
+    const q = request.query as Record<string, string | undefined>;
+    const chunkBuf = Buffer.isBuffer(request.body)
+      ? request.body
+      : Buffer.from(typeof request.body === "string" ? request.body : "");
+    try {
+      return handleRenderChunkWrite(jobId, q, chunkBuf);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/renders/:jobId/chunk/complete", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const body = (request.body ?? {}) as {
+      filename?: string;
+      localOnlyPath?: string;
+      totalBytes?: number;
+      sha256?: string;
+      totalChunks?: number;
+    };
+    try {
+      const updated = await handleRenderChunkComplete(jobId, body);
+      return { job: updated };
+    } catch (err) {
+      const code = Number((err as { statusCode?: number }).statusCode || 400);
+      return reply.code(code).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/renders/:jobId/upload-fail", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const body = (request.body ?? {}) as {
+      error?: string;
+      localPath?: string;
+      filename?: string;
+      totalBytes?: number;
+      uploadedBytes?: number;
+      uploadedChunks?: number;
+      totalChunks?: number;
+    };
+    const msg = body.error || "云端切片上传中断，可断点续传或手动上传";
+    const updated = store.updateRenderJob(jobId, {
+      status: "failed",
+      error: `本机渲染已完成，云端上传中断：${msg}`,
+      params: {
+        phase: "upload_failed",
+        renderProgress: 100,
+        uploadError: msg,
+        uploadSpeedBps: 0,
+        uploadEtaSec: 0,
+        retryUploadRequested: false,
+        ...(body.localPath ? { localPath: body.localPath } : {}),
+        ...(body.filename ? { filename: body.filename } : {}),
+        ...(body.totalBytes !== undefined ? { totalBytes: body.totalBytes } : {}),
+        ...(body.uploadedBytes !== undefined ? { uploadedBytes: body.uploadedBytes } : {}),
+        ...(body.uploadedChunks !== undefined ? { uploadedChunks: body.uploadedChunks } : {}),
+        ...(body.totalChunks !== undefined ? { totalChunks: body.totalChunks } : {}),
+      },
+    });
+    if (!updated) return reply.code(404).send({ error: "Render job not found" });
+    hub.broadcastRenderJob(updated);
+    return { job: updated };
+  });
+
+  app.post("/api/v1/renders/:jobId/retry-upload", async (request, reply) => {
+    const { jobId } = request.params as { jobId: string };
+    const existing = store.getRenderJob(jobId);
+    if (!existing) return reply.code(404).send({ error: "Render job not found" });
+    const updated = store.updateRenderJob(jobId, {
+      status: "queued",
+      error: null,
+      params: {
+        phase: "uploading",
+        renderProgress: 100,
+        uploadError: null,
+        retryUploadRequested: true,
+      },
+    });
+    if (updated) hub.broadcastRenderJob(updated);
+    return { job: updated };
+  });
+
   app.get("/api/v1/projects/:id/renders", async (request) => {
     const { id } = request.params as { id: string };
     return { jobs: store.listRenderJobs(id, 30) };
@@ -2754,7 +3132,7 @@ async function main() {
   app.post("/api/v1/worker/heartbeat", async (request) => {
     const body = (request.body ?? {}) as { workerName?: string };
     renderQueue.recordWorkerHeartbeat(body.workerName || "local-worker");
-    return { ok: true, worker: renderQueue.getWorkerStatus() };
+    return { ok: true, worker: renderQueue.getWorkerStatus(), upload: settings.getEffective().upload };
   });
 
   app.post("/api/v1/worker/claim", async (request) => {
@@ -2772,32 +3150,47 @@ async function main() {
       if (failed) hub.broadcastRenderJob(failed);
       return { job: null };
     }
-    return { job, project };
+    return { job, project, upload: settings.getEffective().upload };
   });
 
   app.post("/api/v1/worker/jobs/:jobId/progress", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
     const body = (request.body ?? {}) as {
       progress?: number;
+      renderProgress?: number;
+      renderedFrames?: number;
+      totalFrames?: number;
+      phase?: "rendering" | "uploading";
+      localPath?: string;
+      filename?: string;
+      totalBytes?: number;
       workerName?: string;
       webglMode?: "hardware-gpu" | "software-gl";
       webglRenderer?: string;
     };
     if (body.workerName) renderQueue.recordWorkerHeartbeat(body.workerName);
-    const extraParams =
-      body.webglMode || body.webglRenderer
-        ? {
-            ...(body.webglMode ? { webglMode: body.webglMode } : {}),
-            ...(body.webglRenderer ? { webglRenderer: body.webglRenderer } : {}),
-            ...(body.webglMode === "software-gl"
-              ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
-              : {}),
-          }
-        : undefined;
+    const renderPct =
+      body.renderProgress !== undefined
+        ? Math.max(0, Math.min(100, Number(body.renderProgress)))
+        : Math.max(0, Math.min(100, Number(body.progress ?? 0)));
+    const extraParams: Record<string, unknown> = {
+      phase: body.phase ?? "rendering",
+      renderProgress: renderPct,
+      ...(body.renderedFrames !== undefined ? { renderedFrames: body.renderedFrames } : {}),
+      ...(body.totalFrames !== undefined ? { totalFrames: body.totalFrames } : {}),
+      ...(body.localPath ? { localPath: body.localPath } : {}),
+      ...(body.filename ? { filename: body.filename } : {}),
+      ...(body.totalBytes !== undefined ? { totalBytes: body.totalBytes } : {}),
+      ...(body.webglMode ? { webglMode: body.webglMode } : {}),
+      ...(body.webglRenderer ? { webglRenderer: body.webglRenderer } : {}),
+      ...(body.webglMode === "software-gl"
+        ? { softwareGlWarning: "software-gl (无 GPU，SwiftShader 软件渲染速度较慢)" }
+        : {}),
+    };
     const updated = store.updateRenderJob(jobId, {
       status: "running",
-      progress: Math.max(0, Math.min(99, Number(body.progress ?? 0))),
-      ...(extraParams ? { params: extraParams } : {}),
+      progress: Math.max(0, Math.min(99, Number(body.progress ?? renderPct))),
+      params: extraParams,
     });
     if (!updated) return reply.code(404).send({ error: "Render job not found" });
     hub.broadcastRenderJob(updated);
@@ -2807,7 +3200,7 @@ async function main() {
   app.post("/api/v1/worker/jobs/:jobId/fail", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
     const body = (request.body ?? {}) as { error?: string };
-    const chunkDir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
+    const chunkDir = getRenderChunkDir(jobId);
     if (fs.existsSync(chunkDir)) {
       try {
         fs.rmSync(chunkDir, { recursive: true, force: true });
@@ -2816,6 +3209,7 @@ async function main() {
     const updated = store.updateRenderJob(jobId, {
       status: "failed",
       error: body.error || "Worker render failed",
+      params: { phase: "failed", retryUploadRequested: false },
     });
     if (!updated) return reply.code(404).send({ error: "Render job not found" });
     hub.broadcastRenderJob(updated);
@@ -2824,76 +3218,38 @@ async function main() {
 
   app.post("/api/v1/worker/jobs/:jobId/chunk", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
+    if (!store.getRenderJob(jobId)) return reply.code(404).send({ error: "Render job not found" });
     const workerHeader = request.headers["x-worker-name"];
     if (typeof workerHeader === "string" && workerHeader.trim()) {
       renderQueue.recordWorkerHeartbeat(workerHeader.trim());
     }
-    const q = request.query as { index?: string };
-    const index = Number(q.index);
-    if (!Number.isInteger(index) || index < 0) {
-      return reply.code(400).send({ error: "Non-negative integer index required" });
-    }
-    const dir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
-    fs.mkdirSync(dir, { recursive: true });
+    const q = request.query as Record<string, string | undefined>;
     const chunkBuf = Buffer.isBuffer(request.body)
       ? request.body
       : Buffer.from(typeof request.body === "string" ? request.body : "");
-    fs.writeFileSync(path.join(dir, `${String(index).padStart(6, "0")}.part`), chunkBuf);
-    store.touchRenderJob(jobId);
-    return { ok: true, jobId, index, bytes: chunkBuf.length };
+    try {
+      return handleRenderChunkWrite(jobId, { ...q, source: q.source || "worker" }, chunkBuf);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post("/api/v1/worker/jobs/:jobId/complete", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
-    const existing = store.getRenderJob(jobId);
-    if (!existing) return reply.code(404).send({ error: "Render job not found" });
-    const body = (request.body ?? {}) as { filename?: string; localOnlyPath?: string };
-
-    // Direct local disk jobs (e.g., Windows JianYing draft folder write) complete without chunk upload
-    if (body.localOnlyPath) {
-      const updated = store.updateRenderJob(jobId, {
-        status: "completed",
-        progress: 100,
-        outputPath: body.localOnlyPath,
-        outputUrl: null,
-        error: null,
-      });
-      if (updated) hub.broadcastRenderJob(updated);
+    const body = (request.body ?? {}) as {
+      filename?: string;
+      localOnlyPath?: string;
+      totalBytes?: number;
+      sha256?: string;
+      totalChunks?: number;
+    };
+    try {
+      const updated = await handleRenderChunkComplete(jobId, body);
       return { job: updated };
+    } catch (err) {
+      const code = Number((err as { statusCode?: number }).statusCode || 400);
+      return reply.code(code).send({ error: err instanceof Error ? err.message : String(err) });
     }
-
-    const dir = path.join(config.chunksDir, `render_${sanitizeFilename(jobId)}`);
-    if (!fs.existsSync(dir)) {
-      return reply.code(400).send({ error: "No uploaded chunks found for this render job" });
-    }
-    const parts = fs.readdirSync(dir).filter((f) => f.endsWith(".part")).sort();
-    const isVideo = existing.kind === "mp4";
-    const targetDir = isVideo ? config.rendersDir : config.qaDir;
-    const urlPrefix = isVideo ? "/media/renders/" : "/media/qa/";
-    const safeName = sanitizeFilename(
-      body.filename || `${existing.projectId}-${jobId}.${isVideo ? "mp4" : "png"}`,
-    );
-    const destPath = path.join(targetDir, safeName);
-
-    const out = fs.createWriteStream(destPath);
-    for (const part of parts) {
-      out.write(fs.readFileSync(path.join(dir, part)));
-    }
-    await new Promise<void>((resolve, reject) => {
-      out.end(() => resolve());
-      out.on("error", reject);
-    });
-    fs.rmSync(dir, { recursive: true, force: true });
-
-    const updated = store.updateRenderJob(jobId, {
-      status: "completed",
-      progress: 100,
-      outputPath: destPath,
-      outputUrl: `${urlPrefix}${safeName}`,
-      error: null,
-    });
-    if (updated) hub.broadcastRenderJob(updated);
-    return { job: updated };
   });
 
   // ── Serve Built Web Workbench in Single-Container Production Mode ───────

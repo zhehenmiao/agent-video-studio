@@ -1062,6 +1062,7 @@ const DirectorConsoleApp: React.FC = () => {
       {showRenderVault && (
         <RenderVaultModal
           currentProjectId={project?.id ?? null}
+          projects={projects}
           collections={collections}
           onSelectProject={(pid) => void loadProject(pid)}
           onRenderDeleted={(jobId) => setRenderJobs((prev) => prev.filter((j) => j.id !== jobId))}

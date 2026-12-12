@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Archive,
   Check,
@@ -10,12 +10,20 @@ import {
   Image as ImageIcon,
   KeyRound,
   Loader2,
+  RefreshCw,
   Terminal,
   Trash2,
+  UploadCloud,
   X,
 } from "lucide-react";
 import type { RenderJob, WorkflowId } from "@studio/schema";
-import { getSavedToken, setSavedToken, type ServerInfo } from "../api";
+import {
+  getSavedToken,
+  setSavedToken,
+  studioApi,
+  type RenderUploadProgress,
+  type ServerInfo,
+} from "../api";
 
 export const ConnectAgentModal: React.FC<{
   info: ServerInfo | null;
@@ -203,6 +211,55 @@ export const ExportAndQaModal: React.FC<{
   const [activePlatformId, setActivePlatformId] = useState<string | null>(null);
   const [jyBusy, setJyBusy] = useState<null | "zip" | "local-worker">(null);
   const [resBusy, setResBusy] = useState(false);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [manualUploadState, setManualUploadState] = useState<RenderUploadProgress | null>(null);
+  const [manualUploadErr, setManualUploadErr] = useState<string | null>(null);
+  const manualFileRef = useRef<HTMLInputElement>(null);
+  const manualTargetJobRef = useRef<RenderJob | null>(null);
+
+  const formatSpeed = (bps: number) => {
+    if (!bps || bps <= 0) return "计算中...";
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+    return `${(bps / 1024).toFixed(0)} KB/s`;
+  };
+  const formatMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+
+  const triggerManualReupload = (job: RenderJob) => {
+    manualTargetJobRef.current = job;
+    setManualUploadErr(null);
+    if (manualFileRef.current) {
+      manualFileRef.current.value = "";
+      manualFileRef.current.click();
+    }
+  };
+
+  const handleManualFileChosen = async (file: File | undefined) => {
+    const target = manualTargetJobRef.current;
+    manualTargetJobRef.current = null;
+    if (!file || !target) return;
+    setManualUploadErr(null);
+    try {
+      await studioApi.uploadRenderFileChunked({
+        file,
+        projectId: target.projectId,
+        jobId: target.id,
+        onProgress: (p) => setManualUploadState(p),
+      });
+      setManualUploadState(null);
+    } catch (err) {
+      setManualUploadErr(err instanceof Error ? err.message : "手动补传失败");
+      setManualUploadState(null);
+    }
+  };
+
+  const handleWorkerResumeUpload = async (jobId: string) => {
+    setRetryingJobId(jobId);
+    try {
+      await studioApi.retryRenderUpload(jobId);
+    } finally {
+      setRetryingJobId(null);
+    }
+  };
 
   const isPortrait = currentHeight > currentWidth;
   const platformPresets = [
@@ -676,111 +733,258 @@ export const ExportAndQaModal: React.FC<{
                 暂无渲染记录，点击上方按钮开始导出 MP4 或生成视觉自检图。
               </div>
             ) : (
-              jobs.map((job) => (
-                <div
-                  key={job.id}
-                  className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold text-xs">
-                        {job.kind === "mp4"
-                          ? `视频 (${String(job.params?.codec || "h264").toUpperCase()})`
-                          : job.kind === "still"
-                            ? "单帧 PNG"
-                            : job.kind === "jianying-draft"
-                              ? "剪映直写草稿"
-                              : "4×2 拼图"}
-                      </span>
-                      <span className="font-mono text-[0.8125rem] text-[var(--ba-muted)]">{job.id}</span>
-                      {job.params?.webglMode === "software-gl" && (
-                        <span
-                          title={String(
-                            job.params?.softwareGlWarning ||
-                              "无 GPU，SwiftShader 软件 WebGL 渲染（速度较慢）",
-                          )}
-                          className="px-1.5 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)] font-mono text-xs font-bold"
-                        >
-                          software-gl
+              jobs.map((job) => {
+                const p = (job.params ?? {}) as Record<string, unknown>;
+                const phase = String(p.phase || "");
+                const isUploadFailed = phase === "upload_failed";
+                const isUploading = job.status === "running" && phase === "uploading";
+                const isRendering = job.status === "running" && !isUploading;
+                const renderPct =
+                  job.status === "completed" || isUploading || isUploadFailed
+                    ? 100
+                    : typeof p.renderProgress === "number"
+                      ? p.renderProgress
+                      : job.progress;
+                const liveManual = manualUploadState?.jobId === job.id ? manualUploadState : null;
+                const uploadPct = liveManual
+                  ? liveManual.percent
+                  : job.status === "completed"
+                    ? 100
+                    : typeof p.uploadProgress === "number"
+                      ? p.uploadProgress
+                      : 0;
+                const uploadedBytes = liveManual ? liveManual.uploadedBytes : Number(p.uploadedBytes || 0);
+                const totalBytes = liveManual ? liveManual.totalBytes : Number(p.totalBytes || 0);
+                const speedBps = liveManual ? liveManual.speedBps : Number(p.uploadSpeedBps || 0);
+                const etaSec = liveManual ? liveManual.etaSec : Number(p.uploadEtaSec || 0);
+                const uploadedChunks = liveManual ? liveManual.uploadedChunks : Number(p.uploadedChunks || 0);
+                const totalChunks = liveManual ? liveManual.totalChunks : Number(p.totalChunks || 0);
+                const renderedFrames = Number(p.renderedFrames || 0);
+                const totalFramesParam = Number(p.totalFrames || 0);
+                const localPath = typeof p.localPath === "string" ? p.localPath : "";
+                const showDualBars =
+                  job.status === "running" || job.status === "queued" || isUploadFailed || Boolean(liveManual);
+
+                return (
+                  <div
+                    key={job.id}
+                    className="p-3.5 rounded-2xl border border-[var(--ba-border)] bg-[var(--ba-panel)] ba-shadow-sm space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--ba-soft)] text-[var(--ba-blue-text)] font-bold text-xs">
+                          {job.kind === "mp4"
+                            ? `视频 (${String(p.codec || "h264").toUpperCase()})`
+                            : job.kind === "still"
+                              ? "单帧 PNG"
+                              : job.kind === "jianying-draft"
+                                ? "剪映直写草稿"
+                                : "4×2 拼图"}
                         </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {job.status === "running" && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-blue-text)]" />
-                      )}
-                      <span
-                        className={`text-[0.8125rem] font-bold ${
-                          job.status === "completed"
-                            ? "text-[var(--ba-blue-text)]"
-                            : job.status === "failed"
-                              ? "text-[var(--ba-pink-text)]"
-                              : "text-[var(--ba-icon)]"
-                        }`}
-                      >
-                        {job.status === "completed"
-                          ? "已完成"
-                          : job.status === "failed"
-                            ? "失败"
-                            : job.status === "running"
-                              ? `渲染中 ${job.progress}%`
-                              : "排队中"}
-                      </span>
-                      {job.status === "completed" && job.outputUrl && (
-                        <a
-                          href={job.outputUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold"
+                        <span className="font-mono text-[0.8125rem] text-[var(--ba-muted)]">{job.id}</span>
+                        {p.uploadSource === "agent" && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] text-xs font-bold">
+                            Agent 上传
+                          </span>
+                        )}
+                        {p.uploadSource === "manual" && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[var(--ba-soft)] border border-[var(--ba-border)] text-[var(--ba-blue-text)] text-xs font-bold">
+                            手动上传
+                          </span>
+                        )}
+                        {p.webglMode === "software-gl" && (
+                          <span
+                            title={String(
+                              p.softwareGlWarning || "无 GPU，SwiftShader 软件 WebGL 渲染（速度较慢）",
+                            )}
+                            className="px-1.5 py-0.5 rounded-full bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] text-[var(--ba-yellow-text)] font-mono text-xs font-bold"
+                          >
+                            software-gl
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {(job.status === "running" || Boolean(liveManual)) && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ba-blue-text)]" />
+                        )}
+                        <span
+                          className={`text-[0.8125rem] font-bold ${
+                            job.status === "completed"
+                              ? "text-[var(--ba-blue-text)]"
+                              : isUploadFailed
+                                ? "text-[var(--ba-yellow-text)]"
+                                : job.status === "failed"
+                                  ? "text-[var(--ba-pink-text)]"
+                                  : "text-[var(--ba-icon)]"
+                          }`}
                         >
-                          <Download className="w-3 h-3" /> 打开 / 下载
-                        </a>
-                      )}
-                      {onDeleteJob && (
-                        <button
-                          onClick={() => void onDeleteJob(job.id)}
-                          title="删除该渲染记录及产物文件"
-                          className="p-1.5 rounded-lg border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                          {job.status === "completed"
+                            ? "渲染与上传已完成"
+                            : isUploadFailed
+                              ? "本机已成片 · 上传中断"
+                              : job.status === "failed"
+                                ? "渲染失败"
+                                : isUploading || liveManual
+                                  ? `云端切片上传 ${uploadPct}%`
+                                  : isRendering
+                                    ? `渲染中 ${renderPct}%`
+                                    : "排队中"}
+                        </span>
+                        {job.status === "completed" && job.outputUrl && (
+                          <a
+                            href={job.outputUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            download
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white font-bold"
+                          >
+                            <Download className="w-3 h-3" /> 打开 / 下载
+                          </a>
+                        )}
+                        {onDeleteJob && (
+                          <button
+                            onClick={() => void onDeleteJob(job.id)}
+                            title="删除该渲染记录及产物文件"
+                            className="p-1.5 rounded-lg border border-[var(--ba-pink-border)] bg-[var(--ba-pink-bg)] hover:bg-[var(--ba-pink-hover)] text-[var(--ba-pink-text)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {job.status === "completed" && !job.outputUrl && job.outputPath && (
-                    <div className="text-[0.8125rem] font-mono text-[var(--ba-blue-text)] break-all">
-                      本机落盘路径：{job.outputPath}
-                    </div>
-                  )}
 
-                  {(job.status === "running" || job.status === "queued") && (
-                    <div className="h-1.5 rounded-full bg-[var(--ba-soft)] overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-[var(--ba-primary)] to-[var(--ba-accent)] transition-all"
-                        style={{ width: `${Math.max(4, job.progress)}%` }}
-                      />
-                    </div>
-                  )}
+                    {/* Dual Progress Bars: 1) Render Progress  2) Cloud Chunked Upload Progress */}
+                    {showDualBars && (
+                      <div className="space-y-2 pt-1">
+                        {/* Bar 1: Render Progress */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-[var(--ba-text)]">
+                              ① 渲染进度
+                              {renderedFrames > 0 && totalFramesParam > 0 && renderPct < 100
+                                ? `（第 ${renderedFrames}/${totalFramesParam} 帧）`
+                                : renderPct >= 100
+                                  ? "（已完成 · 本机已落盘）"
+                                  : ""}
+                            </span>
+                            <span className="font-mono font-bold text-[var(--ba-blue-text)]">{renderPct}%</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[var(--ba-soft)] overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--ba-primary)] transition-all"
+                              style={{ width: `${Math.max(renderPct > 0 ? 4 : 0, renderPct)}%` }}
+                            />
+                          </div>
+                        </div>
 
-                  {job.error && (
-                    <div className="text-[var(--ba-pink-text)] font-mono text-[0.8125rem]">{job.error}</div>
-                  )}
-
-                  {job.status === "completed" &&
-                    job.outputUrl &&
-                    job.outputUrl.endsWith(".png") && (
-                      <img
-                        src={job.outputUrl}
-                        alt={job.id}
-                        className="w-full rounded-xl border border-[var(--ba-border)] mt-1"
-                      />
+                        {/* Bar 2: Cloud Chunked Upload Progress */}
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-[var(--ba-text)]">
+                              ② 云端切片上传
+                              {totalBytes > 0
+                                ? `（${formatMb(uploadedBytes)} / ${formatMb(totalBytes)} · 分片 ${uploadedChunks}/${totalChunks || 1}）`
+                                : ""}
+                            </span>
+                            <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
+                              {isUploading || liveManual
+                                ? `${uploadPct}% · ${formatSpeed(speedBps)}${etaSec > 0 ? ` · 剩余 ${etaSec}s` : ""}`
+                                : isUploadFailed
+                                  ? `${uploadPct}%（已暂停，可断点续传）`
+                                  : renderPct < 100
+                                    ? "等待渲染完成"
+                                    : `${uploadPct}%`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[var(--ba-soft)] overflow-hidden">
+                            <div
+                              className={`h-full transition-all ${
+                                isUploadFailed
+                                  ? "bg-amber-500"
+                                  : "bg-gradient-to-r from-cyan-500 to-[var(--ba-primary)]"
+                              }`}
+                              style={{ width: `${Math.max(uploadPct > 0 ? 3 : 0, uploadPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
                     )}
-                </div>
-              ))
+
+                    {/* Interrupted upload recovery actions */}
+                    {isUploadFailed && (
+                      <div className="p-2.5 rounded-xl bg-[var(--ba-yellow-bg)] border border-[var(--ba-yellow-border)] space-y-2">
+                        <div className="text-xs text-[var(--ba-yellow-text)] font-semibold">
+                          视频已在你的电脑渲染完成并保存，仅云端上传中断（已传分片已保留，可直接续传）：
+                        </div>
+                        {localPath && (
+                          <div className="text-xs font-mono text-[var(--ba-text)] break-all">
+                            本机路径：{localPath}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {localPath && (
+                            <button
+                              type="button"
+                              disabled={retryingJobId === job.id || !workerOnline}
+                              onClick={() => void handleWorkerResumeUpload(job.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ba-primary)] hover:bg-[var(--ba-primary-hover)] text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                            >
+                              {retryingJobId === job.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              {workerOnline ? "让本机 Worker 断点续传" : "Worker 离线（启动后可一键续传）"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => triggerManualReupload(job)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--ba-border)] bg-[var(--ba-panel)] hover:bg-[var(--ba-soft)] text-[var(--ba-blue-text)] text-xs font-bold cursor-pointer"
+                          >
+                            <UploadCloud className="w-3.5 h-3.5" />
+                            手动选本地文件切片补传
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {manualUploadErr && isUploadFailed && (
+                      <div className="text-xs text-[var(--ba-pink-text)] font-mono">{manualUploadErr}</div>
+                    )}
+
+                    {job.status === "completed" && !job.outputUrl && job.outputPath && (
+                      <div className="text-[0.8125rem] font-mono text-[var(--ba-blue-text)] break-all">
+                        本机落盘路径：{job.outputPath}
+                      </div>
+                    )}
+
+                    {job.error && !isUploadFailed && (
+                      <div className="text-[var(--ba-pink-text)] font-mono text-[0.8125rem]">{job.error}</div>
+                    )}
+
+                    {job.status === "completed" &&
+                      job.outputUrl &&
+                      job.outputUrl.endsWith(".png") && (
+                        <img
+                          src={job.outputUrl}
+                          alt={job.id}
+                          className="w-full rounded-xl border border-[var(--ba-border)] mt-1"
+                        />
+                      )}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
+        <input
+          ref={manualFileRef}
+          type="file"
+          accept="video/mp4,video/webm,video/quicktime,image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(e) => void handleManualFileChosen(e.target.files?.[0])}
+        />
       </div>
     </div>
   );
