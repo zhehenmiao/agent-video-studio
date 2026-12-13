@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   createHyperframesStarter,
+  type AudioTrackItem,
   type CaptionStylePreset,
   type MediaAsset,
   type ThemeSkinPreset,
@@ -142,6 +143,58 @@ function formatClock(sec: number): string {
   const s = Math.floor(safe % 60);
   const cs = Math.floor((safe - Math.floor(safe)) * 100);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+}
+
+const VOICE_NAME_RE = /voice|配音|人声|口播|narration|vocal|dub|speech|tts/i;
+const SFX_NAME_RE = /(?:^|[\W_])(sfx|se)(?:$|[\W_])|音效|sound[_\s-]?effect/i;
+const BGM_NAME_RE = /(?:^|[\W_])bgm(?:$|[\W_])|配乐|背景音|music/i;
+
+function getEffectiveTrackDuration(
+  t: AudioTrackItem,
+  asset: MediaAsset | undefined,
+  el: HTMLAudioElement | undefined,
+  fallbackSec: number,
+): number {
+  const trim = t.trimStartSec ?? 0;
+  if (typeof t.durationSec === "number" && Number.isFinite(t.durationSec) && t.durationSec > 0) {
+    return t.durationSec;
+  }
+  if (typeof asset?.durationSec === "number" && Number.isFinite(asset.durationSec) && asset.durationSec > 0) {
+    return Math.max(0.05, asset.durationSec - trim);
+  }
+  if (el && Number.isFinite(el.duration) && el.duration > 0) {
+    return Math.max(0.05, el.duration - trim);
+  }
+  return fallbackSec;
+}
+
+function isLongAudioTrack(t: AudioTrackItem, asset: MediaAsset | undefined): boolean {
+  const dur = t.durationSec ?? asset?.durationSec;
+  if (typeof dur === "number" && Number.isFinite(dur) && dur > 0) {
+    return dur >= 5;
+  }
+  if (t.kind === "sfx") return false;
+  const label = `${t.id} ${t.name}`;
+  if (SFX_NAME_RE.test(label)) return false;
+  return t.kind === "voice" || t.kind === "bgm" || VOICE_NAME_RE.test(label) || BGM_NAME_RE.test(label);
+}
+
+function scoreMasterAudioTrack(t: AudioTrackItem, dur: number): number {
+  const label = `${t.id} ${t.name}`;
+  const looksSfx = t.kind === "sfx" || SFX_NAME_RE.test(label);
+  const looksBgm = t.kind === "bgm" || BGM_NAME_RE.test(label);
+  const looksVoice = VOICE_NAME_RE.test(label) && !looksSfx && !looksBgm;
+  let tier = 0;
+  if (looksVoice) {
+    tier = 3;
+  } else if (t.kind === "voice" && !looksSfx && !looksBgm && dur >= 5) {
+    tier = 2;
+  } else if (!looksSfx && dur >= 5) {
+    tier = 1;
+  } else if (!looksSfx) {
+    tier = 0.5;
+  }
+  return tier * 1_000_000 + Math.min(dur, 999_999);
 }
 
 export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
@@ -334,41 +387,155 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     [totalSec],
   );
 
-  const syncAudioElements = useCallback(
-    (timeSec: number, playing: boolean) => {
+  const pickMasterAudioTrack = useCallback(
+    (
+      timeSec: number,
+    ): {
+      track: AudioTrackItem;
+      el: HTMLAudioElement;
+      dur: number;
+      targetOffset: number;
+    } | null => {
+      if (mutedPreview) return null;
       const tracks = project.audioTracks ?? [];
+      let best: {
+        track: AudioTrackItem;
+        el: HTMLAudioElement;
+        dur: number;
+        targetOffset: number;
+        score: number;
+      } | null = null;
+
+      for (const t of tracks) {
+        if (t.muted) continue;
+        const el = audioRefs.current.get(t.id);
+        if (!el || el.error) continue;
+        const asset = mergedAssets[t.assetId];
+        if (!asset) continue;
+
+        const dur = getEffectiveTrackDuration(t, asset, el, totalSec);
+        const inRange = timeSec >= t.startSec && timeSec < t.startSec + dur;
+        if (!inRange) continue;
+
+        const targetOffset = Math.max(0, (t.trimStartSec ?? 0) + (timeSec - t.startSec));
+        const mediaDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
+        if (Number.isFinite(mediaDur) && targetOffset >= mediaDur - 0.02) continue;
+
+        const score = scoreMasterAudioTrack(t, dur);
+        if (!best || score > best.score) {
+          best = { track: t, el, dur, targetOffset, score };
+        }
+      }
+      return best;
+    },
+    [mergedAssets, mutedPreview, project.audioTracks, totalSec],
+  );
+
+  const syncAudioElements = useCallback(
+    (
+      timeSec: number,
+      playing: boolean,
+      opts?: {
+        masterTrackId?: string | null;
+        forceAlign?: boolean;
+        holdForMasterBuffer?: boolean;
+      },
+    ) => {
+      const tracks = project.audioTracks ?? [];
+      const masterTrackId = opts?.masterTrackId ?? null;
+      const forceAlign = Boolean(opts?.forceAlign);
+      const holdForMasterBuffer = Boolean(opts?.holdForMasterBuffer);
+
       for (const t of tracks) {
         const el = audioRefs.current.get(t.id);
         if (!el) continue;
         const asset = mergedAssets[t.assetId];
         if (!asset) continue;
 
-        const dur = t.durationSec ?? asset.durationSec ?? totalSec;
+        const dur = getEffectiveTrackDuration(t, asset, el, totalSec);
         const inRange = timeSec >= t.startSec && timeSec < t.startSec + dur;
         const targetOffset = Math.max(0, (t.trimStartSec ?? 0) + (timeSec - t.startSec));
+        const mediaDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
+        const pastMediaEnd = Number.isFinite(mediaDur) && targetOffset >= mediaDur - 0.02;
+
+        // Upgrade short SFX tracks from metadata -> auto 5s ahead of playhead so they don't compete on initial load
+        if (
+          el.preload !== "auto" &&
+          timeSec >= t.startSec - 5 &&
+          timeSec < t.startSec + dur &&
+          !pastMediaEnd
+        ) {
+          el.preload = "auto";
+          if (el.paused && !inRange && el.readyState < 2) {
+            try {
+              el.load();
+            } catch {}
+          }
+        }
 
         el.muted = mutedPreview || Boolean(t.muted);
         el.volume = Math.max(0, Math.min(1, t.volume ?? 1));
-        if (el.playbackRate !== playbackRate) {
-          el.playbackRate = playbackRate;
+
+        const isMaster = masterTrackId !== null && t.id === masterTrackId;
+
+        if (!inRange || pastMediaEnd || !playing || (holdForMasterBuffer && !isMaster)) {
+          if (!el.paused) el.pause();
+          if (el.playbackRate !== playbackRate) {
+            el.playbackRate = playbackRate;
+          }
+          if (inRange && !pastMediaEnd && (forceAlign || Math.abs(el.currentTime - targetOffset) > 0.08)) {
+            try {
+              el.currentTime = targetOffset;
+            } catch {}
+          }
+          continue;
         }
 
-        if (!inRange || !playing) {
-          if (!el.paused) el.pause();
-          if (inRange && Math.abs(el.currentTime - targetOffset) > 0.15) {
+        if (el.paused) {
+          // Align currentTime BEFORE calling play() to avoid frame-one audio/visual offset
+          if (forceAlign || Math.abs(el.currentTime - targetOffset) > 0.015) {
             try {
               el.currentTime = targetOffset;
             } catch {}
           }
-        } else {
-          if (Math.abs(el.currentTime - targetOffset) > 0.25) {
-            try {
-              el.currentTime = targetOffset;
-            } catch {}
+          if (el.playbackRate !== playbackRate) {
+            el.playbackRate = playbackRate;
           }
-          if (el.paused) {
+          if (!el.ended || targetOffset < mediaDur - 0.05) {
             void el.play().catch(() => undefined);
           }
+          continue;
+        }
+
+        if (isMaster) {
+          if (el.playbackRate !== playbackRate) {
+            el.playbackRate = playbackRate;
+          }
+          if (forceAlign && Math.abs(el.currentTime - targetOffset) > 0.05) {
+            try {
+              el.currentTime = targetOffset;
+            } catch {}
+          }
+          continue;
+        }
+
+        // Slave track synchronization: hard seek > 0.08s, smooth ±3% playbackRate catch-up in (0.025s, 0.08s]
+        const drift = targetOffset - el.currentTime;
+        const absDrift = Math.abs(drift);
+        if (forceAlign || absDrift > 0.08) {
+          try {
+            el.currentTime = targetOffset;
+          } catch {}
+          if (el.playbackRate !== playbackRate) {
+            el.playbackRate = playbackRate;
+          }
+        } else if (absDrift > 0.025) {
+          const nudged = Number((playbackRate * (drift > 0 ? 1.03 : 0.97)).toFixed(4));
+          if (Math.abs(el.playbackRate - nudged) > 0.001) {
+            el.playbackRate = nudged;
+          }
+        } else if (el.playbackRate !== playbackRate) {
+          el.playbackRate = playbackRate;
         }
       }
     },
@@ -420,15 +587,110 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     let startWall = performance.now();
     let startMediaSec = frameRef.current / fps;
     if (startMediaSec >= totalSec - 0.04) startMediaSec = 0;
+    let lastRenderedSec = startMediaSec;
+    let bufferingSinceWall: number | null = null;
+    let masterBlockedPlay = false;
+
+    // Pre-align active audio tracks and start Master audio immediately on play trigger
+    const initialMaster = pickMasterAudioTrack(startMediaSec);
+    if (initialMaster) {
+      const el = initialMaster.el;
+      if (el.preload !== "auto") el.preload = "auto";
+      el.muted = mutedPreview || Boolean(initialMaster.track.muted);
+      el.volume = Math.max(0, Math.min(1, initialMaster.track.volume ?? 1));
+      el.playbackRate = playbackRate;
+      if (Math.abs(el.currentTime - initialMaster.targetOffset) > 0.015) {
+        try {
+          el.currentTime = initialMaster.targetOffset;
+        } catch {}
+      }
+      if (el.paused) {
+        void el.play().catch((err) => {
+          if (err && (err.name === "NotAllowedError" || err.name === "NotSupportedError")) {
+            masterBlockedPlay = true;
+          }
+        });
+      }
+      const needBufferHold = !masterBlockedPlay && !el.error && (el.readyState < 3 || el.seeking);
+      syncAudioElements(startMediaSec, true, {
+        masterTrackId: initialMaster.track.id,
+        forceAlign: true,
+        holdForMasterBuffer: needBufferHold,
+      });
+    } else {
+      syncAudioElements(startMediaSec, true, { forceAlign: true });
+    }
 
     const tick = (now: number) => {
-      const elapsed = ((now - startWall) / 1000) * playbackRate;
-      let nextSec = startMediaSec + elapsed;
+      const wallSec = startMediaSec + ((now - startWall) / 1000) * playbackRate;
+      const master = pickMasterAudioTrack(lastRenderedSec) ?? pickMasterAudioTrack(wallSec);
+
+      // Freeze wall clock while Master audio is buffering/seeking (readyState < 3) so visuals never run ahead of voice
+      if (
+        master &&
+        !masterBlockedPlay &&
+        !master.el.error &&
+        !master.el.ended &&
+        (master.el.readyState < 3 || master.el.seeking)
+      ) {
+        if (bufferingSinceWall === null) bufferingSinceWall = now;
+        if (now - bufferingSinceWall < 5000) {
+          startWall = now;
+          startMediaSec = lastRenderedSec;
+          if (master.el.preload !== "auto") master.el.preload = "auto";
+          if (master.el.paused && !master.el.seeking) {
+            if (Math.abs(master.el.currentTime - master.targetOffset) > 0.05) {
+              try {
+                master.el.currentTime = master.targetOffset;
+              } catch {}
+            }
+            void master.el.play().catch((err) => {
+              if (err && (err.name === "NotAllowedError" || err.name === "NotSupportedError")) {
+                masterBlockedPlay = true;
+              }
+            });
+          }
+          syncAudioElements(lastRenderedSec, true, {
+            masterTrackId: master.track.id,
+            holdForMasterBuffer: true,
+          });
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+      } else {
+        bufferingSinceWall = null;
+      }
+
+      // Audio-Master Clock: drive visuals directly from playing Master audio, calibrating wall clock for seamless fallback
+      let nextSec = wallSec;
+      let activeMasterId: string | null = null;
+      let looped = false;
+
+      if (
+        master &&
+        !master.el.paused &&
+        master.el.readyState >= 2 &&
+        !master.el.ended &&
+        !master.el.seeking
+      ) {
+        const audioSec =
+          master.track.startSec + (master.el.currentTime - (master.track.trimStartSec ?? 0));
+        if (Number.isFinite(audioSec)) {
+          nextSec = Math.max(0, Math.min(totalSec, audioSec));
+          activeMasterId = master.track.id;
+          startWall = now;
+          startMediaSec = nextSec;
+        }
+      }
+
       if (nextSec >= totalSec) {
         if (loopPlay) {
           startWall = now;
           startMediaSec = 0;
           nextSec = 0;
+          lastRenderedSec = 0;
+          looped = true;
+          activeMasterId = null;
         } else {
           const endFrame = totalFrames - 1;
           frameRef.current = endFrame;
@@ -439,9 +701,14 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
           return;
         }
       }
+
+      lastRenderedSec = nextSec;
       const nextFrame = Math.min(totalFrames - 1, Math.floor(nextSec * fps));
       sendSeek(nextSec);
-      syncAudioElements(nextSec, true);
+      syncAudioElements(nextSec, true, {
+        masterTrackId: activeMasterId,
+        forceAlign: looped,
+      });
       if (nextFrame !== frameRef.current) {
         frameRef.current = nextFrame;
         onFrameChange(nextFrame);
@@ -458,7 +725,9 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
     fps,
     isPlaying,
     loopPlay,
+    mutedPreview,
     onFrameChange,
+    pickMasterAudioTrack,
     playbackRate,
     sendSeek,
     syncAudioElements,
@@ -650,7 +919,7 @@ export const HyperframesPlayer: React.FC<HyperframesPlayerProps> = ({
             <audio
               key={t.id}
               src={asset.url}
-              preload="auto"
+              preload={isLongAudioTrack(t, asset) ? "auto" : "metadata"}
               ref={(el) => {
                 if (el) audioRefs.current.set(t.id, el);
                 else audioRefs.current.delete(t.id);

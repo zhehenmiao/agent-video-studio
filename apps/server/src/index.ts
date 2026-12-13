@@ -239,20 +239,38 @@ async function main() {
   });
 
   // ── Media Static Files (STRICTLY scoped to assets/renders/qa — NEVER expose studio.sqlite!) ──
+  // /media/assets/* filenames include immutable random assetIds, so long-lived immutable caching + Range (206)
+  // lets browser disk cache serve 2K PNGs and audio instantly on iframe reloads without re-downloading.
   await app.register(fastifyStatic, {
     root: config.assetsDir,
     prefix: "/media/assets/",
     decorateReply: false,
+    acceptRanges: true,
+    etag: true,
+    lastModified: true,
+    cacheControl: true,
+    maxAge: 31536000 * 1000,
+    immutable: true,
   });
   await app.register(fastifyStatic, {
     root: config.rendersDir,
     prefix: "/media/renders/",
     decorateReply: false,
+    acceptRanges: true,
+    etag: true,
+    lastModified: true,
+    cacheControl: true,
+    maxAge: 86400 * 1000,
   });
   await app.register(fastifyStatic, {
     root: config.qaDir,
     prefix: "/media/qa/",
     decorateReply: false,
+    acceptRanges: true,
+    etag: true,
+    lastModified: true,
+    cacheControl: true,
+    maxAge: 86400 * 1000,
   });
 
   const gsapDistPath = path.join(REPO_ROOT, "node_modules/gsap/dist/gsap.min.js");
