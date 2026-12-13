@@ -46,26 +46,83 @@ function loadDotEnv() {
 
 loadDotEnv();
 
-const baseUrl = (
+const primaryBaseUrl = (
   process.env.STUDIO_URL ||
   process.env.PUBLIC_BASE_URL ||
   "http://localhost:3000"
 ).replace(/\/$/, "");
+const fallbackBaseUrl = (process.env.STUDIO_FALLBACK_URL || "")
+  .trim()
+  .replace(/\/$/, "");
 const apiToken = (process.env.STUDIO_API_TOKEN || process.env.API_TOKEN || "").trim();
-const mcpUrl = `${baseUrl}/mcp`;
 const localOnly = process.argv.includes("--local-only");
+
+const PRIMARY_PROBE_TIMEOUT_MS = Math.max(
+  800,
+  Math.min(8000, Number(process.env.STUDIO_PROBE_TIMEOUT_MS || 2500)),
+);
+const PRIMARY_RECHECK_INTERVAL_MS = 60_000;
+
+let activeBaseUrl = primaryBaseUrl;
+let routeResolvedAt = 0;
+let mcpSessionId: string | null = null;
+
+async function probeStudioUrl(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/api/v1/server-info`, {
+      headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined,
+      signal: AbortSignal.timeout(PRIMARY_PROBE_TIMEOUT_MS),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveActiveBaseUrl(forceProbe = false): Promise<string> {
+  if (!fallbackBaseUrl || fallbackBaseUrl === primaryBaseUrl) {
+    activeBaseUrl = primaryBaseUrl;
+    return activeBaseUrl;
+  }
+  const now = Date.now();
+  const shouldProbe =
+    forceProbe ||
+    routeResolvedAt === 0 ||
+    (activeBaseUrl === fallbackBaseUrl && now - routeResolvedAt >= PRIMARY_RECHECK_INTERVAL_MS);
+  if (!shouldProbe) return activeBaseUrl;
+
+  const primaryOk = await probeStudioUrl(primaryBaseUrl);
+  routeResolvedAt = Date.now();
+  const nextUrl = primaryOk ? primaryBaseUrl : fallbackBaseUrl;
+  if (nextUrl !== activeBaseUrl) {
+    activeBaseUrl = nextUrl;
+    mcpSessionId = null;
+    process.stderr.write(
+      `[mcp-stdio] switched route -> ${activeBaseUrl} (${primaryOk ? "LAN/primary" : "public fallback"})\n`,
+    );
+  }
+  return activeBaseUrl;
+}
+
+function getOtherRoute(current: string): string | null {
+  if (!fallbackBaseUrl || fallbackBaseUrl === primaryBaseUrl) return null;
+  return current === primaryBaseUrl ? fallbackBaseUrl : primaryBaseUrl;
+}
 
 const DEFAULT_CHUNK_THRESHOLD_KB = Math.max(256, Math.min(20480, Math.round(Number(process.env.UPLOAD_CHUNK_THRESHOLD_KB || 1024))));
 const DEFAULT_CHUNK_SIZE_KB = Math.max(256, Math.min(10240, Math.round(Number(process.env.UPLOAD_CHUNK_SIZE_KB || 1024))));
 
-async function fetchUploadChunkConfig(overrides?: {
-  chunkThresholdKb?: number;
-  chunkSizeKb?: number;
-}): Promise<{ chunkThresholdBytes: number; chunkSizeBytes: number; chunkThresholdKb: number; chunkSizeKb: number }> {
+async function fetchUploadChunkConfig(
+  targetBaseUrl: string,
+  overrides?: {
+    chunkThresholdKb?: number;
+    chunkSizeKb?: number;
+  },
+): Promise<{ chunkThresholdBytes: number; chunkSizeBytes: number; chunkThresholdKb: number; chunkSizeKb: number }> {
   let thresholdKb = DEFAULT_CHUNK_THRESHOLD_KB;
   let sizeKb = DEFAULT_CHUNK_SIZE_KB;
   try {
-    const res = await fetch(`${baseUrl}/api/v1/renders/upload-config`, {
+    const res = await fetch(`${targetBaseUrl}/api/v1/renders/upload-config`, {
       headers: authHeaders(),
       signal: AbortSignal.timeout(8_000),
     });
@@ -88,8 +145,6 @@ async function fetchUploadChunkConfig(overrides?: {
     chunkSizeBytes: sizeKb * 1024,
   };
 }
-
-let mcpSessionId: string | null = null;
 
 const LOCAL_UPLOAD_TOOL_DEF = {
   name: "asset_upload_local_file",
@@ -248,10 +303,11 @@ async function uploadLocalFileDirect(params: {
   const rawPath = String(params.filePath || "").trim();
   if (!projectId && !collectionId) throw new Error("Either projectId or collectionId is required");
   if (!rawPath) throw new Error("filePath is required");
+  const routeBase = await resolveActiveBaseUrl();
   const scope: "project" | "collection" = collectionId ? "collection" : "project";
   const endpointBase = collectionId
-    ? `${baseUrl}/api/v1/collections/${encodeURIComponent(collectionId)}/assets`
-    : `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
+    ? `${routeBase}/api/v1/collections/${encodeURIComponent(collectionId)}/assets`
+    : `${routeBase}/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
 
   const resolved = path.resolve(rawPath);
   if (!fs.existsSync(resolved)) {
@@ -264,7 +320,7 @@ async function uploadLocalFileDirect(params: {
 
   const displayName = (params.name && String(params.name).trim()) || path.basename(resolved);
   const mimeType = inferMimeType(displayName.includes(".") ? displayName : resolved);
-  const uploadCfg = await fetchUploadChunkConfig({
+  const uploadCfg = await fetchUploadChunkConfig(routeBase, {
     chunkThresholdKb: params.chunkThresholdKb,
     chunkSizeKb: params.chunkSizeKb,
   });
@@ -419,8 +475,9 @@ async function uploadLocalRenderDirect(params: {
   const stat = fs.statSync(resolvedPath);
   if (!stat.isFile()) throw new Error(`Path is not a file: ${resolvedPath}`);
 
+  const routeBase = await resolveActiveBaseUrl();
   const totalBytes = stat.size;
-  const uploadCfg = await fetchUploadChunkConfig({
+  const uploadCfg = await fetchUploadChunkConfig(routeBase, {
     chunkThresholdKb: params.chunkThresholdKb,
     chunkSizeKb: params.chunkSizeKb,
   });
@@ -434,7 +491,7 @@ async function uploadLocalRenderDirect(params: {
   if (!jobId) {
     const projectId = String(params.projectId || "").trim();
     if (!projectId) throw new Error("Provide either projectId (new Render Vault entry) or jobId (resume existing job).");
-    const initRes = await fetch(`${baseUrl}/api/v1/renders/manual/init`, {
+    const initRes = await fetch(`${routeBase}/api/v1/renders/manual/init`, {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
@@ -464,7 +521,7 @@ async function uploadLocalRenderDirect(params: {
   const uploadedSet = new Set<number>();
   let uploadedBytes = 0;
   try {
-    const stRes = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`, {
+    const stRes = await fetch(`${routeBase}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`, {
       headers: authHeaders(),
       signal: AbortSignal.timeout(15_000),
     });
@@ -511,7 +568,7 @@ async function uploadLocalRenderDirect(params: {
             source: "agent",
             chunkSizeBytes: String(chunkSizeBytes),
           });
-          const res = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`, {
+          const res = await fetch(`${routeBase}/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`, {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/octet-stream" }),
             body: buf,
@@ -538,7 +595,7 @@ async function uploadLocalRenderDirect(params: {
       }
       if (!okChunk) {
         const errMsg = lastErr?.message || `Chunk ${i + 1}/${totalChunks} failed`;
-        await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
+        await fetch(`${routeBase}/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
@@ -558,7 +615,7 @@ async function uploadLocalRenderDirect(params: {
     fs.closeSync(fd);
   }
 
-  const compRes = await fetch(`${baseUrl}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/complete`, {
+  const compRes = await fetch(`${routeBase}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/complete`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
@@ -580,7 +637,7 @@ async function uploadLocalRenderDirect(params: {
     ok: true,
     jobId: compData.job.id,
     outputUrl,
-    absoluteOutputUrl: outputUrl ? `${baseUrl}${outputUrl}` : null,
+    absoluteOutputUrl: outputUrl ? `${routeBase}${outputUrl}` : null,
     sizeBytes: totalBytes,
     totalChunks,
     chunkSizeKb: Math.round(chunkSizeBytes / 1024),
@@ -760,8 +817,9 @@ rl.on("line", async (line) => {
     return;
   }
 
-  // 3. Default unified bridge mode: forward to remote Streamable-HTTP MCP and inject local tool on tools/list
-  try {
+  // 3. Default unified bridge mode: forward to remote Streamable-HTTP MCP (LAN primary + public auto-failover)
+  let currentBase = await resolveActiveBaseUrl();
+  const postToMcp = async (targetBase: string) => {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -769,12 +827,30 @@ rl.on("line", async (line) => {
     if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
     if (mcpSessionId) headers["Mcp-Session-Id"] = mcpSessionId;
 
-    const res = await fetch(mcpUrl, {
+    return fetch(`${targetBase}/mcp`, {
       method: "POST",
       headers,
       body: trimmed,
       signal: AbortSignal.timeout(120_000),
     });
+  };
+
+  try {
+    let res: Response;
+    try {
+      res = await postToMcp(currentBase);
+    } catch (firstErr) {
+      const altBase = getOtherRoute(currentBase);
+      if (!altBase) throw firstErr;
+      process.stderr.write(
+        `[mcp-stdio] ${currentBase} unreachable (${firstErr instanceof Error ? firstErr.message : String(firstErr)}), failing over -> ${altBase}\n`,
+      );
+      activeBaseUrl = altBase;
+      currentBase = altBase;
+      routeResolvedAt = Date.now();
+      mcpSessionId = null;
+      res = await postToMcp(altBase);
+    }
 
     const newSessionId = res.headers.get("mcp-session-id");
     if (newSessionId) mcpSessionId = newSessionId;
@@ -804,7 +880,7 @@ rl.on("line", async (line) => {
       writeJsonRpc({
         jsonrpc: "2.0",
         id: reqId,
-        error: { code: -32000, message: `MCP proxy error (${mcpUrl}): ${msg}` },
+        error: { code: -32000, message: `MCP proxy error (${currentBase}/mcp): ${msg}` },
       });
     }
   }
