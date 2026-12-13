@@ -48,11 +48,19 @@ function loadDotEnv() {
 
 loadDotEnv();
 
-const STUDIO_URL = (
+const PRIMARY_STUDIO_URL = (
   process.env.STUDIO_URL ||
   process.env.PUBLIC_BASE_URL ||
   "http://localhost:3000"
 ).replace(/\/$/, "");
+const FALLBACK_STUDIO_URL = (process.env.STUDIO_FALLBACK_URL || "")
+  .trim()
+  .replace(/\/$/, "");
+const PRIMARY_PROBE_TIMEOUT_MS = Math.max(
+  800,
+  Math.min(8000, Number(process.env.STUDIO_PROBE_TIMEOUT_MS || 2500)),
+);
+const PRIMARY_RECHECK_INTERVAL_MS = 60_000;
 const API_TOKEN = (process.env.STUDIO_API_TOKEN || process.env.API_TOKEN || "").trim();
 const WORKER_NAME = process.env.WORKER_NAME || `${os.hostname()} (${os.cpus().length}c)`;
 const LOCAL_RENDERS_DIR = path.resolve(
@@ -122,6 +130,67 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+let activeStudioUrl = PRIMARY_STUDIO_URL;
+let routeResolvedAt = 0;
+let routeProbePromise: Promise<string> | null = null;
+
+function hasFallbackRoute(): boolean {
+  return Boolean(FALLBACK_STUDIO_URL && FALLBACK_STUDIO_URL !== PRIMARY_STUDIO_URL);
+}
+
+function getOtherStudioUrl(current: string): string | null {
+  if (!hasFallbackRoute()) return null;
+  return current === PRIMARY_STUDIO_URL ? FALLBACK_STUDIO_URL : PRIMARY_STUDIO_URL;
+}
+
+function routeLabel(url: string): string {
+  if (!hasFallbackRoute()) return "single";
+  return url === PRIMARY_STUDIO_URL ? "LAN/primary" : "public fallback";
+}
+
+async function probeStudioUrl(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/api/v1/server-info`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(PRIMARY_PROBE_TIMEOUT_MS),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveActiveStudioUrl(forceProbe = false): Promise<string> {
+  if (!hasFallbackRoute()) {
+    activeStudioUrl = PRIMARY_STUDIO_URL;
+    return activeStudioUrl;
+  }
+  const now = Date.now();
+  const shouldProbe =
+    forceProbe ||
+    routeResolvedAt === 0 ||
+    (activeStudioUrl === FALLBACK_STUDIO_URL && now - routeResolvedAt >= PRIMARY_RECHECK_INTERVAL_MS);
+  if (!shouldProbe) return activeStudioUrl;
+  if (routeProbePromise) return routeProbePromise;
+
+  routeProbePromise = (async () => {
+    const primaryOk = await probeStudioUrl(PRIMARY_STUDIO_URL);
+    routeResolvedAt = Date.now();
+    const nextUrl = primaryOk ? PRIMARY_STUDIO_URL : FALLBACK_STUDIO_URL;
+    if (nextUrl !== activeStudioUrl) {
+      activeStudioUrl = nextUrl;
+      console.log(
+        `[worker] Route switched -> ${activeStudioUrl} (${routeLabel(activeStudioUrl)})`,
+      );
+    }
+    return activeStudioUrl;
+  })().finally(() => {
+    routeProbePromise = null;
+  });
+
+  return routeProbePromise;
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
@@ -133,9 +202,42 @@ async function fetchWithTimeout(
   });
 }
 
+async function fetchStudio(
+  urlPath: string,
+  init: RequestInit = {},
+  timeoutMs = 30_000,
+): Promise<Response> {
+  const base = await resolveActiveStudioUrl();
+  try {
+    const res = await fetchWithTimeout(`${base}${urlPath}`, init, timeoutMs);
+    if (res.status >= 502 && res.status <= 504) {
+      const alt = getOtherStudioUrl(base);
+      if (alt) {
+        console.warn(
+          `[worker] ${base} returned HTTP ${res.status} on ${urlPath}, failing over -> ${alt} (${routeLabel(alt)})`,
+        );
+        activeStudioUrl = alt;
+        routeResolvedAt = Date.now();
+        return await fetchWithTimeout(`${alt}${urlPath}`, init, timeoutMs);
+      }
+    }
+    return res;
+  } catch (err) {
+    const alt = getOtherStudioUrl(base);
+    if (!alt) throw err;
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[worker] ${base} unreachable on ${urlPath} (${reason}), failing over -> ${alt} (${routeLabel(alt)})`,
+    );
+    activeStudioUrl = alt;
+    routeResolvedAt = Date.now();
+    return await fetchWithTimeout(`${alt}${urlPath}`, init, timeoutMs);
+  }
+}
+
 async function apiJson<T>(urlPath: string, body?: unknown, timeoutMs = 25_000): Promise<T> {
-  const res = await fetchWithTimeout(
-    `${STUDIO_URL}${urlPath}`,
+  const res = await fetchStudio(
+    urlPath,
     {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
@@ -218,8 +320,8 @@ async function ensureThreeRuntimeBuffer(): Promise<Buffer | null> {
     }
   }
   try {
-    const res = await fetchWithTimeout(
-      `${STUDIO_URL}/vendor/hf-three-runtime.js`,
+    const res = await fetchStudio(
+      `/vendor/hf-three-runtime.js`,
       { headers: authHeaders() },
       30_000,
     );
@@ -294,8 +396,8 @@ async function warmProjectAssetCache(project: TimelineProject): Promise<Map<stri
     const cacheFile = path.join(ASSET_CACHE_DIR, rel);
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
-      const res = await fetchWithTimeout(
-        `${STUDIO_URL}${asset.url}`,
+      const res = await fetchStudio(
+        asset.url,
         { headers: authHeaders() },
         60_000,
       );
@@ -379,8 +481,8 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
   const uploadedSet = new Set<number>();
   let alreadyUploadedBytes = 0;
   try {
-    const statusRes = await fetchWithTimeout(
-      `${STUDIO_URL}/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
+    const statusRes = await fetchStudio(
+      `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
       { headers: authHeaders() },
       15_000,
     );
@@ -436,8 +538,8 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
             source: "worker",
             chunkSizeBytes: String(chunkSizeBytes),
           });
-          const res = await fetchWithTimeout(
-            `${STUDIO_URL}/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`,
+          const res = await fetchStudio(
+            `/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`,
             {
               method: "POST",
               headers: authHeaders({
@@ -583,8 +685,8 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
     // Fetch compiled HyperFrames preview HTML rewritten to our local cache proxy
     const proxyBase = await ensureLocalProxyServer();
-    const previewRes = await fetchWithTimeout(
-      `${STUDIO_URL}/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?render=1&assetBase=${encodeURIComponent(proxyBase)}`,
+    const previewRes = await fetchStudio(
+      `/api/v1/projects/${encodeURIComponent(project.id)}/preview.html?render=1&assetBase=${encodeURIComponent(proxyBase)}`,
       { headers: authHeaders() },
       30_000,
     );
@@ -930,9 +1032,14 @@ process.on("SIGINT", () => void shutdownWorker("SIGINT"));
 process.on("SIGTERM", () => void shutdownWorker("SIGTERM"));
 
 async function loop() {
+  const initialRoute = await resolveActiveStudioUrl(true);
   console.log(`==========================================================`);
   console.log(` Agent Video Studio v2.5 — HyperFrames + FFmpeg 4K Worker`);
-  console.log(` Server:      ${STUDIO_URL}`);
+  console.log(` Primary:     ${PRIMARY_STUDIO_URL}`);
+  if (hasFallbackRoute()) {
+    console.log(` Fallback:    ${FALLBACK_STUDIO_URL}`);
+  }
+  console.log(` Active:      ${initialRoute} (${routeLabel(initialRoute)})`);
   console.log(` Worker:      ${WORKER_NAME}`);
   console.log(` Local Out:   ${LOCAL_RENDERS_DIR}`);
   console.log(`==========================================================`);
