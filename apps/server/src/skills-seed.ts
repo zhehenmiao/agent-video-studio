@@ -73,7 +73,8 @@ export const BUILTIN_SKILL_SEEDS: Array<Omit<SkillModuleRecord, "updatedAt">> = 
    - 凡是 GSAP 动画化的元素，不要在 CSS 中再写冲突的 \`transform\`；优先动画化 \`x / y / scale / rotation / opacity\` 而非 \`left / top / width / height\`。
    - 若需 Canvas / Three.js / SVG 逐帧绘制，可额外定义 \`window.__hfSeek = (t) => { ... }\`。
 3. **全局可用上下文**：
-   - \`asset://<assetId>\`：在 \`<img src>\`、\`<video src>\` 或 CSS \`url()\` 中直接引用工程素材，预览与 4K 渲染自动重写为真实地址（\`<video>\` 必须保持 \`muted playsinline\`，音频交由 FFmpeg 独立音轨）。
+   - \`asset://<assetId>\` 与 \`window.__hfAssetUrl(idOrRef)\`：静态 HTML/CSS/JS 中可直接写完整字面量 \`asset://<assetId>\`（预览与 4K 渲染自动重写为真实地址）；**若在 JS 中按变量/查表动态解析素材，严禁写成 \`"asset://asset_" + id\` 或 \`\` \`asset://\${id}\` \`\`（静态替换扫不到会导致隐身，护栏 #1 会直接拦截）**，必须使用内置映射表 \`window.__hfAssets[id]\` 或统一调用 \`window.__hfAssetUrl(idOrRef)\`（同时兼容 \`"asset_xxx"\` 与 \`"asset://asset_xxx"\`，并自动包含工程与所属合集全部共享素材）。\`<video>\` 必须保持 \`muted playsinline\`，音频交由 FFmpeg 独立音轨。
+   - \`window.THREE\` 与 \`window.THREE_POST\`：本地零 CDN 内置 Three.js 0.170 + \`GLTFLoader\` + 原生后处理管线 \`window.THREE_POST\`（含 \`EffectComposer\`、\`RenderPass\`、\`UnrealBloomPass\`、\`OutputPass\`）。示例：\`const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = window.THREE_POST; const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.7, 0.4, 0.85)); composer.addPass(new OutputPass());\`，在 \`window.__hfSeek(t)\` 中调用 \`composer.render()\` 即可获得电影级辉光。
    - \`window.__beats\`：由 FFmpeg 提取的 BGM 鼓点秒数数组，直接在 \`tl.to(..., beatTime)\` 精准卡点。
    - \`window.__hfRand(seed)\`：确定性伪随机数（0–1），替代 \`Math.random()\`。
 4. **绝对禁令（护栏 #1 自动拦截并附 \`Fix:\` 建议）**：

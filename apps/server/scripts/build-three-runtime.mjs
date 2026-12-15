@@ -21,7 +21,7 @@ await esbuild.build({
   platform: "browser",
   legalComments: "inline",
   banner: {
-    js: "/* Agent Video Studio HyperFrames Three.js Runtime | Bundles three@0.170.0 (MIT License) - Zero CDN */",
+    js: "/* Agent Video Studio HyperFrames Three.js Runtime | Bundles three@0.170.0 + GLTFLoader + EffectComposer/RenderPass/UnrealBloomPass/OutputPass (MIT License) - Zero CDN */",
   },
 });
 

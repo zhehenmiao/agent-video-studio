@@ -6,6 +6,7 @@ import {
   createHyperframesStarter,
   type HyperframesComposition,
   type HyperframesLintReport,
+  type MediaAsset,
   type TimelineProject,
 } from "@studio/schema";
 import { mixProjectAudioWithFfmpeg, resolveFfmpegBin } from "./ffmpeg-audio.js";
@@ -34,7 +35,7 @@ const DEFAULT_MAX_GLB_BYTES = 25 * 1024 * 1024; // 25 MB
 export function compositionUsesThree(html: string, script: string): boolean {
   return (
     /\bhf-scene-3d\b|\bhf-3d-spec\b/.test(html) ||
-    /\bwindow\.THREE\b|\b__hfThree\b|\bTHREE\./.test(script)
+    /\bwindow\.THREE\b|\bwindow\.THREE_POST\b|\b__hfThree\b|\bTHREE\.|\bTHREE_POST\./.test(script)
   );
 }
 
@@ -141,7 +142,27 @@ export function lintHyperframesComposition(
     )
   ) {
     errors.push(
-      "禁止从外部 CDN 加载 three.js（服务器无外网兜底会导致黑屏）。Fix: 直接使用内置声明式 .hf-scene-3d 或全局本地打包的 window.THREE。",
+      "禁止从外部 CDN 加载 three.js（服务器无外网兜底会导致黑屏）。Fix: 直接使用内置声明式 .hf-scene-3d 或全局本地打包的 window.THREE / window.THREE_POST。",
+    );
+  }
+
+  // 2c. Catch dynamic asset:// string concatenation outside window.__hfAssetUrl()
+  const inlineScriptCode = Array.from(
+    html.matchAll(/<script\b(?![^>]*\btype\s*=\s*["']application\/json["'])[^>]*>([\s\S]*?)<\/script>/gi),
+  )
+    .map((m) => m[1] || "")
+    .join("\n");
+  const jsForAssetCheck = `${script}\n${inlineScriptCode}`.replace(
+    /\b(?:window\.)?__hfAssetUrl\s*\([^)]*\)/g,
+    "",
+  );
+  if (
+    /(["'])asset:\/\/[a-zA-Z0-9_-]*\1\s*(?:\+|\.concat\s*\()|`asset:\/\/[^`]*\$\{/.test(
+      jsForAssetCheck,
+    )
+  ) {
+    errors.push(
+      '检测到未走 window.__hfAssetUrl() 的动态拼接 "asset://..." 写法（静态正则无法替换动态拼接，会导致预览与导出中素材隐身）。Fix: 改用静态字面量 "asset://<完整assetId>"，或改用运行时解析函数 window.__hfAssetUrl(id) / window.__hfAssets[id]。',
     );
   }
 
@@ -311,6 +332,7 @@ export function buildHyperframesDocument(
     gsapScriptUrl?: string;
     threeScriptUrl?: string;
     renderMode?: boolean;
+    extraAssets?: Record<string, MediaAsset>;
   },
 ): string {
   const wfId = project.workflow?.workflowId ?? "product-promo";
@@ -327,9 +349,14 @@ export function buildHyperframesDocument(
   const gsapUrl = options?.gsapScriptUrl || `${base}/vendor/gsap.min.js`;
   const threeUrl = options?.threeScriptUrl || `${base}/vendor/hf-three-runtime.js`;
 
-  // Map assets to ready-to-use URLs
+  // Map project + collection assets to ready-to-use URLs (respecting Worker local proxy assetBase)
+  const mergedAssets: Record<string, MediaAsset> = {
+    ...(options?.extraAssets ?? {}),
+    ...(project.assets ?? {}),
+  };
   const assetMap: Record<string, string> = {};
-  for (const [id, asset] of Object.entries(project.assets ?? {})) {
+  for (const [id, asset] of Object.entries(mergedAssets)) {
+    if (!asset?.url) continue;
     assetMap[id] = /^https?:\/\//i.test(asset.url)
       ? asset.url
       : `${base}${asset.url.startsWith("/") ? "" : "/"}${asset.url}`;
@@ -541,8 +568,18 @@ export function buildHyperframesDocument(
       window.__projectMeta = ${safeJson({ width, height, fps, durationSec, themePreset, captionStyle, theme: project.meta.theme })};
       window.__beats = ${safeJson(project.beats ?? [])};
       window.__captions = ${safeJson(project.captions ?? [])};
-      window.__assets = ${safeJson(assetMap)};
-      window.__hfAssetUrl = function (id) { return window.__assets[id] || ""; };
+      window.__hfAssets = ${safeJson(assetMap)};
+      window.__assets = window.__hfAssets;
+      window.__hfAssetUrl = function (idOrRef) {
+        if (idOrRef == null) return "";
+        var raw = String(idOrRef).trim();
+        if (!raw) return "";
+        if (/^https?:\\/\\//i.test(raw) || raw.indexOf("/") === 0 || raw.indexOf("data:") === 0 || raw.indexOf("blob:") === 0) {
+          return raw;
+        }
+        var key = raw.indexOf("asset://") === 0 ? raw.slice(8).trim() : raw;
+        return window.__hfAssets[key] || "";
+      };
       window.__hfRand = function (seed) {
         var t = (Math.floor(seed * 10007) + 0x6d2b79f5) | 0;
         t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -896,11 +933,13 @@ export async function runHyperframesRuntimeAudit(
   let screenshotUrl: string | undefined;
 
   try {
+    const rawW = Math.max(320, Math.round(project.meta.width || 1920));
+    const rawH = Math.max(320, Math.round(project.meta.height || 1080));
+    const maxDim = Math.max(rawW, rawH);
+    const scaleFactor = maxDim > 1280 ? Math.max(0.25, Number((1280 / maxDim).toFixed(4))) : 1;
     const page = await browser.newPage({
-      viewport: {
-        width: Math.min(1280, project.meta.width),
-        height: Math.min(720, project.meta.height),
-      },
+      viewport: { width: rawW, height: rawH },
+      deviceScaleFactor: scaleFactor,
     });
     page.on("pageerror", (e) => runtimeErrors.push(e.message));
     await page.goto(previewUrl, { waitUntil: "networkidle", timeout: 25_000 }).catch(() => undefined);

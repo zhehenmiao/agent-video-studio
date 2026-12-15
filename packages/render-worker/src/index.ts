@@ -68,8 +68,90 @@ const LOCAL_RENDERS_DIR = path.resolve(
   process.env.LOCAL_RENDERS_DIR || "./local-renders",
 );
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.POLL_INTERVAL_MS || 2500));
+const RENDER_CONCURRENCY = Math.max(
+  1,
+  Math.min(
+    4,
+    Math.round(Number(process.env.RENDER_CONCURRENCY || 2)) || 2,
+  ),
+);
+const RENDER_MIN_FREE_MEM_GB = Math.max(
+  1.5,
+  Number(process.env.RENDER_MIN_FREE_MEM_GB || 3.5) || 3.5,
+);
+const RENDER_ENCODER_MODE = ((): "auto" | "nvenc" | "cpu" => {
+  const raw = (process.env.RENDER_ENCODER || "auto").trim().toLowerCase();
+  if (raw === "nvenc" || raw === "cpu") return raw;
+  return "auto";
+})();
+const RENDER_SKIP_RAF_MODE = ((): "always" | "never" | "auto" => {
+  const raw = (process.env.RENDER_SKIP_RAF ?? "auto").trim().toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "always") return "always";
+  if (raw === "0" || raw === "false" || raw === "never") return "never";
+  return "auto";
+})();
+const PARALLEL_MIN_FRAMES = 240;
 const ASSET_CACHE_DIR = path.join(LOCAL_RENDERS_DIR, ".asset-cache");
 const JIANYING_DRAFTS_ENV = (process.env.JIANYING_DRAFTS_DIR || "").trim();
+
+const nvencProbeCache = new Map<string, boolean>();
+
+async function probeNvencEncoder(
+  ffmpeg: string,
+  codec: "h264" | "h265",
+  isTenBit: boolean,
+): Promise<boolean> {
+  const enc = codec === "h265" ? "hevc_nvenc" : "h264_nvenc";
+  const cacheKey = `${enc}:${isTenBit ? "10" : "8"}`;
+  if (nvencProbeCache.has(cacheKey)) return nvencProbeCache.get(cacheKey)!;
+  const pixFmt = codec === "h265" && isTenBit ? "p010le" : "yuv420p";
+  try {
+    await execFileAsync(
+      ffmpeg,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=256x256:r=30:d=0.1",
+        "-vf",
+        `scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt}`,
+        "-c:v",
+        enc,
+        "-pix_fmt",
+        pixFmt,
+        ...(codec === "h265" && isTenBit ? ["-profile:v", "main10"] : []),
+        "-preset",
+        "p5",
+        "-rc",
+        "vbr",
+        "-cq",
+        "20",
+        "-b:v",
+        "0",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-f",
+        "null",
+        "-",
+      ],
+      { timeout: 10_000 },
+    );
+    nvencProbeCache.set(cacheKey, true);
+    return true;
+  } catch {
+    nvencProbeCache.set(cacheKey, false);
+    return false;
+  }
+}
 
 fs.mkdirSync(LOCAL_RENDERS_DIR, { recursive: true });
 fs.mkdirSync(ASSET_CACHE_DIR, { recursive: true });
@@ -381,6 +463,7 @@ async function ensureLocalProxyServer(): Promise<string> {
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  server.unref();
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
   localProxyUrl = `http://127.0.0.1:${port}`;
@@ -746,28 +829,51 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await page.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
       await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
 
-      const seekTo = async (f: number) => {
-        await page.evaluate(async (sec: number) => {
-          const w = window as unknown as {
-            __hfSeek?: (s: number) => void;
-            __hfWaitMediaReady?: () => Promise<void>;
-          };
-          w.__hfSeek?.(sec);
-          if (w.__hfWaitMediaReady) {
-            await w.__hfWaitMediaReady();
-          }
-        }, f / fps);
-        await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+      const seekPageTo = async (
+        targetPage: Awaited<ReturnType<typeof browser.newPage>>,
+        f: number,
+        skipRaf: boolean,
+      ) => {
+        await targetPage.evaluate(
+          async ({ sec, noRaf }: { sec: number; noRaf: boolean }) => {
+            const w = window as unknown as {
+              __hfSeek?: (s: number) => void;
+              __hfWaitMediaReady?: () => Promise<void>;
+            };
+            w.__hfSeek?.(sec);
+            if (w.__hfWaitMediaReady) {
+              await w.__hfWaitMediaReady();
+            }
+            if (!noRaf) {
+              await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            }
+          },
+          { sec: f / fps, noRaf: skipRaf },
+        );
       };
+      const seekTo = (f: number) => seekPageTo(page, f, false);
 
-      // Probe WebGL renderer on frame 0 and report GPU vs software-gl mode to server job
+      // Probe WebGL renderer + <video> presence on frame 0 and report GPU vs software-gl mode
       await seekTo(0);
-      const glInfo = (await page.evaluate(() => {
+      const probeInfo = (await page.evaluate(() => {
         const w = window as unknown as {
           __hfThreeStatus?: { webglRenderer?: string; softwareGl?: boolean };
         };
-        return w.__hfThreeStatus ?? null;
-      })) as { webglRenderer?: string; softwareGl?: boolean } | null;
+        return {
+          glInfo: w.__hfThreeStatus ?? null,
+          hasVideoElement: document.querySelectorAll("video").length > 0,
+        };
+      })) as {
+        glInfo: { webglRenderer?: string; softwareGl?: boolean } | null;
+        hasVideoElement: boolean;
+      };
+      const glInfo = probeInfo.glInfo;
+      const shouldSkipRaf =
+        RENDER_SKIP_RAF_MODE === "always"
+          ? true
+          : RENDER_SKIP_RAF_MODE === "never"
+            ? false
+            : !probeInfo.hasVideoElement;
       if (glInfo) {
         const webglMode =
           glInfo.softwareGl || launchedWithSoftwareGl ? "software-gl" : "hardware-gpu";
@@ -859,21 +965,109 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         (rateControl === "vbr" ? 25 : undefined);
       const rawMaxrateMbps = parseBitrateMbps(job.params.maxrateMbps);
       const useVbr = rateControl === "vbr" || (rateControl !== "crf" && rawBitrateMbps !== undefined);
-      const rateControlArgs: string[] = (() => {
-        const gop = Math.max(24, Math.min(300, Math.round(fps * 2)));
-        if (useVbr && rawBitrateMbps !== undefined) {
-          const targetKbps = Math.round(Math.max(2, Math.min(120, rawBitrateMbps)) * 1000);
-          const maxKbps = rawMaxrateMbps !== undefined
-            ? Math.max(targetKbps, Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000))
-            : Math.round(targetKbps * 1.25);
-          return ["-b:v", `${targetKbps}k`, "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+      const gop = Math.max(24, Math.min(300, Math.round(fps * 2)));
+      const trackTimescale = Math.max(1000, Math.round(fps * 1000));
+
+      const buildVideoEncodeArgs = (useNvenc: boolean): { encoderName: string; args: string[] } => {
+        if (isAlpha) {
+          return {
+            encoderName: "libvpx-vp9",
+            args: [
+              "-vf",
+              "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+              "-c:v",
+              "libvpx-vp9",
+              "-pix_fmt",
+              "yuva420p",
+              "-crf",
+              String(crf),
+              "-b:v",
+              "0",
+            ],
+          };
         }
-        if (rawMaxrateMbps !== undefined) {
-          const maxKbps = Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000);
-          return ["-crf", String(crf), "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)];
+
+        const buildRateArgs = (nvenc: boolean): string[] => {
+          if (useVbr && rawBitrateMbps !== undefined) {
+            const targetKbps = Math.round(Math.max(2, Math.min(120, rawBitrateMbps)) * 1000);
+            const maxKbps = rawMaxrateMbps !== undefined
+              ? Math.max(targetKbps, Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000))
+              : Math.round(targetKbps * 1.25);
+            return nvenc
+              ? ["-preset", "p5", "-rc", "vbr", "-b:v", `${targetKbps}k`, "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)]
+              : ["-b:v", `${targetKbps}k`, "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop), "-preset", "medium"];
+          }
+          if (rawMaxrateMbps !== undefined) {
+            const maxKbps = Math.round(Math.max(2, Math.min(180, rawMaxrateMbps)) * 1000);
+            return nvenc
+              ? ["-preset", "p5", "-rc", "vbr", "-cq", String(crf), "-b:v", "0", "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop)]
+              : ["-crf", String(crf), "-maxrate", `${maxKbps}k`, "-bufsize", `${maxKbps * 2}k`, "-g", String(gop), "-preset", "medium"];
+          }
+          return nvenc
+            ? ["-preset", "p5", "-rc", "vbr", "-cq", String(crf), "-b:v", "0", "-g", String(gop)]
+            : ["-crf", String(crf), "-g", String(gop), "-preset", "medium"];
+        };
+
+        if (videoCodec === "h265") {
+          const encoderName = useNvenc ? "hevc_nvenc" : "libx265";
+          const pixFmt = isTenBit ? (useNvenc ? "p010le" : "yuv420p10le") : "yuv420p";
+          return {
+            encoderName,
+            args: [
+              "-vf",
+              `scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt}`,
+              "-c:v",
+              encoderName,
+              "-pix_fmt",
+              pixFmt,
+              ...(isTenBit ? ["-profile:v", "main10"] : []),
+              "-color_range",
+              "tv",
+              "-colorspace",
+              "bt709",
+              "-color_primaries",
+              "bt709",
+              "-color_trc",
+              "bt709",
+              ...buildRateArgs(useNvenc),
+              "-tag:v",
+              "hvc1",
+              "-video_track_timescale",
+              String(trackTimescale),
+              "-movflags",
+              "+faststart",
+            ],
+          };
         }
-        return ["-crf", String(crf)];
-      })();
+
+        const encoderName = useNvenc ? "h264_nvenc" : "libx264";
+        return {
+          encoderName,
+          args: [
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            "-c:v",
+            encoderName,
+            ...(useNvenc ? ["-profile:v", "high"] : []),
+            "-pix_fmt",
+            "yuv420p",
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            ...buildRateArgs(useNvenc),
+            "-video_track_timescale",
+            String(trackTimescale),
+            "-movflags",
+            "+faststart",
+          ],
+        };
+      };
+
       const filename = `${project.id}-${width}x${height}-${videoCodec}-${job.id}.${ext}`;
       const localPath = path.join(projDir, filename);
 
@@ -882,110 +1076,279 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await reportProgress(job.id, 12);
 
       const ffmpeg = await resolveFfmpegBin();
-      const ffArgs: string[] = [
-        "-y",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        isAlpha ? "png" : "mjpeg",
-        "-framerate",
-        String(fps),
-        "-i",
-        "pipe:0",
-      ];
-      if (hasAudio) ffArgs.push("-i", mixedWav);
-      if (isAlpha) {
-        ffArgs.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", String(crf), "-b:v", "0");
-      } else if (videoCodec === "h265") {
-        const pixFmt = isTenBit ? "yuv420p10le" : "yuv420p";
-        ffArgs.push(
-          "-vf",
-          `scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt}`,
-          "-c:v",
-          "libx265",
-          "-pix_fmt",
-          pixFmt,
-          ...(isTenBit ? ["-profile:v", "main10"] : []),
-          "-color_range",
-          "tv",
-          "-colorspace",
-          "bt709",
-          "-color_primaries",
-          "bt709",
-          "-color_trc",
-          "bt709",
-          ...rateControlArgs,
-          "-tag:v",
-          "hvc1",
-          "-preset",
-          "medium",
-          "-movflags",
-          "+faststart",
-        );
-      } else {
-        ffArgs.push(
-          "-vf",
-          "scale=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-          "-c:v",
-          "libx264",
-          "-pix_fmt",
-          "yuv420p",
-          "-color_range",
-          "tv",
-          "-colorspace",
-          "bt709",
-          "-color_primaries",
-          "bt709",
-          "-color_trc",
-          "bt709",
-          ...rateControlArgs,
-          "-preset",
-          "medium",
-          "-movflags",
-          "+faststart",
-        );
+      let useNvenc = false;
+      if (!isAlpha && RENDER_ENCODER_MODE !== "cpu") {
+        useNvenc = await probeNvencEncoder(ffmpeg, videoCodec as "h264" | "h265", isTenBit);
+        if (!useNvenc && RENDER_ENCODER_MODE === "nvenc") {
+          console.warn(
+            `[worker] RENDER_ENCODER=nvenc requested, but ${videoCodec === "h265" ? "hevc_nvenc" : "h264_nvenc"} probe failed; falling back to CPU encoder.`,
+          );
+        }
       }
-      if (hasAudio) ffArgs.push("-c:a", isAlpha ? "libopus" : "aac", "-b:a", "192k", "-shortest");
-      else ffArgs.push("-an");
-      ffArgs.push(localPath);
 
-      const ffProc = spawn(ffmpeg, ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
-      let ffErr = "";
-      ffProc.stderr.on("data", (d) => (ffErr += d.toString()));
-      const ffDone = new Promise<void>((resolve, reject) => {
-        ffProc.on("close", (c) => (c === 0 ? resolve() : reject(new Error(`FFmpeg error ${c}: ${ffErr.slice(-300)}`))));
-        ffProc.on("error", reject);
-      });
+      const freeMemGb = os.freemem() / (1024 * 1024 * 1024);
+      const is4KOrLarger = width * height >= 3840 * 2160;
+      let parallelPages = 1;
+      let parallelReason = "";
+      if (isAlpha) {
+        parallelReason = "vp9-alpha";
+      } else if (totalFrames < PARALLEL_MIN_FRAMES) {
+        parallelReason = `frames ${totalFrames} < ${PARALLEL_MIN_FRAMES}`;
+      } else if (is4KOrLarger) {
+        parallelReason = `4K+ resolution (${width}x${height}) memory-safe guard`;
+      } else if (freeMemGb < RENDER_MIN_FREE_MEM_GB) {
+        parallelReason = `free RAM ${freeMemGb.toFixed(2)}GB < ${RENDER_MIN_FREE_MEM_GB}GB memory-safe guard`;
+      } else if (RENDER_CONCURRENCY > 1) {
+        // On 16GB laptops, cap concurrency at 2 when free RAM is moderate (< 5.5GB) to prevent OOM / VRAM spill
+        const memSafeCap = freeMemGb < 5.5 ? Math.min(2, RENDER_CONCURRENCY) : RENDER_CONCURRENCY;
+        parallelPages = Math.min(memSafeCap, Math.max(1, Math.floor(totalFrames / 60)));
+        parallelReason = `shared-browser ${parallelPages}p (free RAM ${freeMemGb.toFixed(2)}GB)`;
+      } else {
+        parallelReason = "RENDER_CONCURRENCY=1";
+      }
+      if (parallelPages === 1 && RENDER_CONCURRENCY > 1) {
+        console.log(`[worker] Memory-safe single-page mode (${parallelReason})`);
+      }
 
-      let lastPct = 12;
-      try {
-        for (let f = 0; f < totalFrames; f++) {
-          await seekTo(f);
-          const buf = await page.screenshot({
-            type: isAlpha ? "png" : "jpeg",
-            ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
-          });
-          if (!ffProc.stdin.write(buf)) {
-            await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+      const renderStartMs = Date.now();
+      let finalEncoderName = isAlpha
+        ? "libvpx-vp9"
+        : buildVideoEncodeArgs(useNvenc).encoderName;
+
+      const encodeRangeWithPage = async (
+        targetPage: Awaited<ReturnType<typeof browser.newPage>>,
+        startFrame: number,
+        endFrame: number,
+        outPath: string,
+        videoArgs: string[],
+        includeAudioPath: string | null,
+        onFrameDone: () => void,
+      ): Promise<void> => {
+        const ffArgs: string[] = [
+          "-y",
+          "-f",
+          "image2pipe",
+          "-vcodec",
+          isAlpha ? "png" : "mjpeg",
+          "-framerate",
+          String(fps),
+          "-i",
+          "pipe:0",
+        ];
+        if (includeAudioPath) ffArgs.push("-i", includeAudioPath);
+        ffArgs.push(...videoArgs);
+        if (includeAudioPath) {
+          ffArgs.push("-c:a", isAlpha ? "libopus" : "aac", "-b:a", "192k", "-shortest");
+        } else {
+          ffArgs.push("-an");
+        }
+        ffArgs.push(outPath);
+
+        const ffProc = spawn(ffmpeg, ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
+        let ffErr = "";
+        ffProc.stderr.on("data", (d) => (ffErr += d.toString()));
+        const ffDone = new Promise<void>((resolve, reject) => {
+          ffProc.on("close", (c) =>
+            c === 0
+              ? resolve()
+              : reject(new Error(`FFmpeg error ${c}: ${ffErr.slice(-400)}`)),
+          );
+          ffProc.on("error", reject);
+        });
+
+        const cdp = !isAlpha
+          ? await targetPage.context().newCDPSession(targetPage).catch(() => null)
+          : null;
+        try {
+          for (let f = startFrame; f < endFrame; f++) {
+            await seekPageTo(targetPage, f, shouldSkipRaf);
+            let buf: Buffer;
+            if (cdp) {
+              const shot = (await cdp.send("Page.captureScreenshot", {
+                format: "jpeg",
+                quality: 94,
+                optimizeForSpeed: true,
+              })) as { data: string };
+              buf = Buffer.from(shot.data, "base64");
+            } else {
+              buf = await targetPage.screenshot({
+                type: isAlpha ? "png" : "jpeg",
+                ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
+              });
+            }
+            if (!ffProc.stdin.write(buf)) {
+              await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+            }
+            onFrameDone();
           }
-          const pct = Math.min(99, Math.round(10 + ((f + 1) / totalFrames) * 89));
-          if (pct >= lastPct + 2 || f === totalFrames - 1) {
+          ffProc.stdin.end();
+          await ffDone;
+        } catch (err) {
+          try {
+            ffProc.kill("SIGKILL");
+          } catch {}
+          throw err;
+        } finally {
+          await cdp?.detach().catch(() => {});
+        }
+      };
+
+      const runFullRenderPass = async (tryNvenc: boolean): Promise<void> => {
+        const { encoderName, args: videoArgs } = buildVideoEncodeArgs(tryNvenc);
+        finalEncoderName = encoderName;
+        console.log(
+          `[worker] Rendering ${totalFrames} frames (${width}x${height}@${fps}fps) | encoder=${encoderName} | pages=${parallelPages} | skipRaf=${shouldSkipRaf}`,
+        );
+
+        let completedFrames = 0;
+        let lastPct = 12;
+        let lastReportAt = Date.now();
+        const maxRenderPct = parallelPages > 1 ? 95 : 99;
+        const onFrameDone = () => {
+          completedFrames += 1;
+          const pct = Math.min(
+            maxRenderPct,
+            Math.round(12 + (completedFrames / totalFrames) * (maxRenderPct - 12)),
+          );
+          const now = Date.now();
+          if (pct >= lastPct + 2 || now - lastReportAt >= 2000 || completedFrames === totalFrames) {
             lastPct = pct;
+            lastReportAt = now;
             void reportProgress(job.id, pct, {
               phase: "rendering",
               renderProgress: pct,
-              renderedFrames: f + 1,
+              renderedFrames: completedFrames,
               totalFrames,
             });
           }
+        };
+
+        if (parallelPages <= 1) {
+          const singlePage = page.isClosed()
+            ? await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+            : page;
+          if (singlePage !== page) {
+            await singlePage.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
+            await singlePage.evaluate(() => document.fonts?.ready).catch(() => undefined);
+          }
+          try {
+            await encodeRangeWithPage(
+              singlePage,
+              0,
+              totalFrames,
+              localPath,
+              videoArgs,
+              hasAudio ? mixedWav : null,
+              onFrameDone,
+            );
+          } finally {
+            if (singlePage !== page) {
+              await singlePage.close().catch(() => {});
+            }
+          }
+          return;
         }
-        ffProc.stdin.end();
-        await ffDone;
-      } catch (err) {
+
+        // Lightweight Shared-Browser Chunked Parallel Pages (default 2p, max 4p):
+        // All chunks share the single Chromium browser instance; each chunk closes its Page immediately upon finish to reclaim RAM & VRAM.
+        if (!page.isClosed()) {
+          await page.close().catch(() => {});
+        }
+        const segDir = path.join(projDir, `_segs_${job.id}`);
+        fs.mkdirSync(segDir, { recursive: true });
+        const chunks: Array<{ index: number; startFrame: number; endFrame: number; segPath: string }> = [];
+        for (let i = 0; i < parallelPages; i++) {
+          const startFrame = Math.floor((i * totalFrames) / parallelPages);
+          const endFrame = Math.floor(((i + 1) * totalFrames) / parallelPages);
+          if (endFrame > startFrame) {
+            chunks.push({
+              index: i,
+              startFrame,
+              endFrame,
+              segPath: path.join(segDir, `seg_${i}.mp4`),
+            });
+          }
+        }
+
+        const openPages: Array<Awaited<ReturnType<typeof browser.newPage>>> = [];
         try {
-          ffProc.kill("SIGKILL");
-        } catch {}
-        throw err;
+          await Promise.all(
+            chunks.map(async (c) => {
+              const segPage = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+              openPages.push(segPage);
+              try {
+                await segPage
+                  .goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 })
+                  .catch(() => undefined);
+                await segPage.evaluate(() => document.fonts?.ready).catch(() => undefined);
+                await encodeRangeWithPage(
+                  segPage,
+                  c.startFrame,
+                  c.endFrame,
+                  c.segPath,
+                  videoArgs,
+                  null,
+                  onFrameDone,
+                );
+              } finally {
+                // Reclaim renderer RAM & WebGL VRAM immediately as soon as this chunk completes
+                await segPage.close().catch(() => {});
+              }
+            }),
+          );
+
+          // Concat all segments losslessly (-c:v copy) and mux mixedWav audio
+          void reportProgress(job.id, 97, {
+            phase: "rendering",
+            renderProgress: 97,
+            renderedFrames: totalFrames,
+            totalFrames,
+          });
+          const concatListPath = path.join(segDir, "concat.txt");
+          const concatLines = chunks
+            .map((c) => `file '${c.segPath.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
+            .join("\n");
+          fs.writeFileSync(concatListPath, concatLines, "utf8");
+
+          const concatArgs: string[] = [
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concatListPath,
+          ];
+          if (hasAudio) {
+            concatArgs.push("-i", mixedWav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest");
+          } else {
+            concatArgs.push("-c:v", "copy", "-an");
+          }
+          concatArgs.push("-movflags", "+faststart", localPath);
+          await execFileAsync(ffmpeg, concatArgs, { timeout: 120_000 });
+        } finally {
+          await Promise.all(openPages.map((p) => (p.isClosed() ? Promise.resolve() : p.close().catch(() => {}))));
+          try {
+            fs.rmSync(segDir, { recursive: true, force: true });
+          } catch {}
+        }
+      };
+
+      try {
+        try {
+          await runFullRenderPass(useNvenc);
+        } catch (err) {
+          if (useNvenc && !isAlpha) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.warn(
+              `[worker] NVENC render failed (${msg}), falling back seamlessly to CPU encoder (${videoCodec === "h265" ? "libx265" : "libx264"})...`,
+            );
+            nvencProbeCache.set(`${videoCodec === "h265" ? "hevc_nvenc" : "h264_nvenc"}:${isTenBit ? "10" : "8"}`, false);
+            await runFullRenderPass(false);
+          } else {
+            throw err;
+          }
+        }
       } finally {
         if (fs.existsSync(mixedWav)) {
           try {
@@ -994,7 +1357,11 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         }
       }
 
-      console.log(`[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath}`);
+      const elapsedSec = Math.max(0.01, (Date.now() - renderStartMs) / 1000);
+      const effectiveFps = (totalFrames / elapsedSec).toFixed(1);
+      console.log(
+        `[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath} (encoder=${finalEncoderName}, pages=${parallelPages}, skipRaf=${shouldSkipRaf}, frames=${totalFrames}, elapsed=${elapsedSec.toFixed(2)}s, ${effectiveFps} fps)`,
+      );
       await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);
     } finally {
@@ -1041,6 +1408,7 @@ async function loop() {
   }
   console.log(` Active:      ${initialRoute} (${routeLabel(initialRoute)})`);
   console.log(` Worker:      ${WORKER_NAME}`);
+  console.log(` Parallel:    ${RENDER_CONCURRENCY} pages (max 4, min ${PARALLEL_MIN_FRAMES}f, auto-1p if <${RENDER_MIN_FREE_MEM_GB}GB free or >=4K) | Encoder: ${RENDER_ENCODER_MODE} | Skip-rAF: ${RENDER_SKIP_RAF_MODE}`);
   console.log(` Local Out:   ${LOCAL_RENDERS_DIR}`);
   console.log(`==========================================================`);
 

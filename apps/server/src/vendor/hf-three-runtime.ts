@@ -9,6 +9,10 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 type Vec3 = [number, number, number];
 
@@ -1116,8 +1120,15 @@ class HyperframesThreeController {
   }
 }
 
+const THREE_POST = {
+  EffectComposer,
+  RenderPass,
+  UnrealBloomPass,
+  OutputPass,
+};
 const controller = new HyperframesThreeController();
 const w = window as unknown as Record<string, unknown>;
 w.THREE = THREE;
+w.THREE_POST = THREE_POST;
 w.GLTFLoader = GLTFLoader;
 w.__hfThree = controller;
