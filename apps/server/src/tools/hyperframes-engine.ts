@@ -725,8 +725,12 @@ export function buildHyperframesDocument(
         var vids = rootEl.querySelectorAll("video");
         for (var i = 0; i < vids.length; i++) {
           (function (v) {
+            var hasSrc = Boolean(v.currentSrc || v.getAttribute("src") || v.querySelector("source[src]"));
+            if (!hasSrc || v.error) return;
             var clipParent = v.closest(".clip[data-start]");
             if (clipParent && clipParent.style.visibility === "hidden") return;
+            var cs = window.getComputedStyle ? window.getComputedStyle(v) : null;
+            if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") <= 0.001)) return;
             if (!v.seeking && v.readyState >= 2) return;
             pending.push(new Promise(function (resolve) {
               var done = false;

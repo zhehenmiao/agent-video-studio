@@ -13,7 +13,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
@@ -68,17 +68,34 @@ const LOCAL_RENDERS_DIR = path.resolve(
   process.env.LOCAL_RENDERS_DIR || "./local-renders",
 );
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.POLL_INTERVAL_MS || 2500));
-const RENDER_CONCURRENCY = Math.max(
-  1,
-  Math.min(
-    4,
-    Math.round(Number(process.env.RENDER_CONCURRENCY || 2)) || 2,
-  ),
-);
+const RAW_RENDER_CONCURRENCY_ENV = (process.env.RENDER_CONCURRENCY || "").trim();
+const EXPLICIT_RENDER_CONCURRENCY =
+  RAW_RENDER_CONCURRENCY_ENV !== "" && Number.isFinite(Number(RAW_RENDER_CONCURRENCY_ENV))
+    ? Math.max(1, Math.min(8, Math.round(Number(RAW_RENDER_CONCURRENCY_ENV))))
+    : null;
 const RENDER_MIN_FREE_MEM_GB = Math.max(
   1.5,
   Number(process.env.RENDER_MIN_FREE_MEM_GB || 3.5) || 3.5,
 );
+
+function chooseDynamicConcurrency(freeMemGb: number): { targetPages: number; tierNote: string } {
+  if (freeMemGb >= 6.0) {
+    return { targetPages: 4, tierNote: `auto(free ${freeMemGb.toFixed(2)}GB >= 6.0GB -> 4p)` };
+  }
+  if (freeMemGb >= 4.5) {
+    return { targetPages: 3, tierNote: `auto(free ${freeMemGb.toFixed(2)}GB >= 4.5GB -> 3p)` };
+  }
+  if (freeMemGb >= RENDER_MIN_FREE_MEM_GB) {
+    return {
+      targetPages: 2,
+      tierNote: `auto(free ${freeMemGb.toFixed(2)}GB >= ${RENDER_MIN_FREE_MEM_GB}GB -> 2p)`,
+    };
+  }
+  return {
+    targetPages: 1,
+    tierNote: `auto(free ${freeMemGb.toFixed(2)}GB < ${RENDER_MIN_FREE_MEM_GB}GB -> 1p)`,
+  };
+}
 const RENDER_ENCODER_MODE = ((): "auto" | "nvenc" | "cpu" => {
   const raw = (process.env.RENDER_ENCODER || "auto").trim().toLowerCase();
   if (raw === "nvenc" || raw === "cpu") return raw;
@@ -360,6 +377,13 @@ class UploadInterruptedError extends Error {
   }
 }
 
+class JobCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JobCancelledError";
+  }
+}
+
 async function reportProgress(
   jobId: string,
   progress: number,
@@ -374,14 +398,43 @@ async function reportProgress(
     webglMode?: "hardware-gpu" | "software-gl";
     webglRenderer?: string;
   },
-) {
+): Promise<"ok" | "cancelled" | "error"> {
   try {
-    await apiJson(`/api/v1/worker/jobs/${encodeURIComponent(jobId)}/progress`, {
-      progress,
-      workerName: WORKER_NAME,
-      ...(extra ?? {}),
-    });
-  } catch {}
+    const res = await fetchStudio(
+      `/api/v1/worker/jobs/${encodeURIComponent(jobId)}/progress`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          progress,
+          workerName: WORKER_NAME,
+          ...(extra ?? {}),
+        }),
+      },
+      15_000,
+    );
+    if (res.status === 404 || res.status === 409 || res.status === 410) {
+      return "cancelled";
+    }
+    if (!res.ok) return "error";
+    const data = (await res.json().catch(() => null)) as
+      | {
+          cancelled?: boolean;
+          job?: { status?: string; params?: { cancelled?: boolean } };
+        }
+      | null;
+    if (
+      data?.cancelled === true ||
+      data?.job?.status === "cancelled" ||
+      data?.job?.status === "failed" ||
+      data?.job?.params?.cancelled === true
+    ) {
+      return "cancelled";
+    }
+    return "ok";
+  } catch {
+    return "error";
+  }
 }
 
 /** Local 127.0.0.1 HTTP server serving cached assets & HyperFrames preview page at zero tunnel latency */
@@ -785,6 +838,10 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       "--font-render-hinting=none",
       "--enable-webgl",
       "--ignore-gpu-blocklist",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+      "--disable-ipc-flooding-protection",
     ];
     const swArgs = [
       ...baseArgs,
@@ -829,51 +886,94 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await page.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
       await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
 
+      type SeekRafMode = "skip" | "wait" | "auto-video";
       const seekPageTo = async (
         targetPage: Awaited<ReturnType<typeof browser.newPage>>,
         f: number,
-        skipRaf: boolean,
+        rafMode: SeekRafMode,
       ) => {
         await targetPage.evaluate(
-          async ({ sec, noRaf }: { sec: number; noRaf: boolean }) => {
+          async ({ sec, mode }: { sec: number; mode: SeekRafMode }) => {
             const w = window as unknown as {
               __hfSeek?: (s: number) => void;
               __hfWaitMediaReady?: () => Promise<void>;
+              __hfThree?: { waitReady?: () => Promise<void> };
             };
             w.__hfSeek?.(sec);
-            if (w.__hfWaitMediaReady) {
+            if (mode === "skip") {
+              // Avoid old server preview.html __hfWaitMediaReady 1500ms stall on empty <video> placeholders
+              if (w.__hfThree && typeof w.__hfThree.waitReady === "function") {
+                await w.__hfThree.waitReady();
+              }
+            } else if (w.__hfWaitMediaReady) {
               await w.__hfWaitMediaReady();
             }
-            if (!noRaf) {
+            let needRaf = mode === "wait";
+            if (mode === "auto-video") {
+              const vids = document.querySelectorAll("video");
+              for (let i = 0; i < vids.length; i++) {
+                const v = vids[i];
+                const hasSrc = Boolean(
+                  v.currentSrc || v.getAttribute("src") || v.querySelector("source[src]"),
+                );
+                if (!hasSrc) continue;
+                const clipParent = v.closest(".clip[data-start]") as HTMLElement | null;
+                if (clipParent && clipParent.style.visibility === "hidden") continue;
+                const cs = window.getComputedStyle(v);
+                if (
+                  cs.display === "none" ||
+                  cs.visibility === "hidden" ||
+                  parseFloat(cs.opacity || "1") <= 0.001
+                ) {
+                  continue;
+                }
+                const rect = v.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                needRaf = true;
+                break;
+              }
+            }
+            if (needRaf) {
               await new Promise<void>((r) => requestAnimationFrame(() => r()));
             }
           },
-          { sec: f / fps, noRaf: skipRaf },
+          { sec: f / fps, mode: rafMode },
         );
       };
-      const seekTo = (f: number) => seekPageTo(page, f, false);
+      const seekTo = (f: number) => seekPageTo(page, f, "wait");
 
-      // Probe WebGL renderer + <video> presence on frame 0 and report GPU vs software-gl mode
+      // Probe WebGL renderer + real bound <video> source presence on frame 0
       await seekTo(0);
       const probeInfo = (await page.evaluate(() => {
         const w = window as unknown as {
           __hfThreeStatus?: { webglRenderer?: string; softwareGl?: boolean };
         };
+        const hasVideoElement = Array.from(document.querySelectorAll("video")).some((v) =>
+          Boolean(v.currentSrc || v.getAttribute("src") || v.querySelector("source[src]")),
+        );
         return {
           glInfo: w.__hfThreeStatus ?? null,
-          hasVideoElement: document.querySelectorAll("video").length > 0,
+          hasVideoElement,
         };
       })) as {
         glInfo: { webglRenderer?: string; softwareGl?: boolean } | null;
         hasVideoElement: boolean;
       };
       const glInfo = probeInfo.glInfo;
-      const shouldSkipRaf =
+      const frameRafMode: SeekRafMode =
         RENDER_SKIP_RAF_MODE === "always"
-          ? true
+          ? "skip"
           : RENDER_SKIP_RAF_MODE === "never"
-            ? false
-            : !probeInfo.hasVideoElement;
+            ? "wait"
+            : probeInfo.hasVideoElement
+              ? "auto-video"
+              : "skip";
+      const skipRafLabel =
+        frameRafMode === "skip"
+          ? "true"
+          : frameRafMode === "auto-video"
+            ? "auto-video"
+            : "false";
       if (glInfo) {
         const webglMode =
           glInfo.softwareGl || launchedWithSoftwareGl ? "software-gl" : "hardware-gpu";
@@ -1072,8 +1172,44 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       const localPath = path.join(projDir, filename);
 
       const mixedWav = path.join(projDir, `_audio_${job.id}.wav`);
+      const segDir = path.join(projDir, `_segs_${job.id}`);
+      const jobAbort = new AbortController();
+      const jobFfmpegProcs = new Set<ChildProcess>();
+      const triggerJobCancel = (reason: string) => {
+        if (jobAbort.signal.aborted) return;
+        console.warn(`[worker] Job ${job.id} cancelled/deleted (${reason}) — aborting render & killing FFmpeg...`);
+        jobAbort.abort(new JobCancelledError(reason));
+        for (const proc of jobFfmpegProcs) {
+          try {
+            proc.stdin?.destroy();
+          } catch {}
+          try {
+            proc.kill("SIGKILL");
+          } catch {}
+        }
+      };
+      const throwIfAborted = () => {
+        if (jobAbort.signal.aborted) {
+          const reason = jobAbort.signal.reason;
+          throw reason instanceof Error ? reason : new JobCancelledError("任务已被取消或删除");
+        }
+        if (shuttingDown) {
+          throw new JobCancelledError("Worker 正在退出");
+        }
+      };
+      const reportAndCheckCancel = async (
+        progress: number,
+        extra?: Parameters<typeof reportProgress>[2],
+      ): Promise<void> => {
+        const status = await reportProgress(job.id, progress, extra);
+        if (status === "cancelled") {
+          triggerJobCancel("server returned 404/cancelled");
+        }
+      };
+
       const hasAudio = await mixLocalAudio(project, cachedFiles, mixedWav);
-      await reportProgress(job.id, 12);
+      await reportAndCheckCancel(12, { phase: "rendering", renderProgress: 12 });
+      throwIfAborted();
 
       const ffmpeg = await resolveFfmpegBin();
       let useNvenc = false;
@@ -1088,6 +1224,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 
       const freeMemGb = os.freemem() / (1024 * 1024 * 1024);
       const is4KOrLarger = width * height >= 3840 * 2160;
+      const maxChunkCap = Math.max(1, Math.floor(totalFrames / 60));
       let parallelPages = 1;
       let parallelReason = "";
       if (isAlpha) {
@@ -1098,22 +1235,23 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         parallelReason = `4K+ resolution (${width}x${height}) memory-safe guard`;
       } else if (freeMemGb < RENDER_MIN_FREE_MEM_GB) {
         parallelReason = `free RAM ${freeMemGb.toFixed(2)}GB < ${RENDER_MIN_FREE_MEM_GB}GB memory-safe guard`;
-      } else if (RENDER_CONCURRENCY > 1) {
-        // On 16GB laptops, cap concurrency at 2 when free RAM is moderate (< 5.5GB) to prevent OOM / VRAM spill
-        const memSafeCap = freeMemGb < 5.5 ? Math.min(2, RENDER_CONCURRENCY) : RENDER_CONCURRENCY;
-        parallelPages = Math.min(memSafeCap, Math.max(1, Math.floor(totalFrames / 60)));
-        parallelReason = `shared-browser ${parallelPages}p (free RAM ${freeMemGb.toFixed(2)}GB)`;
+      } else if (EXPLICIT_RENDER_CONCURRENCY !== null) {
+        parallelPages = Math.min(EXPLICIT_RENDER_CONCURRENCY, maxChunkCap);
+        parallelReason = `explicit RENDER_CONCURRENCY=${EXPLICIT_RENDER_CONCURRENCY} (free RAM ${freeMemGb.toFixed(2)}GB)`;
       } else {
-        parallelReason = "RENDER_CONCURRENCY=1";
+        const dyn = chooseDynamicConcurrency(freeMemGb);
+        parallelPages = Math.min(dyn.targetPages, maxChunkCap);
+        parallelReason = dyn.tierNote;
       }
-      if (parallelPages === 1 && RENDER_CONCURRENCY > 1) {
-        console.log(`[worker] Memory-safe single-page mode (${parallelReason})`);
-      }
+      console.log(
+        `[worker] Concurrency decision: pages=${parallelPages} | freeMem=${freeMemGb.toFixed(2)}GB | reason=${parallelReason}`,
+      );
 
       const renderStartMs = Date.now();
       let finalEncoderName = isAlpha
         ? "libvpx-vp9"
         : buildVideoEncodeArgs(useNvenc).encoderName;
+      let renderSucceeded = false;
 
       const encodeRangeWithPage = async (
         targetPage: Awaited<ReturnType<typeof browser.newPage>>,
@@ -1124,6 +1262,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         includeAudioPath: string | null,
         onFrameDone: () => void,
       ): Promise<void> => {
+        throwIfAborted();
         const ffArgs: string[] = [
           "-y",
           "-f",
@@ -1145,23 +1284,36 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         ffArgs.push(outPath);
 
         const ffProc = spawn(ffmpeg, ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
+        jobFfmpegProcs.add(ffProc);
+        activeFfmpegProcs.add(ffProc);
         let ffErr = "";
         ffProc.stderr.on("data", (d) => (ffErr += d.toString()));
         const ffDone = new Promise<void>((resolve, reject) => {
-          ffProc.on("close", (c) =>
-            c === 0
-              ? resolve()
-              : reject(new Error(`FFmpeg error ${c}: ${ffErr.slice(-400)}`)),
-          );
+          ffProc.on("close", (c) => {
+            if (jobAbort.signal.aborted) {
+              reject(
+                jobAbort.signal.reason instanceof Error
+                  ? jobAbort.signal.reason
+                  : new JobCancelledError("任务已被取消或删除"),
+              );
+              return;
+            }
+            if (c === 0) resolve();
+            else reject(new Error(`FFmpeg error ${c}: ${ffErr.slice(-400)}`));
+          });
           ffProc.on("error", reject);
         });
+        // Prevent Node unhandledRejection if ffProc is killed by cancellation before `await ffDone` is reached
+        ffDone.catch(() => {});
 
         const cdp = !isAlpha
           ? await targetPage.context().newCDPSession(targetPage).catch(() => null)
           : null;
         try {
           for (let f = startFrame; f < endFrame; f++) {
-            await seekPageTo(targetPage, f, shouldSkipRaf);
+            throwIfAborted();
+            await seekPageTo(targetPage, f, frameRafMode);
+            throwIfAborted();
             let buf: Buffer;
             if (cdp) {
               const shot = (await cdp.send("Page.captureScreenshot", {
@@ -1176,28 +1328,65 @@ async function processJob(job: RenderJob, project: TimelineProject) {
                 ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
               });
             }
+            throwIfAborted();
             if (!ffProc.stdin.write(buf)) {
-              await new Promise<void>((r) => ffProc.stdin.once("drain", r));
+              await new Promise<void>((resolve, reject) => {
+                const onAbort = () => {
+                  cleanup();
+                  reject(
+                    jobAbort.signal.reason instanceof Error
+                      ? jobAbort.signal.reason
+                      : new JobCancelledError("任务已被取消或删除"),
+                  );
+                };
+                const onDrain = () => {
+                  cleanup();
+                  resolve();
+                };
+                const onClose = () => {
+                  cleanup();
+                  resolve();
+                };
+                const cleanup = () => {
+                  jobAbort.signal.removeEventListener("abort", onAbort);
+                  ffProc.stdin.removeListener("drain", onDrain);
+                  ffProc.stdin.removeListener("close", onClose);
+                  ffProc.stdin.removeListener("error", onClose);
+                };
+                jobAbort.signal.addEventListener("abort", onAbort, { once: true });
+                ffProc.stdin.once("drain", onDrain);
+                ffProc.stdin.once("close", onClose);
+                ffProc.stdin.once("error", onClose);
+              });
             }
             onFrameDone();
           }
+          throwIfAborted();
           ffProc.stdin.end();
           await ffDone;
         } catch (err) {
           try {
+            ffProc.stdin.destroy();
+          } catch {}
+          try {
             ffProc.kill("SIGKILL");
           } catch {}
+          // Swallow unhandled ffDone rejection after forced kill
+          void ffDone.catch(() => {});
           throw err;
         } finally {
+          jobFfmpegProcs.delete(ffProc);
+          activeFfmpegProcs.delete(ffProc);
           await cdp?.detach().catch(() => {});
         }
       };
 
       const runFullRenderPass = async (tryNvenc: boolean): Promise<void> => {
+        throwIfAborted();
         const { encoderName, args: videoArgs } = buildVideoEncodeArgs(tryNvenc);
         finalEncoderName = encoderName;
         console.log(
-          `[worker] Rendering ${totalFrames} frames (${width}x${height}@${fps}fps) | encoder=${encoderName} | pages=${parallelPages} | skipRaf=${shouldSkipRaf}`,
+          `[worker] Rendering ${totalFrames} frames (${width}x${height}@${fps}fps) | encoder=${encoderName} | pages=${parallelPages} | skipRaf=${skipRafLabel}`,
         );
 
         let completedFrames = 0;
@@ -1211,10 +1400,10 @@ async function processJob(job: RenderJob, project: TimelineProject) {
             Math.round(12 + (completedFrames / totalFrames) * (maxRenderPct - 12)),
           );
           const now = Date.now();
-          if (pct >= lastPct + 2 || now - lastReportAt >= 2000 || completedFrames === totalFrames) {
+          if (pct >= lastPct + 2 || now - lastReportAt >= 1500 || completedFrames === totalFrames) {
             lastPct = pct;
             lastReportAt = now;
-            void reportProgress(job.id, pct, {
+            void reportAndCheckCancel(pct, {
               phase: "rendering",
               renderProgress: pct,
               renderedFrames: completedFrames,
@@ -1223,114 +1412,135 @@ async function processJob(job: RenderJob, project: TimelineProject) {
           }
         };
 
-        if (parallelPages <= 1) {
-          const singlePage = page.isClosed()
-            ? await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
-            : page;
-          if (singlePage !== page) {
-            await singlePage.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
-            await singlePage.evaluate(() => document.fonts?.ready).catch(() => undefined);
-          }
-          try {
-            await encodeRangeWithPage(
-              singlePage,
-              0,
-              totalFrames,
-              localPath,
-              videoArgs,
-              hasAudio ? mixedWav : null,
-              onFrameDone,
-            );
-          } finally {
-            if (singlePage !== page) {
-              await singlePage.close().catch(() => {});
-            }
-          }
-          return;
-        }
-
-        // Lightweight Shared-Browser Chunked Parallel Pages (default 2p, max 4p):
-        // All chunks share the single Chromium browser instance; each chunk closes its Page immediately upon finish to reclaim RAM & VRAM.
-        if (!page.isClosed()) {
-          await page.close().catch(() => {});
-        }
-        const segDir = path.join(projDir, `_segs_${job.id}`);
-        fs.mkdirSync(segDir, { recursive: true });
-        const chunks: Array<{ index: number; startFrame: number; endFrame: number; segPath: string }> = [];
-        for (let i = 0; i < parallelPages; i++) {
-          const startFrame = Math.floor((i * totalFrames) / parallelPages);
-          const endFrame = Math.floor(((i + 1) * totalFrames) / parallelPages);
-          if (endFrame > startFrame) {
-            chunks.push({
-              index: i,
-              startFrame,
-              endFrame,
-              segPath: path.join(segDir, `seg_${i}.mp4`),
-            });
-          }
-        }
-
-        const openPages: Array<Awaited<ReturnType<typeof browser.newPage>>> = [];
-        try {
-          await Promise.all(
-            chunks.map(async (c) => {
-              const segPage = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
-              openPages.push(segPage);
-              try {
-                await segPage
-                  .goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 })
-                  .catch(() => undefined);
-                await segPage.evaluate(() => document.fonts?.ready).catch(() => undefined);
-                await encodeRangeWithPage(
-                  segPage,
-                  c.startFrame,
-                  c.endFrame,
-                  c.segPath,
-                  videoArgs,
-                  null,
-                  onFrameDone,
-                );
-              } finally {
-                // Reclaim renderer RAM & WebGL VRAM immediately as soon as this chunk completes
-                await segPage.close().catch(() => {});
-              }
-            }),
-          );
-
-          // Concat all segments losslessly (-c:v copy) and mux mixedWav audio
-          void reportProgress(job.id, 97, {
+        // Periodic cancel/delete watchdog every 2s in case a heavy frame or concat takes longer than 1.5s
+        const cancelWatchdog = setInterval(() => {
+          if (jobAbort.signal.aborted || shuttingDown) return;
+          if (Date.now() - lastReportAt < 1800) return;
+          lastReportAt = Date.now();
+          void reportAndCheckCancel(lastPct, {
             phase: "rendering",
-            renderProgress: 97,
-            renderedFrames: totalFrames,
+            renderProgress: lastPct,
+            renderedFrames: completedFrames,
             totalFrames,
           });
-          const concatListPath = path.join(segDir, "concat.txt");
-          const concatLines = chunks
-            .map((c) => `file '${c.segPath.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
-            .join("\n");
-          fs.writeFileSync(concatListPath, concatLines, "utf8");
+        }, 2000);
+        cancelWatchdog.unref();
 
-          const concatArgs: string[] = [
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            concatListPath,
-          ];
-          if (hasAudio) {
-            concatArgs.push("-i", mixedWav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest");
-          } else {
-            concatArgs.push("-c:v", "copy", "-an");
+        try {
+          if (parallelPages <= 1) {
+            const singlePage = page.isClosed()
+              ? await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+              : page;
+            if (singlePage !== page) {
+              await singlePage.goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 }).catch(() => undefined);
+              await singlePage.evaluate(() => document.fonts?.ready).catch(() => undefined);
+            }
+            try {
+              await encodeRangeWithPage(
+                singlePage,
+                0,
+                totalFrames,
+                localPath,
+                videoArgs,
+                hasAudio ? mixedWav : null,
+                onFrameDone,
+              );
+            } finally {
+              if (singlePage !== page) {
+                await singlePage.close().catch(() => {});
+              }
+            }
+            return;
           }
-          concatArgs.push("-movflags", "+faststart", localPath);
-          await execFileAsync(ffmpeg, concatArgs, { timeout: 120_000 });
-        } finally {
-          await Promise.all(openPages.map((p) => (p.isClosed() ? Promise.resolve() : p.close().catch(() => {}))));
+
+          // Lightweight Shared-Browser Chunked Parallel Pages:
+          // All chunks share the single Chromium browser instance; each chunk closes its Page immediately upon finish to reclaim RAM & VRAM.
+          if (!page.isClosed()) {
+            await page.close().catch(() => {});
+          }
+          fs.mkdirSync(segDir, { recursive: true });
+          const chunks: Array<{ index: number; startFrame: number; endFrame: number; segPath: string }> = [];
+          for (let i = 0; i < parallelPages; i++) {
+            const startFrame = Math.floor((i * totalFrames) / parallelPages);
+            const endFrame = Math.floor(((i + 1) * totalFrames) / parallelPages);
+            if (endFrame > startFrame) {
+              chunks.push({
+                index: i,
+                startFrame,
+                endFrame,
+                segPath: path.join(segDir, `seg_${i}.mp4`),
+              });
+            }
+          }
+
+          const openPages: Array<Awaited<ReturnType<typeof browser.newPage>>> = [];
           try {
-            fs.rmSync(segDir, { recursive: true, force: true });
-          } catch {}
+            await Promise.all(
+              chunks.map(async (c) => {
+                throwIfAborted();
+                const segPage = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+                openPages.push(segPage);
+                try {
+                  await segPage
+                    .goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 })
+                    .catch(() => undefined);
+                  await segPage.evaluate(() => document.fonts?.ready).catch(() => undefined);
+                  throwIfAborted();
+                  await encodeRangeWithPage(
+                    segPage,
+                    c.startFrame,
+                    c.endFrame,
+                    c.segPath,
+                    videoArgs,
+                    null,
+                    onFrameDone,
+                  );
+                } finally {
+                  // Reclaim renderer RAM & WebGL VRAM immediately as soon as this chunk completes
+                  await segPage.close().catch(() => {});
+                }
+              }),
+            );
+
+            throwIfAborted();
+            // Concat all segments losslessly (-c:v copy) and mux mixedWav audio
+            await reportAndCheckCancel(97, {
+              phase: "rendering",
+              renderProgress: 97,
+              renderedFrames: totalFrames,
+              totalFrames,
+            });
+            throwIfAborted();
+            const concatListPath = path.join(segDir, "concat.txt");
+            const concatLines = chunks
+              .map((c) => `file '${c.segPath.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
+              .join("\n");
+            fs.writeFileSync(concatListPath, concatLines, "utf8");
+
+            const concatArgs: string[] = [
+              "-y",
+              "-f",
+              "concat",
+              "-safe",
+              "0",
+              "-i",
+              concatListPath,
+            ];
+            if (hasAudio) {
+              concatArgs.push("-i", mixedWav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest");
+            } else {
+              concatArgs.push("-c:v", "copy", "-an");
+            }
+            concatArgs.push("-movflags", "+faststart", localPath);
+            await execFileAsync(ffmpeg, concatArgs, { timeout: 120_000, signal: jobAbort.signal });
+          } finally {
+            await Promise.all(openPages.map((p) => (p.isClosed() ? Promise.resolve() : p.close().catch(() => {}))));
+            try {
+              fs.rmSync(segDir, { recursive: true, force: true });
+            } catch {}
+          }
+        } finally {
+          clearInterval(cancelWatchdog);
         }
       };
 
@@ -1338,6 +1548,9 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         try {
           await runFullRenderPass(useNvenc);
         } catch (err) {
+          if (err instanceof JobCancelledError || jobAbort.signal.aborted) {
+            throw err instanceof JobCancelledError ? err : new JobCancelledError("任务已被取消或删除");
+          }
           if (useNvenc && !isAlpha) {
             const msg = err instanceof Error ? err.message : String(err);
             console.warn(
@@ -1349,10 +1562,27 @@ async function processJob(job: RenderJob, project: TimelineProject) {
             throw err;
           }
         }
+        renderSucceeded = true;
       } finally {
+        for (const proc of jobFfmpegProcs) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {}
+        }
+        jobFfmpegProcs.clear();
         if (fs.existsSync(mixedWav)) {
           try {
             fs.rmSync(mixedWav, { force: true });
+          } catch {}
+        }
+        if (fs.existsSync(segDir)) {
+          try {
+            fs.rmSync(segDir, { recursive: true, force: true });
+          } catch {}
+        }
+        if (!renderSucceeded && fs.existsSync(localPath)) {
+          try {
+            fs.rmSync(localPath, { force: true });
           } catch {}
         }
       }
@@ -1360,7 +1590,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       const elapsedSec = Math.max(0.01, (Date.now() - renderStartMs) / 1000);
       const effectiveFps = (totalFrames / elapsedSec).toFixed(1);
       console.log(
-        `[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath} (encoder=${finalEncoderName}, pages=${parallelPages}, skipRaf=${shouldSkipRaf}, frames=${totalFrames}, elapsed=${elapsedSec.toFixed(2)}s, ${effectiveFps} fps)`,
+        `[worker] Local HyperFrames ${ext.toUpperCase()} ready: ${localPath} (encoder=${finalEncoderName}, pages=${parallelPages}, skipRaf=${skipRafLabel}, frames=${totalFrames}, elapsed=${elapsedSec.toFixed(2)}s, ${effectiveFps} fps)`,
       );
       await uploadOutputChunked(job.id, localPath, filename);
       console.log(`[worker] Uploaded & completed ${job.id}`);
@@ -1369,6 +1599,10 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       await browser.close().catch(() => {});
     }
   } catch (err) {
+    if (err instanceof JobCancelledError) {
+      console.log(`[worker] Job ${job.id} stopped cleanly (${err.message}); temp files cleaned.`);
+      return;
+    }
     if (err instanceof UploadInterruptedError) {
       console.error(`[worker] Job ${job.id} local render succeeded, upload interrupted: ${err.message}`);
       return;
@@ -1380,12 +1614,19 @@ async function processJob(job: RenderJob, project: TimelineProject) {
 }
 
 let activeBrowser: { close: () => Promise<void> } | null = null;
+const activeFfmpegProcs = new Set<ChildProcess>();
 let shuttingDown = false;
 
 async function shutdownWorker(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`\n[worker] Received ${signal}, shutting down cleanly...`);
+  for (const proc of activeFfmpegProcs) {
+    try {
+      proc.kill("SIGKILL");
+    } catch {}
+  }
+  activeFfmpegProcs.clear();
   if (activeBrowser) {
     try {
       await activeBrowser.close();
@@ -1400,6 +1641,11 @@ process.on("SIGTERM", () => void shutdownWorker("SIGTERM"));
 
 async function loop() {
   const initialRoute = await resolveActiveStudioUrl(true);
+  const bootFreeMemGb = os.freemem() / (1024 * 1024 * 1024);
+  const bootConcurrencyNote =
+    EXPLICIT_RENDER_CONCURRENCY !== null
+      ? `explicit ${EXPLICIT_RENDER_CONCURRENCY}p`
+      : chooseDynamicConcurrency(bootFreeMemGb).tierNote;
   console.log(`==========================================================`);
   console.log(` Agent Video Studio v2.5 — HyperFrames + FFmpeg 4K Worker`);
   console.log(` Primary:     ${PRIMARY_STUDIO_URL}`);
@@ -1408,7 +1654,7 @@ async function loop() {
   }
   console.log(` Active:      ${initialRoute} (${routeLabel(initialRoute)})`);
   console.log(` Worker:      ${WORKER_NAME}`);
-  console.log(` Parallel:    ${RENDER_CONCURRENCY} pages (max 4, min ${PARALLEL_MIN_FRAMES}f, auto-1p if <${RENDER_MIN_FREE_MEM_GB}GB free or >=4K) | Encoder: ${RENDER_ENCODER_MODE} | Skip-rAF: ${RENDER_SKIP_RAF_MODE}`);
+  console.log(` Parallel:    ${bootConcurrencyNote} | Free RAM: ${bootFreeMemGb.toFixed(2)}GB (min ${RENDER_MIN_FREE_MEM_GB}GB, 4K->1p) | Encoder: ${RENDER_ENCODER_MODE} | Skip-rAF: ${RENDER_SKIP_RAF_MODE}`);
   console.log(` Local Out:   ${LOCAL_RENDERS_DIR}`);
   console.log(`==========================================================`);
 
