@@ -165,6 +165,22 @@ export const TimelineOperationSchema: z.ZodType<
       audioTrackId: z.string().min(1),
     }),
     z.object({
+      type: z.literal("audio.batch"),
+      tracks: z.array(
+        AudioTrackItemSchema.partial({
+          id: true,
+          kind: true,
+          startSec: true,
+          trimStartSec: true,
+          volume: true,
+          fadeInSec: true,
+          fadeOutSec: true,
+          muted: true,
+        }),
+      ),
+      replaceMode: z.enum(["merge", "replace"]).default("merge"),
+    }),
+    z.object({
       type: z.literal("beats.set"),
       beats: z.array(z.number().nonnegative()),
     }),
@@ -312,6 +328,23 @@ export type TimelineOperation =
   | {
       type: "audio.delete";
       audioTrackId: string;
+    }
+  | {
+      type: "audio.batch";
+      tracks: Array<{
+        id?: string;
+        name: string;
+        kind?: "voice" | "bgm" | "sfx";
+        assetId: string;
+        startSec?: number;
+        durationSec?: number;
+        trimStartSec?: number;
+        volume?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
+        muted?: boolean;
+      }>;
+      replaceMode?: "merge" | "replace";
     }
   | {
       type: "beats.set";
@@ -724,6 +757,33 @@ function applySingle(
       return before !== draft.audioTracks.length
         ? `移除 FFmpeg 音轨「${op.audioTrackId}」`
         : "未找到目标音轨";
+    }
+
+    case "audio.batch": {
+      const mode = op.replaceMode ?? "merge";
+      const parsedTracks = op.tracks.map((tr, idx) => {
+        const id =
+          tr.id ||
+          `aud_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+        return AudioTrackItemSchema.parse({
+          ...tr,
+          id,
+        });
+      });
+      if (mode === "replace") {
+        draft.audioTracks = parsedTracks;
+      } else {
+        for (const parsed of parsedTracks) {
+          const idx = draft.audioTracks.findIndex((a) => a.id === parsed.id);
+          if (idx >= 0) {
+            draft.audioTracks[idx] = parsed;
+          } else {
+            draft.audioTracks.push(parsed);
+          }
+        }
+      }
+      draft.audioTracks.sort((a, b) => a.startSec - b.startSec);
+      return `批量${mode === "replace" ? "替换" : "更新"} ${parsedTracks.length} 条 FFmpeg 音轨（共 ${draft.audioTracks.length} 条）`;
     }
 
     case "beats.set": {

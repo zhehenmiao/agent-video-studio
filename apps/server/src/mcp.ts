@@ -470,16 +470,67 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_get",
-    "Fetch the full TimelineProject JSON for a given projectId (including its parent collection & sharedAssets if assigned to a collection).",
-    { projectId: z.string().min(1) },
-    async ({ projectId }) => {
+    "Fetch TimelineProject metadata for a given projectId. Defaults to slim mode (includeComposition=false, includeSharedAssets=false) to prevent context overflow — returns meta, audioTracks, covers, version, project assets, and compositionBytes. Pass includeComposition=true or includeSharedAssets=true only when full source code or all collection shared assets are explicitly needed.",
+    {
+      projectId: z.string().min(1),
+      includeComposition: z.boolean().optional(),
+      includeSharedAssets: z.boolean().optional(),
+    },
+    async ({ projectId, includeComposition, includeSharedAssets }) => {
       const project = store.getProject(projectId);
       if (!project) return fail(new Error(`Project "${projectId}" not found.`));
       const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+      const comp = project.composition;
+      const htmlBytes = comp?.html ? Buffer.byteLength(comp.html, "utf8") : 0;
+      const cssBytes = comp?.css ? Buffer.byteLength(comp.css, "utf8") : 0;
+      const scriptBytes = comp?.script ? Buffer.byteLength(comp.script, "utf8") : 0;
+      const compositionBytes = {
+        html: htmlBytes,
+        css: cssBytes,
+        script: scriptBytes,
+        total: htmlBytes + cssBytes + scriptBytes,
+      };
+      const withComp = includeComposition === true;
+      const withShared = includeSharedAssets === true;
+      const sharedAssetCount = collection ? Object.keys(collection.sharedAssets).length : 0;
+
+      const projected = withComp
+        ? project
+        : {
+            ...project,
+            composition: comp
+              ? {
+                  compositionId: comp.compositionId,
+                  themePreset: comp.themePreset,
+                  captionStyle: comp.captionStyle,
+                  variables: comp.variables,
+                  lastLint: comp.lastLint,
+                  omitted: true,
+                }
+              : undefined,
+          };
+
+      const collectionView = collection
+        ? withShared
+          ? collection
+          : {
+              id: collection.id,
+              name: collection.name,
+              description: collection.description,
+              color: collection.color,
+              defaultWidth: collection.defaultWidth,
+              defaultHeight: collection.defaultHeight,
+              defaultFps: collection.defaultFps,
+              sharedAssetCount,
+            }
+        : null;
+
       return ok({
-        project,
-        collection,
-        sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+        project: projected,
+        compositionBytes,
+        collection: collectionView,
+        sharedAssetCount,
+        ...(withShared ? { sharedAssets: collection ? Object.values(collection.sharedAssets) : [] } : {}),
         previewUrl: `${config.publicBaseUrl}/?project=${project.id}`,
       });
     },
@@ -608,15 +659,35 @@ export function createStudioMcpServer(deps: {
   // ── Assets ──────────────────────────────────────────────────────────────
   server.tool(
     "asset_list",
-    "List all registered media assets on a project AND any shared assets inherited from its parent collection (both usable via asset://<id>).",
-    { projectId: z.string().min(1) },
-    async ({ projectId }) => {
+    "List registered media assets on a project and/or shared assets inherited from its parent collection (both usable via asset://<id>). Supports scope ('all' | 'project' | 'collection') and kind ('all' | 'image' | 'audio' | 'video' | 'model') filters to avoid dumping large shared libraries into context.",
+    {
+      projectId: z.string().min(1),
+      scope: z.enum(["all", "project", "collection"]).optional(),
+      kind: z.enum(["all", "image", "audio", "video", "model"]).optional(),
+    },
+    async ({ projectId, scope, kind }) => {
       const project = store.getProject(projectId);
       if (!project) return fail(new Error(`Project "${projectId}" not found.`));
       const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+      const effectiveScope = scope ?? "all";
+      const effectiveKind = kind ?? "all";
+      const matchKind = <T extends { kind: string }>(arr: T[]) =>
+        effectiveKind === "all" ? arr : arr.filter((a) => a.kind === effectiveKind);
+
+      const allProjectAssets = Object.values(project.assets);
+      const allSharedAssets = collection ? Object.values(collection.sharedAssets) : [];
+      const assets = effectiveScope === "collection" ? [] : matchKind(allProjectAssets);
+      const sharedAssets = effectiveScope === "project" ? [] : matchKind(allSharedAssets);
+
       return ok({
-        assets: Object.values(project.assets),
-        sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+        scope: effectiveScope,
+        kind: effectiveKind,
+        projectAssetCount: assets.length,
+        sharedAssetCount: sharedAssets.length,
+        totalProjectAssets: allProjectAssets.length,
+        totalSharedAssets: allSharedAssets.length,
+        assets,
+        sharedAssets,
         collectionId: collection?.id ?? null,
         collectionName: collection?.name ?? null,
       });
@@ -1019,7 +1090,7 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "audio_upsert",
-    "Add or update an independent FFmpeg audio track (voiceover, bgm, or sfx) mixed with anti-pop fades (>=30ms) and -14 LUFS loudness normalization on export (Guardrail #2).",
+    "Add or update an independent FFmpeg audio track (voiceover, bgm, or sfx) mixed with anti-pop fades (>=30ms) and -14 LUFS loudness normalization on export (Guardrail #2). Returns a slim summary instead of echoing all tracks.",
     {
       projectId: z.string().min(1),
       track: AudioTrackItemSchema,
@@ -1028,8 +1099,67 @@ export function createStudioMcpServer(deps: {
       try {
         const applied = applyAgentOp(projectId, { type: "audio.upsert", track }, "audio_upsert");
         return ok({
+          ok: true,
           version: applied.project.version,
-          audioTracks: applied.project.audioTracks,
+          trackCount: applied.project.audioTracks.length,
+          upsertedIds: [track.id],
+          removedIds: [],
+          summary: applied.entry.summary,
+        });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    "audio_upsert_batch",
+    "Atomically add, update, or replace multiple independent FFmpeg audio tracks (voice, bgm, sfx) in a single call. When replaceMode='replace', old tracks not present in the new list are automatically removed. Returns a slim summary without echoing full track JSON.",
+    {
+      projectId: z.string().min(1),
+      tracks: z.array(
+        AudioTrackItemSchema.partial({
+          id: true,
+          kind: true,
+          startSec: true,
+          trimStartSec: true,
+          volume: true,
+          fadeInSec: true,
+          fadeOutSec: true,
+          muted: true,
+        }),
+      ),
+      replaceMode: z.enum(["merge", "replace"]).optional(),
+    },
+    async ({ projectId, tracks, replaceMode }) => {
+      try {
+        const existing = store.getProject(projectId);
+        if (!existing) return fail(new Error(`Project "${projectId}" not found.`));
+        const mode: "merge" | "replace" = replaceMode === "replace" ? "replace" : "merge";
+        const beforeIds = new Set(existing.audioTracks.map((t) => t.id));
+        const normalized = tracks.map((t, idx) =>
+          AudioTrackItemSchema.parse({
+            ...t,
+            id:
+              t.id?.trim() ||
+              `aud_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+          }),
+        );
+        const upsertedIds = normalized.map((t) => t.id);
+        const applied = applyAgentOp(
+          projectId,
+          { type: "audio.batch", tracks: normalized, replaceMode: mode },
+          "audio_upsert_batch",
+        );
+        const afterIds = new Set(applied.project.audioTracks.map((t) => t.id));
+        const removedIds = Array.from(beforeIds).filter((oldId) => !afterIds.has(oldId));
+        return ok({
+          ok: true,
+          version: applied.project.version,
+          trackCount: applied.project.audioTracks.length,
+          replaceMode: mode,
+          upsertedIds,
+          removedIds,
           summary: applied.entry.summary,
         });
       } catch (err) {
@@ -1053,8 +1183,11 @@ export function createStudioMcpServer(deps: {
           "audio_delete",
         );
         return ok({
+          ok: true,
           version: applied.project.version,
-          audioTracks: applied.project.audioTracks,
+          trackCount: applied.project.audioTracks.length,
+          removedIds: [audioTrackId],
+          summary: applied.entry.summary,
         });
       } catch (err) {
         return fail(err);
@@ -1241,19 +1374,30 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "qa_render_contact_sheet",
-    "Queue a multi-frame contact sheet (up to 8 frames) so the agent can visually audit pacing, layout, and typography.",
+    "Queue a multi-frame contact sheet (up to 16 frames) so the agent can visually audit pacing, layout, and typography. Pass explicit `frames` (frame indices) or `timestampsSec` (seconds) to capture exact keyframes instead of evenly-spaced samples.",
     {
       projectId: z.string().min(1),
-      count: z.number().int().min(2).max(8).optional(),
-      frames: z.array(z.number().int().min(0)).max(8).optional(),
+      count: z.number().int().min(1).max(16).optional(),
+      frames: z.array(z.number().int().min(0)).min(1).max(16).optional(),
+      timestampsSec: z.array(z.number().min(0)).min(1).max(16).optional(),
     },
-    async ({ projectId, count, frames }) => {
+    async ({ projectId, count, frames, timestampsSec }) => {
       try {
+        const project = store.getProject(projectId);
+        const fps = Math.max(1, project?.meta.fps || 30);
+        const maxF = Math.max(0, (project?.meta.durationInFrames || 1) - 1);
+        const resolvedFrames =
+          frames && frames.length > 0
+            ? frames.slice(0, 16).map((f) => Math.max(0, Math.min(maxF, Math.round(f))))
+            : timestampsSec && timestampsSec.length > 0
+              ? timestampsSec.slice(0, 16).map((sec) => Math.max(0, Math.min(maxF, Math.round(sec * fps))))
+              : undefined;
         const job = renderQueue.enqueue(projectId, "contact-sheet", {
-          count: count ?? 8,
-          ...(frames ? { frames } : {}),
+          count: resolvedFrames ? resolvedFrames.length : (count ?? 8),
+          ...(resolvedFrames ? { frames: resolvedFrames } : {}),
+          ...(timestampsSec && timestampsSec.length > 0 ? { timestampsSec } : {}),
         });
-        return ok({ job });
+        return ok({ job, frames: resolvedFrames ?? null });
       } catch (err) {
         return fail(err);
       }

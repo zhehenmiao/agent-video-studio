@@ -205,9 +205,12 @@ export class RenderQueue {
       }
 
       if (job.kind === "contact-sheet") {
-        const count = Math.max(2, Math.min(8, Number(job.params.count ?? 8)));
+        const count = Math.max(1, Math.min(16, Number(job.params.count ?? 8)));
         const frames = Array.isArray(job.params.frames)
           ? (job.params.frames as number[])
+          : undefined;
+        const timestampsSec = Array.isArray(job.params.timestampsSec)
+          ? (job.params.timestampsSec as number[])
           : undefined;
         const filename = `${project.id}-sheet-${job.id}.png`;
         const outputPath = path.join(config.qaDir, filename);
@@ -218,6 +221,7 @@ export class RenderQueue {
           kind: "contact-sheet",
           count,
           frames,
+          timestampsSec,
           outputPath,
           tempDir,
           resolveAssetLocalPath,

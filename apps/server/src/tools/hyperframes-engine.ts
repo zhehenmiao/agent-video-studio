@@ -1102,6 +1102,7 @@ export async function renderHyperframesJob(params: {
   frame?: number;
   count?: number;
   frames?: number[];
+  timestampsSec?: number[];
   codec?: "h264" | "h265" | "vp9-alpha";
   crf?: number;
   tenBit?: boolean;
@@ -1181,14 +1182,22 @@ export async function renderHyperframesJob(params: {
     }
 
     if (kind === "contact-sheet") {
-      const count = Math.max(2, Math.min(8, Math.round(params.count ?? 8)));
+      const count = Math.max(1, Math.min(16, Math.round(params.count ?? 8)));
       const maxF = Math.max(0, totalFrames - 1);
+      const rawFrames = Array.isArray(params.frames)
+        ? params.frames.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+        : [];
+      const rawTimestamps = Array.isArray(params.timestampsSec)
+        ? params.timestampsSec.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+        : [];
       const framesList =
-        Array.isArray(params.frames) && params.frames.length > 0
-          ? params.frames.slice(0, 8).map((x) => Math.max(0, Math.min(maxF, Math.round(x))))
-          : Array.from({ length: count }, (_, idx) =>
-              count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
-            );
+        rawFrames.length > 0
+          ? rawFrames.slice(0, 16).map((x) => Math.max(0, Math.min(maxF, Math.round(x))))
+          : rawTimestamps.length > 0
+            ? rawTimestamps.slice(0, 16).map((sec) => Math.max(0, Math.min(maxF, Math.round(sec * fps))))
+            : Array.from({ length: count }, (_, idx) =>
+                count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
+              );
 
       const tileFiles: string[] = [];
       for (let i = 0; i < framesList.length; i++) {
@@ -1200,12 +1209,15 @@ export async function renderHyperframesJob(params: {
       }
 
       const ffmpeg = await resolveFfmpegBin();
-      const cols = Math.min(4, tileFiles.length);
+      const cols = Math.min(4, Math.max(1, tileFiles.length));
       const rows = Math.ceil(tileFiles.length / cols);
       const inputs = tileFiles.flatMap((fp) => ["-i", fp]);
-      const filter = `${tileFiles.map((_, idx) => `[${idx}:v]scale=480:-1[v${idx}]`).join(";")};${tileFiles
-        .map((_, idx) => `[v${idx}]`)
-        .join("")}concat=n=${tileFiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
+      const filter =
+        tileFiles.length === 1
+          ? `[0:v]scale=480:-1[out]`
+          : `${tileFiles.map((_, idx) => `[${idx}:v]scale=480:-1[v${idx}]`).join(";")};${tileFiles
+              .map((_, idx) => `[v${idx}]`)
+              .join("")}concat=n=${tileFiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
 
       await execFileAsync(
         ffmpeg,

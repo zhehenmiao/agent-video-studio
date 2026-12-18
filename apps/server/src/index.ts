@@ -1459,6 +1459,7 @@ async function main() {
       themePreset?: string;
       captionStyle?: string;
       runRuntimeAudit?: boolean;
+      slim?: boolean;
       actor?: string;
     };
     const actor = ActorSchema.catch("human").parse(
@@ -1521,6 +1522,16 @@ async function main() {
       }
     }
 
+    if (body.slim) {
+      return {
+        ok: lint.ok && (!runtimeAudit || runtimeAudit.ok),
+        version: applied.project.version,
+        durationInFrames: applied.project.meta.durationInFrames,
+        previewUrl: `${config.publicBaseUrl}/api/v1/projects/${id}/preview.html`,
+        lint,
+        runtimeAudit,
+      };
+    }
     return { project: applied.project, lint, runtimeAudit };
   });
 
@@ -1571,7 +1582,67 @@ async function main() {
       const track = AudioTrackItemSchema.parse(request.body);
       const applied = store.applyOperation(id, { type: "audio.upsert", track }, actor, "audio_upsert");
       hub.broadcastProject(applied.project, applied.entry);
-      return { project: applied.project, track };
+      return {
+        ok: true,
+        version: applied.project.version,
+        trackCount: applied.project.audioTracks.length,
+        upsertedIds: [track.id],
+        removedIds: [],
+        summary: applied.entry.summary,
+        project: applied.project,
+        track,
+      };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/v1/projects/:id/audio/batch", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const project = store.getProject(id);
+    if (!project) return reply.code(404).send({ error: "工程不存在" });
+    const body = (request.body ?? {}) as {
+      tracks?: unknown[];
+      replaceMode?: "merge" | "replace";
+      actor?: string;
+    };
+    if (!Array.isArray(body.tracks)) {
+      return reply.code(400).send({ error: "tracks 必须是数组" });
+    }
+    const actor = ActorSchema.catch("human").parse(
+      body.actor ?? request.headers["x-studio-actor"],
+    );
+    const replaceMode: "merge" | "replace" =
+      body.replaceMode === "replace" ? "replace" : "merge";
+    try {
+      const beforeIds = new Set(project.audioTracks.map((t) => t.id));
+      const parsedTracks = body.tracks.map((raw, idx) => {
+        const obj = (raw ?? {}) as Record<string, unknown>;
+        const trackId =
+          typeof obj.id === "string" && obj.id.trim()
+            ? obj.id.trim()
+            : `aud_${Date.now().toString(36)}_${idx}_${crypto.randomBytes(2).toString("hex")}`;
+        return AudioTrackItemSchema.parse({ ...obj, id: trackId });
+      });
+      const upsertedIds = parsedTracks.map((t) => t.id);
+      const applied = store.applyOperation(
+        id,
+        { type: "audio.batch", tracks: parsedTracks, replaceMode },
+        actor,
+        "audio_upsert_batch",
+      );
+      hub.broadcastProject(applied.project, applied.entry);
+      const afterIds = new Set(applied.project.audioTracks.map((t) => t.id));
+      const removedIds = Array.from(beforeIds).filter((oldId) => !afterIds.has(oldId));
+      return {
+        ok: true,
+        version: applied.project.version,
+        trackCount: applied.project.audioTracks.length,
+        replaceMode,
+        upsertedIds,
+        removedIds,
+        summary: applied.entry.summary,
+      };
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -2689,6 +2760,7 @@ async function main() {
       frame?: number;
       count?: number;
       frames?: number[];
+      timestampsSec?: number[];
       codec?: "h264" | "h265" | "vp9-alpha";
       crf?: number;
       tenBit?: boolean;
@@ -2705,6 +2777,7 @@ async function main() {
       ...(body.frame !== undefined ? { frame: body.frame } : {}),
       ...(body.count !== undefined ? { count: body.count } : {}),
       ...(body.frames !== undefined ? { frames: body.frames } : {}),
+      ...(body.timestampsSec !== undefined ? { timestampsSec: body.timestampsSec } : {}),
       ...(body.codec !== undefined ? { codec: body.codec } : {}),
       ...(body.crf !== undefined ? { crf: body.crf } : {}),
       ...(body.tenBit !== undefined ? { tenBit: Boolean(body.tenBit) } : {}),

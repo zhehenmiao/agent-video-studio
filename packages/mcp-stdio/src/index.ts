@@ -228,7 +228,103 @@ const LOCAL_RENDER_UPLOAD_TOOL_DEF = {
   },
 };
 
-const ALL_LOCAL_TOOLS = [LOCAL_UPLOAD_TOOL_DEF, LOCAL_RENDER_UPLOAD_TOOL_DEF];
+const LOCAL_COMPOSITION_FROM_FILE_TOOL_DEF = {
+  name: "composition_set_from_file",
+  description:
+    "Read a packed HyperFrames composition JSON file ({ html, css, script, durationSec?, durationInFrames?, variables?, themePreset?, captionStyle? }) directly from this machine's local disk and push it to POST /api/v1/projects/:id/composition WITHOUT passing 100KB+ source code through the LLM context. Optionally syncs meta.durationInFrames and runs Guardrail #1 runtime audit.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Target project ID." },
+      filePath: {
+        type: "string",
+        description: "Local path to packed composition JSON file (e.g. D:\\ep01\\packed.json).",
+      },
+      runRuntimeAudit: {
+        type: "boolean",
+        description: "Run Guardrail #1 headless Chromium runtime audit after saving (default true).",
+      },
+      themePreset: { type: "string", description: "Optional theme preset override." },
+      captionStyle: { type: "string", description: "Optional caption style override." },
+      updateMetaDuration: {
+        type: "boolean",
+        description:
+          "If true (default), updates project meta.durationInFrames when JSON provides durationInFrames or durationSec.",
+      },
+    },
+    required: ["projectId", "filePath"],
+  },
+};
+
+const LOCAL_AUDIO_SYNC_FROM_FILE_TOOL_DEF = {
+  name: "audio_sync_from_file",
+  description:
+    "Read a local audio_sync_plan.json / sfx_plan.json / track-list JSON directly from disk and sync all audio tracks (voice, bgm, sfx) in ONE atomic call via POST /api/v1/projects/:id/audio/batch without echoing full track JSON through the LLM context.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Target project ID." },
+      filePath: {
+        type: "string",
+        description: "Local path to audio_sync_plan.json or sfx_plan.json.",
+      },
+      voiceAssetId: {
+        type: "string",
+        description: "Optional assetId override for the voice track in the plan.",
+      },
+      bgmAssetId: {
+        type: "string",
+        description: "Optional assetId override for the bgm track in the plan.",
+      },
+      replaceMode: {
+        type: "string",
+        enum: ["replace", "merge"],
+        description: "Track sync mode: 'replace' (default, removes stale tracks) or 'merge'.",
+      },
+    },
+    required: ["projectId", "filePath"],
+  },
+};
+
+const LOCAL_EPISODE_SYNC_TOOL_DEF = {
+  name: "episode_sync_local",
+  description:
+    "All-in-one zero-token episode cloud sync macro executed locally in Node: reads audio_sync_plan.json + packed composition JSON from disk, uploads voice/bgm local files directly (optionally cleaning replaced old project audio assets), updates meta.durationInFrames, batch-replaces all audio tracks (voice + bgm + sfx), pushes composition HTML/CSS/JS, and runs Guardrail #1 runtime audit in ONE call.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Target project ID." },
+      packedPath: {
+        type: "string",
+        description: "Local path to packed composition JSON ({ html, css, script, durationInFrames?, durationSec?, variables? }).",
+      },
+      audioSyncPlanPath: {
+        type: "string",
+        description: "Local path to audio_sync_plan.json ({ durationInFrames?, voice: { localFile?, assetId?, ... }, bgm?: { localFile?, assetId?, ... }, sfx?: [...] }).",
+      },
+      runRuntimeAudit: {
+        type: "boolean",
+        description: "Run Guardrail #1 headless Chromium runtime audit (default true).",
+      },
+      cleanOldAudioAssets: {
+        type: "boolean",
+        description:
+          "If true, automatically deletes replaced/unreferenced old project-scoped audio assets after syncing new voice/bgm tracks (never touches collection sharedAssets).",
+      },
+      themePreset: { type: "string", description: "Optional theme preset override." },
+      captionStyle: { type: "string", description: "Optional caption style override." },
+    },
+    required: ["projectId", "packedPath", "audioSyncPlanPath"],
+  },
+};
+
+const ALL_LOCAL_TOOLS = [
+  LOCAL_UPLOAD_TOOL_DEF,
+  LOCAL_RENDER_UPLOAD_TOOL_DEF,
+  LOCAL_COMPOSITION_FROM_FILE_TOOL_DEF,
+  LOCAL_AUDIO_SYNC_FROM_FILE_TOOL_DEF,
+  LOCAL_EPISODE_SYNC_TOOL_DEF,
+];
 
 function inferMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -645,6 +741,701 @@ async function uploadLocalRenderDirect(params: {
   };
 }
 
+async function fetchStudioWithFailover(
+  urlPath: string,
+  init: RequestInit = {},
+  timeoutMs = 120_000,
+): Promise<{ res: Response; baseUrl: string }> {
+  let base = await resolveActiveBaseUrl();
+  const run = (targetBase: string) =>
+    fetch(`${targetBase}${urlPath}`, {
+      ...init,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+  try {
+    const res = await run(base);
+    if (res.status >= 502 && res.status <= 504) {
+      const alt = getOtherRoute(base);
+      if (alt) {
+        process.stderr.write(
+          `[mcp-stdio] ${base} returned HTTP ${res.status} on ${urlPath}, failing over -> ${alt}\n`,
+        );
+        activeBaseUrl = alt;
+        routeResolvedAt = Date.now();
+        mcpSessionId = null;
+        return { res: await run(alt), baseUrl: alt };
+      }
+    }
+    return { res, baseUrl: base };
+  } catch (err) {
+    const alt = getOtherRoute(base);
+    if (!alt) throw err;
+    process.stderr.write(
+      `[mcp-stdio] ${base} unreachable on ${urlPath} (${err instanceof Error ? err.message : String(err)}), failing over -> ${alt}\n`,
+    );
+    activeBaseUrl = alt;
+    routeResolvedAt = Date.now();
+    mcpSessionId = null;
+    return { res: await run(alt), baseUrl: alt };
+  }
+}
+
+function readLocalJsonFile<T = Record<string, unknown>>(filePath: string, label: string): {
+  resolvedPath: string;
+  data: T;
+} {
+  const raw = String(filePath || "").trim();
+  if (!raw) throw new Error(`${label} is required`);
+  const resolvedPath = path.resolve(raw);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`${label} not found: ${resolvedPath}`);
+  }
+  const text = fs.readFileSync(resolvedPath, "utf8");
+  try {
+    return { resolvedPath, data: JSON.parse(text) as T };
+  } catch (err) {
+    throw new Error(
+      `Invalid JSON in ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+interface RawAudioPlanTrack {
+  id?: string;
+  name?: string;
+  label?: string;
+  kind?: "voice" | "bgm" | "sfx";
+  assetId?: string;
+  localFile?: string;
+  filePath?: string;
+  path?: string;
+  startSec?: number;
+  timeSec?: number;
+  atSec?: number;
+  t?: number;
+  durationSec?: number;
+  duration?: number;
+  trimStartSec?: number;
+  trimStart?: number;
+  volume?: number;
+  gain?: number;
+  fadeInSec?: number;
+  fadeIn?: number;
+  fadeOutSec?: number;
+  fadeOut?: number;
+  muted?: boolean;
+}
+
+interface NormalizedAudioTrackPayload {
+  id: string;
+  name: string;
+  kind: "voice" | "bgm" | "sfx";
+  assetId: string;
+  startSec: number;
+  durationSec?: number;
+  trimStartSec: number;
+  volume: number;
+  fadeInSec: number;
+  fadeOutSec: number;
+  muted: boolean;
+}
+
+function isPlaceholderAssetId(val: unknown): boolean {
+  if (typeof val !== "string") return true;
+  const s = val.trim();
+  if (!s) return true;
+  return /^\$|\{\{.*\}\}|^<.*>$/.test(s);
+}
+
+function normalizeSingleTrack(
+  raw: RawAudioPlanTrack,
+  defaults: {
+    id: string;
+    name: string;
+    kind: "voice" | "bgm" | "sfx";
+    overrideAssetId?: string;
+  },
+): NormalizedAudioTrackPayload {
+  const kind: "voice" | "bgm" | "sfx" =
+    raw.kind === "voice" || raw.kind === "bgm" || raw.kind === "sfx"
+      ? raw.kind
+      : defaults.kind;
+  const rawAssetId = typeof raw.assetId === "string" ? raw.assetId.trim() : "";
+  const assetId =
+    defaults.overrideAssetId && defaults.overrideAssetId.trim()
+      ? defaults.overrideAssetId.trim()
+      : !isPlaceholderAssetId(rawAssetId)
+        ? rawAssetId
+        : "";
+  if (!assetId) {
+    throw new Error(
+      `Audio track "${raw.id || raw.name || defaults.id}" (kind=${kind}) is missing assetId.`,
+    );
+  }
+  const startRaw = raw.startSec ?? raw.timeSec ?? raw.atSec ?? raw.t ?? 0;
+  const startSec = Number.isFinite(Number(startRaw)) ? Math.max(0, Number(startRaw)) : 0;
+  const durRaw = raw.durationSec ?? raw.duration;
+  const durationSec =
+    durRaw !== undefined && Number.isFinite(Number(durRaw)) && Number(durRaw) > 0
+      ? Number(durRaw)
+      : undefined;
+  const trimRaw = raw.trimStartSec ?? raw.trimStart ?? 0;
+  const trimStartSec = Number.isFinite(Number(trimRaw)) ? Math.max(0, Number(trimRaw)) : 0;
+  const volRaw = raw.volume ?? raw.gain ?? 1;
+  const volume = Number.isFinite(Number(volRaw)) ? Math.max(0, Math.min(2, Number(volRaw))) : 1;
+  const fadeInRaw = raw.fadeInSec ?? raw.fadeIn ?? 0.03;
+  const fadeInSec = Number.isFinite(Number(fadeInRaw))
+    ? Math.max(0, Math.min(5, Number(fadeInRaw)))
+    : 0.03;
+  const fadeOutRaw = raw.fadeOutSec ?? raw.fadeOut ?? 0.03;
+  const fadeOutSec = Number.isFinite(Number(fadeOutRaw))
+    ? Math.max(0, Math.min(5, Number(fadeOutRaw)))
+    : 0.03;
+
+  return {
+    id: (typeof raw.id === "string" && raw.id.trim()) || defaults.id,
+    name:
+      (typeof raw.name === "string" && raw.name.trim()) ||
+      (typeof raw.label === "string" && raw.label.trim()) ||
+      defaults.name,
+    kind,
+    assetId,
+    startSec,
+    ...(durationSec !== undefined ? { durationSec } : {}),
+    trimStartSec,
+    volume,
+    fadeInSec,
+    fadeOutSec,
+    muted: Boolean(raw.muted),
+  };
+}
+
+function extractTracksFromAudioPlan(
+  plan: unknown,
+  overrides: {
+    voiceAssetId?: string;
+    bgmAssetId?: string;
+    sfxAssetIdByIndex?: Map<number, string>;
+  } = {},
+): NormalizedAudioTrackPayload[] {
+  const tracks: NormalizedAudioTrackPayload[] = [];
+  if (Array.isArray(plan)) {
+    plan.forEach((item, idx) => {
+      const raw = (item ?? {}) as RawAudioPlanTrack;
+      const inferredKind =
+        raw.kind === "voice" || raw.kind === "bgm" || raw.kind === "sfx" ? raw.kind : "sfx";
+      const overrideAssetId =
+        inferredKind === "voice"
+          ? overrides.voiceAssetId
+          : inferredKind === "bgm"
+            ? overrides.bgmAssetId
+            : overrides.sfxAssetIdByIndex?.get(idx);
+      tracks.push(
+        normalizeSingleTrack(raw, {
+          id: `${inferredKind}_${String(idx + 1).padStart(2, "0")}`,
+          name: `${inferredKind.toUpperCase()} #${idx + 1}`,
+          kind: inferredKind,
+          overrideAssetId,
+        }),
+      );
+    });
+    return tracks;
+  }
+
+  if (!plan || typeof plan !== "object") {
+    throw new Error("Audio plan JSON must be an object or array of tracks.");
+  }
+  const obj = plan as Record<string, unknown>;
+
+  if (obj.voice && typeof obj.voice === "object" && !Array.isArray(obj.voice)) {
+    tracks.push(
+      normalizeSingleTrack(obj.voice as RawAudioPlanTrack, {
+        id: "voice_main",
+        name: "主配音",
+        kind: "voice",
+        overrideAssetId: overrides.voiceAssetId,
+      }),
+    );
+  }
+  if (obj.bgm && typeof obj.bgm === "object" && !Array.isArray(obj.bgm)) {
+    tracks.push(
+      normalizeSingleTrack(obj.bgm as RawAudioPlanTrack, {
+        id: "bgm_main",
+        name: "背景音乐 BGM",
+        kind: "bgm",
+        overrideAssetId: overrides.bgmAssetId,
+      }),
+    );
+  }
+
+  const sfxList = Array.isArray(obj.sfx)
+    ? obj.sfx
+    : Array.isArray(obj.cues)
+      ? obj.cues
+      : Array.isArray(obj.items)
+        ? obj.items
+        : null;
+  if (sfxList) {
+    sfxList.forEach((item, idx) => {
+      const raw = (item ?? {}) as RawAudioPlanTrack;
+      tracks.push(
+        normalizeSingleTrack(raw, {
+          id: `sfx_${String(idx + 1).padStart(2, "0")}`,
+          name: `SFX #${idx + 1}`,
+          kind: "sfx",
+          overrideAssetId: overrides.sfxAssetIdByIndex?.get(idx),
+        }),
+      );
+    });
+  }
+
+  if (Array.isArray(obj.tracks)) {
+    obj.tracks.forEach((item, idx) => {
+      const raw = (item ?? {}) as RawAudioPlanTrack;
+      const inferredKind =
+        raw.kind === "voice" || raw.kind === "bgm" || raw.kind === "sfx" ? raw.kind : "sfx";
+      const overrideAssetId =
+        inferredKind === "voice" && overrides.voiceAssetId && isPlaceholderAssetId(raw.assetId)
+          ? overrides.voiceAssetId
+          : inferredKind === "bgm" && overrides.bgmAssetId && isPlaceholderAssetId(raw.assetId)
+            ? overrides.bgmAssetId
+            : undefined;
+      tracks.push(
+        normalizeSingleTrack(raw, {
+          id: `${inferredKind}_${String(idx + 1).padStart(2, "0")}`,
+          name: `${inferredKind.toUpperCase()} #${idx + 1}`,
+          kind: inferredKind,
+          overrideAssetId,
+        }),
+      );
+    });
+  }
+
+  return tracks;
+}
+
+async function fetchProjectInfoDirect(projectId: string): Promise<{
+  project: {
+    id: string;
+    version: number;
+    meta: { width: number; height: number; fps: number; durationInFrames: number };
+    assets: Record<string, { id: string; name: string; kind: string; url: string }>;
+    audioTracks: Array<{ id: string; kind: string; assetId: string }>;
+  };
+  baseUrl: string;
+}> {
+  const { res, baseUrl } = await fetchStudioWithFailover(
+    `/api/v1/projects/${encodeURIComponent(projectId)}`,
+    { headers: authHeaders() },
+    30_000,
+  );
+  if (!res.ok) {
+    throw new Error(`GET project ${projectId} failed (HTTP ${res.status}): ${await res.text()}`);
+  }
+  const data = (await res.json()) as {
+    project: {
+      id: string;
+      version: number;
+      meta: { width: number; height: number; fps: number; durationInFrames: number };
+      assets: Record<string, { id: string; name: string; kind: string; url: string }>;
+      audioTracks: Array<{ id: string; kind: string; assetId: string }>;
+    };
+  };
+  return { project: data.project, baseUrl };
+}
+
+async function updateProjectDurationDirect(
+  projectId: string,
+  durationInFrames: number,
+  toolName: string,
+): Promise<number> {
+  const safeFrames = Math.max(1, Math.round(durationInFrames));
+  const { res } = await fetchStudioWithFailover(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/operations`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        operation: {
+          type: "project.updateMeta",
+          meta: { durationInFrames: safeFrames },
+        },
+        toolName,
+        actor: "agent",
+      }),
+    },
+    30_000,
+  );
+  if (!res.ok) {
+    throw new Error(`Update meta.durationInFrames failed (HTTP ${res.status}): ${await res.text()}`);
+  }
+  return safeFrames;
+}
+
+async function compositionSetFromFileDirect(params: {
+  projectId: string;
+  filePath: string;
+  runRuntimeAudit?: boolean;
+  themePreset?: string;
+  captionStyle?: string;
+  updateMetaDuration?: boolean;
+}) {
+  const projectId = String(params.projectId || "").trim();
+  if (!projectId) throw new Error("projectId is required");
+  const { data } = readLocalJsonFile<{
+    html?: string;
+    css?: string;
+    script?: string;
+    durationSec?: number;
+    durationInFrames?: number;
+    variables?: unknown[];
+    themePreset?: string;
+    captionStyle?: string;
+  }>(params.filePath, "filePath");
+
+  if (typeof data.html !== "string" || !data.html.trim()) {
+    throw new Error("Composition JSON must contain a non-empty string field 'html'.");
+  }
+
+  let targetDurationFrames: number | undefined;
+  if (params.updateMetaDuration !== false) {
+    if (
+      typeof data.durationInFrames === "number" &&
+      Number.isFinite(data.durationInFrames) &&
+      data.durationInFrames > 0
+    ) {
+      targetDurationFrames = Math.max(1, Math.round(data.durationInFrames));
+    } else if (
+      typeof data.durationSec === "number" &&
+      Number.isFinite(data.durationSec) &&
+      data.durationSec > 0
+    ) {
+      const info = await fetchProjectInfoDirect(projectId);
+      const fps = Math.max(1, info.project.meta.fps || 30);
+      targetDurationFrames = Math.max(1, Math.round(data.durationSec * fps));
+    }
+    if (targetDurationFrames !== undefined) {
+      await updateProjectDurationDirect(projectId, targetDurationFrames, "composition_set_from_file");
+    }
+  }
+
+  const runAudit = params.runRuntimeAudit !== false;
+  const { res, baseUrl } = await fetchStudioWithFailover(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/composition`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        html: data.html,
+        ...(typeof data.css === "string" ? { css: data.css } : {}),
+        ...(typeof data.script === "string" ? { script: data.script } : {}),
+        ...(Array.isArray(data.variables) ? { variables: data.variables } : {}),
+        ...(params.themePreset || data.themePreset
+          ? { themePreset: params.themePreset || data.themePreset }
+          : {}),
+        ...(params.captionStyle || data.captionStyle
+          ? { captionStyle: params.captionStyle || data.captionStyle }
+          : {}),
+        runRuntimeAudit: runAudit,
+        slim: true,
+        actor: "agent",
+      }),
+    },
+    120_000,
+  );
+  if (!res.ok) {
+    throw new Error(`POST composition failed (HTTP ${res.status}): ${await res.text()}`);
+  }
+  const resp = (await res.json()) as {
+    ok?: boolean;
+    version?: number;
+    durationInFrames?: number;
+    previewUrl?: string;
+    project?: { version: number; meta: { durationInFrames: number } };
+    lint?: { ok: boolean; errors: string[]; warnings: string[]; checkedAt?: string };
+    runtimeAudit?: unknown;
+  };
+  const version = resp.version ?? resp.project?.version ?? 0;
+  const durationInFrames =
+    resp.durationInFrames ?? resp.project?.meta?.durationInFrames ?? targetDurationFrames ?? 0;
+  const lintOk = Boolean(resp.lint?.ok);
+  const auditObj = resp.runtimeAudit as { ok?: boolean } | null | undefined;
+  const okFlag = resp.ok !== undefined ? resp.ok : lintOk && (!auditObj || auditObj.ok !== false);
+  return {
+    ok: okFlag,
+    version,
+    previewUrl: resp.previewUrl || `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/preview.html`,
+    durationInFrames,
+    lint: resp.lint ?? null,
+    runtimeAudit: resp.runtimeAudit ?? null,
+  };
+}
+
+async function audioSyncFromFileDirect(params: {
+  projectId: string;
+  filePath: string;
+  voiceAssetId?: string;
+  bgmAssetId?: string;
+  replaceMode?: "replace" | "merge";
+}) {
+  const projectId = String(params.projectId || "").trim();
+  if (!projectId) throw new Error("projectId is required");
+  const { data } = readLocalJsonFile<unknown>(params.filePath, "filePath");
+  const planObj =
+    data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  const replaceMode: "replace" | "merge" =
+    params.replaceMode === "merge"
+      ? "merge"
+      : params.replaceMode === "replace"
+        ? "replace"
+        : planObj?.replaceMode === "merge"
+          ? "merge"
+          : "replace";
+
+  const tracks = extractTracksFromAudioPlan(data, {
+    voiceAssetId: params.voiceAssetId,
+    bgmAssetId: params.bgmAssetId,
+  });
+
+  const { res } = await fetchStudioWithFailover(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/audio/batch`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        tracks,
+        replaceMode,
+        actor: "agent",
+      }),
+    },
+    60_000,
+  );
+  if (!res.ok) {
+    throw new Error(`POST audio/batch failed (HTTP ${res.status}): ${await res.text()}`);
+  }
+  return (await res.json()) as {
+    ok: boolean;
+    version: number;
+    trackCount: number;
+    replaceMode: "replace" | "merge";
+    upsertedIds: string[];
+    removedIds: string[];
+    summary: string;
+  };
+}
+
+async function episodeSyncLocalDirect(params: {
+  projectId: string;
+  packedPath: string;
+  audioSyncPlanPath: string;
+  runRuntimeAudit?: boolean;
+  cleanOldAudioAssets?: boolean;
+  themePreset?: string;
+  captionStyle?: string;
+}) {
+  const projectId = String(params.projectId || "").trim();
+  if (!projectId) throw new Error("projectId is required");
+
+  // 1. Validate & load both JSON files up front before uploading anything
+  const { resolvedPath: resolvedPlanPath, data: audioPlan } = readLocalJsonFile<{
+    durationInFrames?: number;
+    durationSec?: number;
+    voice?: RawAudioPlanTrack;
+    bgm?: RawAudioPlanTrack;
+    sfx?: RawAudioPlanTrack[];
+    cues?: RawAudioPlanTrack[];
+    items?: RawAudioPlanTrack[];
+    tracks?: RawAudioPlanTrack[];
+  }>(params.audioSyncPlanPath, "audioSyncPlanPath");
+  const { data: packed } = readLocalJsonFile<{
+    html?: string;
+    css?: string;
+    script?: string;
+    durationSec?: number;
+    durationInFrames?: number;
+    variables?: unknown[];
+    themePreset?: string;
+    captionStyle?: string;
+  }>(params.packedPath, "packedPath");
+
+  if (typeof packed.html !== "string" || !packed.html.trim()) {
+    throw new Error("packedPath JSON must contain a non-empty string field 'html'.");
+  }
+
+  const planDir = path.dirname(resolvedPlanPath);
+  const resolveRelativeLocalFile = (raw?: RawAudioPlanTrack): string | null => {
+    const candidate = (raw?.localFile || raw?.filePath || raw?.path || "").trim();
+    if (!candidate) return null;
+    return path.isAbsolute(candidate) ? candidate : path.resolve(planDir, candidate);
+  };
+
+  // Pre-verify local audio files exist before mutating server state
+  const voiceLocalFile = resolveRelativeLocalFile(audioPlan.voice);
+  const bgmLocalFile = resolveRelativeLocalFile(audioPlan.bgm);
+  if (voiceLocalFile && !fs.existsSync(voiceLocalFile)) {
+    throw new Error(`voice.localFile not found: ${voiceLocalFile}`);
+  }
+  if (bgmLocalFile && !fs.existsSync(bgmLocalFile)) {
+    throw new Error(`bgm.localFile not found: ${bgmLocalFile}`);
+  }
+  const sfxRawList = Array.isArray(audioPlan.sfx)
+    ? audioPlan.sfx
+    : Array.isArray(audioPlan.cues)
+      ? audioPlan.cues
+      : Array.isArray(audioPlan.items)
+        ? audioPlan.items
+        : [];
+  const sfxLocalFiles = new Map<number, string>();
+  sfxRawList.forEach((item, idx) => {
+    const fp = resolveRelativeLocalFile(item);
+    if (fp && isPlaceholderAssetId(item?.assetId)) {
+      if (!fs.existsSync(fp)) {
+        throw new Error(`sfx[${idx}].localFile not found: ${fp}`);
+      }
+      sfxLocalFiles.set(idx, fp);
+    }
+  });
+
+  // 2. Fetch current project metadata & pre-existing project assets
+  const { project: beforeProject } = await fetchProjectInfoDirect(projectId);
+  const fps = Math.max(1, beforeProject.meta.fps || 30);
+
+  // 3. Upload local voice / bgm / local-only sfx directly from disk
+  const uploadedByPath = new Map<string, string>();
+  const uploadDedup = async (fp: string): Promise<string> => {
+    const norm = path.resolve(fp);
+    const cached = uploadedByPath.get(norm);
+    if (cached) return cached;
+    const up = await uploadLocalFileDirect({ projectId, filePath: norm });
+    uploadedByPath.set(norm, up.assetId);
+    return up.assetId;
+  };
+
+  let voiceAssetId =
+    typeof audioPlan.voice?.assetId === "string" && !isPlaceholderAssetId(audioPlan.voice.assetId)
+      ? audioPlan.voice.assetId.trim()
+      : undefined;
+  if (voiceLocalFile) {
+    voiceAssetId = await uploadDedup(voiceLocalFile);
+  }
+
+  let bgmAssetId =
+    typeof audioPlan.bgm?.assetId === "string" && !isPlaceholderAssetId(audioPlan.bgm.assetId)
+      ? audioPlan.bgm.assetId.trim()
+      : undefined;
+  if (bgmLocalFile) {
+    bgmAssetId = await uploadDedup(bgmLocalFile);
+  }
+
+  const sfxAssetIdByIndex = new Map<number, string>();
+  for (const [idx, fp] of sfxLocalFiles.entries()) {
+    const aid = await uploadDedup(fp);
+    sfxAssetIdByIndex.set(idx, aid);
+  }
+
+  // 4. Sync meta.durationInFrames (prefer audioPlan, fallback packed)
+  let durationInFrames = beforeProject.meta.durationInFrames;
+  const rawDurFrames =
+    typeof audioPlan.durationInFrames === "number" && audioPlan.durationInFrames > 0
+      ? audioPlan.durationInFrames
+      : typeof packed.durationInFrames === "number" && packed.durationInFrames > 0
+        ? packed.durationInFrames
+        : typeof audioPlan.durationSec === "number" && audioPlan.durationSec > 0
+          ? Math.round(audioPlan.durationSec * fps)
+          : typeof packed.durationSec === "number" && packed.durationSec > 0
+            ? Math.round(packed.durationSec * fps)
+            : undefined;
+  if (rawDurFrames !== undefined && Number.isFinite(rawDurFrames) && rawDurFrames > 0) {
+    durationInFrames = await updateProjectDurationDirect(
+      projectId,
+      rawDurFrames,
+      "episode_sync_local",
+    );
+  }
+
+  // 5. Batch-replace all audio tracks in ONE atomic call
+  const tracks = extractTracksFromAudioPlan(audioPlan, {
+    voiceAssetId,
+    bgmAssetId,
+    sfxAssetIdByIndex,
+  });
+  const { res: batchRes } = await fetchStudioWithFailover(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/audio/batch`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        tracks,
+        replaceMode: "replace",
+        actor: "agent",
+      }),
+    },
+    60_000,
+  );
+  if (!batchRes.ok) {
+    throw new Error(`POST audio/batch failed (HTTP ${batchRes.status}): ${await batchRes.text()}`);
+  }
+  const batchData = (await batchRes.json()) as {
+    trackCount: number;
+    version: number;
+  };
+
+  // 6. Optionally clean replaced/unreferenced old project-scoped audio assets
+  const deletedOldAssets: Array<{ assetId: string; name: string; freedBytes: number }> = [];
+  if (params.cleanOldAudioAssets === true) {
+    const activeAudioAssetIds = new Set<string>(tracks.map((t) => t.assetId));
+    if (voiceAssetId) activeAudioAssetIds.add(voiceAssetId);
+    if (bgmAssetId) activeAudioAssetIds.add(bgmAssetId);
+    const packedCombined = `${packed.html || ""}\n${packed.css || ""}\n${packed.script || ""}`;
+    for (const oldAsset of Object.values(beforeProject.assets ?? {})) {
+      if (oldAsset.kind !== "audio") continue;
+      if (activeAudioAssetIds.has(oldAsset.id)) continue;
+      if (packedCombined.includes(oldAsset.id)) continue;
+      try {
+        const { res: delRes } = await fetchStudioWithFailover(
+          `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(oldAsset.id)}`,
+          { method: "DELETE", headers: authHeaders() },
+          20_000,
+        );
+        if (delRes.ok) {
+          const delData = (await delRes.json()) as { freedBytes?: number };
+          deletedOldAssets.push({
+            assetId: oldAsset.id,
+            name: oldAsset.name,
+            freedBytes: Number(delData.freedBytes || 0),
+          });
+        }
+      } catch {}
+    }
+  }
+
+  // 7. Push packed composition HTML/CSS/JS directly & run Guardrail #1 runtime audit
+  const compRes = await compositionSetFromFileDirect({
+    projectId,
+    filePath: params.packedPath,
+    runRuntimeAudit: params.runRuntimeAudit !== false,
+    themePreset: params.themePreset,
+    captionStyle: params.captionStyle,
+    updateMetaDuration: false, // already synchronized in step 4
+  });
+
+  return {
+    ok: compRes.ok,
+    version: compRes.version || batchData.version,
+    previewUrl: compRes.previewUrl,
+    durationInFrames: compRes.durationInFrames || durationInFrames,
+    voiceAssetId: voiceAssetId ?? null,
+    bgmAssetId: bgmAssetId ?? null,
+    audioTrackCount: batchData.trackCount,
+    deletedOldAssets,
+    lint: compRes.lint,
+    runtimeAudit: compRes.runtimeAudit,
+  };
+}
+
 function writeJsonRpc(msg: Record<string, unknown>) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
@@ -773,6 +1564,135 @@ rl.on("line", async (line) => {
           result: {
             isError: true,
             content: [{ type: "text", text: `render_upload_local_file failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_COMPOSITION_FROM_FILE_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        filePath?: string;
+        runRuntimeAudit?: boolean;
+        themePreset?: string;
+        captionStyle?: string;
+        updateMetaDuration?: boolean;
+      };
+      const result = await compositionSetFromFileDirect({
+        projectId: args.projectId ?? "",
+        filePath: args.filePath ?? "",
+        runRuntimeAudit: args.runRuntimeAudit,
+        themePreset: args.themePreset,
+        captionStyle: args.captionStyle,
+        updateMetaDuration: args.updateMetaDuration,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `composition_set_from_file failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_AUDIO_SYNC_FROM_FILE_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        filePath?: string;
+        voiceAssetId?: string;
+        bgmAssetId?: string;
+        replaceMode?: "replace" | "merge";
+      };
+      const result = await audioSyncFromFileDirect({
+        projectId: args.projectId ?? "",
+        filePath: args.filePath ?? "",
+        voiceAssetId: args.voiceAssetId,
+        bgmAssetId: args.bgmAssetId,
+        replaceMode: args.replaceMode,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `audio_sync_from_file failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_EPISODE_SYNC_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        packedPath?: string;
+        audioSyncPlanPath?: string;
+        runRuntimeAudit?: boolean;
+        cleanOldAudioAssets?: boolean;
+        themePreset?: string;
+        captionStyle?: string;
+      };
+      const result = await episodeSyncLocalDirect({
+        projectId: args.projectId ?? "",
+        packedPath: args.packedPath ?? "",
+        audioSyncPlanPath: args.audioSyncPlanPath ?? "",
+        runRuntimeAudit: args.runRuntimeAudit,
+        cleanOldAudioAssets: args.cleanOldAudioAssets,
+        themePreset: args.themePreset,
+        captionStyle: args.captionStyle,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `episode_sync_local failed: ${msg}` }],
           },
         });
       }

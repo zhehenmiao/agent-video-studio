@@ -999,10 +999,24 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       }
 
       if (job.kind === "contact-sheet") {
-        const count = Math.max(2, Math.min(8, Number(job.params.count ?? 8)));
+        const count = Math.max(1, Math.min(16, Number(job.params.count ?? 8)));
         const maxF = Math.max(0, totalFrames - 1);
-        const frames = Array.from({ length: count }, (_, idx) =>
-          count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
+        const rawFrames = Array.isArray(job.params.frames)
+          ? job.params.frames.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+          : [];
+        const rawTimestamps = Array.isArray(job.params.timestampsSec)
+          ? job.params.timestampsSec.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+          : [];
+        const frames =
+          rawFrames.length > 0
+            ? rawFrames.slice(0, 16).map((x) => Math.max(0, Math.min(maxF, Math.round(x))))
+            : rawTimestamps.length > 0
+              ? rawTimestamps.slice(0, 16).map((sec) => Math.max(0, Math.min(maxF, Math.round(sec * fps))))
+              : Array.from({ length: count }, (_, idx) =>
+                  count === 1 ? 0 : Math.round((idx / (count - 1)) * maxF),
+                );
+        console.log(
+          `[worker] Rendering contact-sheet (${frames.length} tiles): frames=[${frames.join(", ")}]`,
         );
         const tileDir = path.join(projDir, `_tiles_${job.id}`);
         fs.mkdirSync(tileDir, { recursive: true });
@@ -1024,10 +1038,13 @@ async function processJob(job: RenderJob, project: TimelineProject) {
           const sheetName = `${project.id}-sheet-${job.id}.png`;
           const sheetPath = path.join(projDir, sheetName);
           const ffmpeg = await resolveFfmpegBin();
-          const cols = Math.min(4, tiles.length);
+          const cols = Math.min(4, Math.max(1, tiles.length));
           const rows = Math.ceil(tiles.length / cols);
           const inputs = tiles.flatMap((t) => ["-i", t]);
-          const filter = `${tiles.map((_, i) => `[${i}:v]scale=480:-1[v${i}]`).join(";")};${tiles.map((_, i) => `[v${i}]`).join("")}concat=n=${tiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
+          const filter =
+            tiles.length === 1
+              ? `[0:v]scale=480:-1[out]`
+              : `${tiles.map((_, i) => `[${i}:v]scale=480:-1[v${i}]`).join(";")};${tiles.map((_, i) => `[v${i}]`).join("")}concat=n=${tiles.length}:v=1:a=0,tile=${cols}x${rows}[out]`;
           await execFileAsync(ffmpeg, ["-y", ...inputs, "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", sheetPath]);
           await uploadOutputChunked(job.id, sheetPath, sheetName);
           console.log(`[worker] Contact sheet uploaded: ${sheetPath}`);
