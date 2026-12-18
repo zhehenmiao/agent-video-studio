@@ -2867,7 +2867,7 @@ async function main() {
     const dir = getRenderChunkDir(jobId);
     fs.mkdirSync(dir, { recursive: true });
     const partPath = path.join(dir, `${String(index).padStart(6, "0")}.part`);
-    const tmpPath = `${partPath}.tmp_${Date.now().toString(36)}`;
+    const tmpPath = `${partPath}.tmp_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
     fs.writeFileSync(tmpPath, bodyBuf);
     fs.renameSync(tmpPath, partPath);
 
@@ -3126,7 +3126,11 @@ async function main() {
       }
     }
     uploadedIndices.sort((a, b) => a - b);
-    return { jobId, uploadedIndices, uploadedBytes };
+    const chunkSizeBytes =
+      typeof existing.params?.chunkSizeBytes === "number" && existing.params.chunkSizeBytes > 0
+        ? existing.params.chunkSizeBytes
+        : undefined;
+    return { jobId, uploadedIndices, uploadedBytes, ...(chunkSizeBytes ? { chunkSizeBytes } : {}) };
   });
 
   app.post("/api/v1/renders/:jobId/chunk", async (request, reply) => {

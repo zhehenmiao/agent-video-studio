@@ -45,7 +45,7 @@ import crypto from "node:crypto";
 
 function ok(data: unknown) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(data) }],
   };
 }
 
@@ -56,7 +56,7 @@ function fail(err: unknown) {
       : { error: err instanceof Error ? err.message : String(err) };
   return {
     isError: true,
-    content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(payload) }],
   };
 }
 
@@ -470,13 +470,14 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_get",
-    "Fetch TimelineProject metadata for a given projectId. Defaults to slim mode (includeComposition=false, includeSharedAssets=false) to prevent context overflow — returns meta, audioTracks, covers, version, project assets, and compositionBytes. Pass includeComposition=true or includeSharedAssets=true only when full source code or all collection shared assets are explicitly needed.",
+    "Fetch compact TimelineProject metadata (<1.5KB by default to prevent context overflow). Defaults to includeComposition=false, includeAudioTrackDetails=false, includeSharedAssets=false — returns meta, compact audioTracks summary ({ count, voice, bgm, sfxCount }), covers, publish copy, version, and compositionBytes. Pass includeComposition=true, includeAudioTrackDetails=true, or includeSharedAssets=true only when full source or full track/asset lists are explicitly needed.",
     {
       projectId: z.string().min(1),
       includeComposition: z.boolean().optional(),
+      includeAudioTrackDetails: z.boolean().optional(),
       includeSharedAssets: z.boolean().optional(),
     },
-    async ({ projectId, includeComposition, includeSharedAssets }) => {
+    async ({ projectId, includeComposition, includeAudioTrackDetails, includeSharedAssets }) => {
       const project = store.getProject(projectId);
       if (!project) return fail(new Error(`Project "${projectId}" not found.`));
       const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
@@ -491,23 +492,68 @@ export function createStudioMcpServer(deps: {
         total: htmlBytes + cssBytes + scriptBytes,
       };
       const withComp = includeComposition === true;
+      const withAudioDetails = includeAudioTrackDetails === true || withComp;
       const withShared = includeSharedAssets === true;
       const sharedAssetCount = collection ? Object.keys(collection.sharedAssets).length : 0;
+
+      const voiceTrack = project.audioTracks.find((t) => t.kind === "voice");
+      const bgmTrack = project.audioTracks.find((t) => t.kind === "bgm");
+      const sfxCount = project.audioTracks.filter((t) => t.kind === "sfx").length;
+      const audioTracksSummary = {
+        count: project.audioTracks.length,
+        voice: voiceTrack
+          ? {
+              id: voiceTrack.id,
+              assetId: voiceTrack.assetId,
+              startSec: voiceTrack.startSec,
+              ...(voiceTrack.durationSec !== undefined ? { durationSec: voiceTrack.durationSec } : {}),
+              volume: voiceTrack.volume,
+              muted: voiceTrack.muted,
+            }
+          : null,
+        bgm: bgmTrack
+          ? {
+              id: bgmTrack.id,
+              assetId: bgmTrack.assetId,
+              startSec: bgmTrack.startSec,
+              ...(bgmTrack.durationSec !== undefined ? { durationSec: bgmTrack.durationSec } : {}),
+              volume: bgmTrack.volume,
+              muted: bgmTrack.muted,
+            }
+          : null,
+        sfxCount,
+      };
 
       const projected = withComp
         ? project
         : {
-            ...project,
-            composition: comp
-              ? {
-                  compositionId: comp.compositionId,
-                  themePreset: comp.themePreset,
-                  captionStyle: comp.captionStyle,
-                  variables: comp.variables,
-                  lastLint: comp.lastLint,
-                  omitted: true,
-                }
-              : undefined,
+            id: project.id,
+            name: project.name,
+            version: project.version,
+            collectionId: project.collectionId ?? null,
+            episodeNumber: project.episodeNumber ?? null,
+            meta: {
+              width: project.meta.width,
+              height: project.meta.height,
+              fps: project.meta.fps,
+              durationInFrames: project.meta.durationInFrames,
+            },
+            audioTracks: withAudioDetails ? project.audioTracks : audioTracksSummary,
+            coverUrl: project.coverUrl ?? null,
+            covers: (project.covers ?? []).map((c) => ({
+              id: c.id,
+              aspect: c.aspect,
+              isPrimary: c.isPrimary,
+              label: c.label,
+              url: c.url,
+            })),
+            publishTitle: project.publishTitle ?? "",
+            publishBodyLength: (project.publishBody ?? "").length,
+            projectAssetCount: Object.keys(project.assets ?? {}).length,
+            captionCount: (project.captions ?? []).length,
+            beatCount: (project.beats ?? []).length,
+            lastLintOk: comp?.lastLint?.ok ?? null,
+            updatedAt: project.updatedAt,
           };
 
       const collectionView = collection
@@ -516,11 +562,6 @@ export function createStudioMcpServer(deps: {
           : {
               id: collection.id,
               name: collection.name,
-              description: collection.description,
-              color: collection.color,
-              defaultWidth: collection.defaultWidth,
-              defaultHeight: collection.defaultHeight,
-              defaultFps: collection.defaultFps,
               sharedAssetCount,
             }
         : null;

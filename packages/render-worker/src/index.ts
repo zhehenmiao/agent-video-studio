@@ -108,6 +108,22 @@ const RENDER_SKIP_RAF_MODE = ((): "always" | "never" | "auto" => {
   return "auto";
 })();
 const PARALLEL_MIN_FRAMES = 240;
+const RENDER_MINI_CHUNK_FRAMES = Math.max(
+  120,
+  Math.min(1800, Math.round(Number(process.env.RENDER_MINI_CHUNK_FRAMES || 600)) || 600),
+);
+const RENDER_JPEG_QUALITY = Math.max(
+  70,
+  Math.min(100, Math.round(Number(process.env.RENDER_JPEG_QUALITY || 92)) || 92),
+);
+const RENDER_LAN_CHUNK_SIZE_KB = Math.max(
+  1024,
+  Math.min(16384, Math.round(Number(process.env.RENDER_LAN_CHUNK_SIZE_KB || 8192)) || 8192),
+);
+const RENDER_LAN_UPLOAD_CONCURRENCY = Math.max(
+  1,
+  Math.min(6, Math.round(Number(process.env.RENDER_LAN_UPLOAD_CONCURRENCY || 4)) || 4),
+);
 const ASSET_CACHE_DIR = path.join(LOCAL_RENDERS_DIR, ".asset-cache");
 const JIANYING_DRAFTS_ENV = (process.env.JIANYING_DRAFTS_DIR || "").trim();
 
@@ -245,6 +261,32 @@ function getOtherStudioUrl(current: string): string | null {
 function routeLabel(url: string): string {
   if (!hasFallbackRoute()) return "single";
   return url === PRIMARY_STUDIO_URL ? "LAN/primary" : "public fallback";
+}
+
+function isLanStudioUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.")) {
+      return true;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      // Tailscale CGNAT 100.64.0.0/10
+      if (a === 100 && b >= 64 && b <= 127) return true;
+    }
+    if (host.endsWith(".local") || host.endsWith(".ts.net") || host.endsWith(".lan")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 async function probeStudioUrl(url: string): Promise<boolean> {
@@ -597,12 +639,91 @@ async function mixLocalAudio(
   return true;
 }
 
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
+async function readChunkAt(fd: number, start: number, len: number): Promise<Uint8Array<ArrayBuffer>> {
+  const buf = Buffer.alloc(len);
+  let offset = 0;
+  while (offset < len) {
+    const bytesRead = await new Promise<number>((resolve, reject) => {
+      fs.read(fd, buf, offset, len - offset, start + offset, (err, n) => {
+        if (err) reject(err);
+        else resolve(n);
+      });
+    });
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+  }
+  return new Uint8Array(buf.buffer, buf.byteOffset, offset);
+}
+
 async function uploadOutputChunked(jobId: string, filePath: string, filename: string) {
   const stat = fs.statSync(filePath);
   const totalBytes = stat.size;
+  const activeUrl = await resolveActiveStudioUrl();
+  const isLanRoute = isLanStudioUrl(activeUrl);
+
+  // Check already uploaded chunks for resumable upload (preserves prior chunkSizeBytes if resuming)
+  const uploadedSet = new Set<number>();
+  let alreadyUploadedBytes = 0;
+  let resumeChunkSizeBytes = 0;
+  try {
+    const statusRes = await fetchStudio(
+      `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
+      { headers: authHeaders() },
+      15_000,
+    );
+    if (statusRes.ok) {
+      const data = (await statusRes.json()) as {
+        uploadedIndices?: number[];
+        uploadedBytes?: number;
+        chunkSizeBytes?: number;
+      };
+      for (const idx of data.uploadedIndices ?? []) uploadedSet.add(idx);
+      alreadyUploadedBytes = Number(data.uploadedBytes || 0);
+      if (
+        uploadedSet.size > 0 &&
+        typeof data.chunkSizeBytes === "number" &&
+        Number.isFinite(data.chunkSizeBytes) &&
+        data.chunkSizeBytes >= 256 * 1024
+      ) {
+        resumeChunkSizeBytes = Math.round(data.chunkSizeBytes);
+      }
+    }
+  } catch {}
+
   const thresholdBytes = activeUploadConfig.chunkThresholdKb * 1024;
-  const chunkSizeBytes = totalBytes <= thresholdBytes ? Math.max(1, totalBytes) : activeUploadConfig.chunkSizeKb * 1024;
+  const desiredChunkBytes = isLanRoute
+    ? Math.max(activeUploadConfig.chunkSizeKb, RENDER_LAN_CHUNK_SIZE_KB) * 1024
+    : activeUploadConfig.chunkSizeKb * 1024;
+  const chunkSizeBytes =
+    resumeChunkSizeBytes > 0
+      ? resumeChunkSizeBytes
+      : totalBytes <= thresholdBytes
+        ? Math.max(1, totalBytes)
+        : desiredChunkBytes;
   const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSizeBytes));
+  const uploadConcurrency = isLanRoute
+    ? Math.min(RENDER_LAN_UPLOAD_CONCURRENCY, totalChunks)
+    : 1;
+
+  if (uploadedSet.size > 0) {
+    console.log(
+      `[worker] Resuming upload for ${jobId}: ${uploadedSet.size}/${totalChunks} chunks already on server (${Math.round(chunkSizeBytes / 1024)}KB chunks)`,
+    );
+  } else {
+    console.log(
+      `[worker] Starting ${isLanRoute ? "LAN high-speed" : "public"} upload for ${jobId}: ${(totalBytes / (1024 * 1024)).toFixed(2)} MB | ${totalChunks} chunks × ${Math.round(chunkSizeBytes / 1024)}KB | concurrency=${uploadConcurrency}`,
+    );
+  }
 
   // Notify server that local render is 100% done and cloud chunked upload is beginning
   await reportProgress(jobId, 0, {
@@ -613,111 +734,106 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
     totalBytes,
   });
 
-  // Check already uploaded chunks for resumable upload
-  const uploadedSet = new Set<number>();
-  let alreadyUploadedBytes = 0;
-  try {
-    const statusRes = await fetchStudio(
-      `/api/v1/renders/${encodeURIComponent(jobId)}/chunk/status`,
-      { headers: authHeaders() },
-      15_000,
-    );
-    if (statusRes.ok) {
-      const data = (await statusRes.json()) as { uploadedIndices?: number[]; uploadedBytes?: number };
-      for (const idx of data.uploadedIndices ?? []) uploadedSet.add(idx);
-      alreadyUploadedBytes = Number(data.uploadedBytes || 0);
-      if (uploadedSet.size > 0) {
-        console.log(
-          `[worker] Resuming upload for ${jobId}: ${uploadedSet.size}/${totalChunks} chunks already on server`,
-        );
-      }
-    }
-  } catch {}
+  // Stream-hash full file up front so concurrent out-of-order LAN chunk uploads keep exact SHA-256 verification
+  const fileSha256 = await computeFileSha256(filePath);
 
-  const sha256 = crypto.createHash("sha256");
+  const pendingIndices: number[] = [];
+  for (let i = 0; i < totalChunks; i++) {
+    if (!uploadedSet.has(i)) pendingIndices.push(i);
+  }
+
   let uploadedBytes = alreadyUploadedBytes;
   let uploadedChunks = uploadedSet.size;
   let sessionSentBytes = 0;
   const uploadStartMs = Date.now();
   const fd = fs.openSync(filePath, "r");
+  let nextPendingPos = 0;
+  let abortError: Error | null = null;
 
-  try {
-    for (let i = 0; i < totalChunks; i++) {
-      const start = i * chunkSizeBytes;
-      const len = Math.min(chunkSizeBytes, totalBytes - start);
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, start);
-      sha256.update(buf);
+  const uploadSingleChunk = async (i: number) => {
+    const start = i * chunkSizeBytes;
+    const len = Math.min(chunkSizeBytes, totalBytes - start);
+    const buf = await readChunkAt(fd, start, len);
 
-      if (uploadedSet.has(i)) continue;
+    let uploaded = false;
+    let lastErr: Error | null = null;
+    const chunkStartMs = Date.now();
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      if (abortError) throw abortError;
+      try {
+        const elapsedSec = Math.max(0.15, (Date.now() - uploadStartMs) / 1000);
+        const projectedSent = sessionSentBytes + len;
+        const speedBps = Math.round(projectedSent / elapsedSec);
+        const nextUploadedBytes = Math.min(totalBytes, uploadedBytes + len);
+        const remainingBytes = Math.max(0, totalBytes - nextUploadedBytes);
+        const etaSec = speedBps > 0 ? Math.ceil(remainingBytes / speedBps) : 0;
 
-      let uploaded = false;
-      let lastErr: Error | null = null;
-      const chunkStartMs = Date.now();
-      for (let attempt = 1; attempt <= 5; attempt++) {
-        try {
-          const elapsedSec = Math.max(0.15, (Date.now() - uploadStartMs) / 1000);
-          const projectedSent = sessionSentBytes + len;
-          const speedBps = Math.round(projectedSent / elapsedSec);
-          const nextUploadedBytes = Math.min(totalBytes, uploadedBytes + len);
-          const remainingBytes = Math.max(0, totalBytes - nextUploadedBytes);
-          const etaSec = speedBps > 0 ? Math.ceil(remainingBytes / speedBps) : 0;
-
-          const qs = new URLSearchParams({
-            index: String(i),
-            totalChunks: String(totalChunks),
-            totalBytes: String(totalBytes),
-            uploadedBytes: String(nextUploadedBytes),
-            speedBps: String(speedBps),
-            etaSec: String(etaSec),
-            filename,
-            source: "worker",
-            chunkSizeBytes: String(chunkSizeBytes),
-          });
-          const res = await fetchStudio(
-            `/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`,
-            {
-              method: "POST",
-              headers: authHeaders({
-                "Content-Type": "application/octet-stream",
-                "X-Worker-Name": WORKER_NAME,
-              }),
-              body: buf,
-            },
-            60_000,
+        const qs = new URLSearchParams({
+          index: String(i),
+          totalChunks: String(totalChunks),
+          totalBytes: String(totalBytes),
+          uploadedBytes: String(nextUploadedBytes),
+          speedBps: String(speedBps),
+          etaSec: String(etaSec),
+          filename,
+          source: "worker",
+          chunkSizeBytes: String(chunkSizeBytes),
+        });
+        const res = await fetchStudio(
+          `/api/v1/renders/${encodeURIComponent(jobId)}/chunk?${qs.toString()}`,
+          {
+            method: "POST",
+            headers: authHeaders({
+              "Content-Type": "application/octet-stream",
+              "X-Worker-Name": WORKER_NAME,
+            }),
+            body: buf,
+          },
+          60_000,
+        );
+        if (res.status === 409) {
+          console.log(`[worker] Upload cancelled by user for ${jobId}, stopping cleanly.`);
+          const cancelErr = new UploadInterruptedError("已手动取消上传");
+          abortError = cancelErr;
+          throw cancelErr;
+        }
+        if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}`);
+        uploaded = true;
+        sessionSentBytes += len;
+        uploadedBytes = Math.min(totalBytes, uploadedBytes + len);
+        uploadedChunks += 1;
+        const chunkMs = Math.max(1, Date.now() - chunkStartMs);
+        const doneElapsed = Math.max(0.1, (Date.now() - uploadStartMs) / 1000);
+        const liveSpeedBps = sessionSentBytes / doneElapsed;
+        if (
+          totalChunks === 1 ||
+          uploadedChunks === totalChunks ||
+          uploadedChunks % (isLanRoute ? 2 : 5) === 0
+        ) {
+          const pct = Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100);
+          const mbps = (liveSpeedBps / (1024 * 1024)).toFixed(2);
+          console.log(
+            `[worker] Upload ${jobId}: ${pct}% (${uploadedChunks}/${totalChunks}, ${(uploadedBytes / (1024 * 1024)).toFixed(2)}/${(totalBytes / (1024 * 1024)).toFixed(2)} MB @ ${mbps} MB/s, chunk ${chunkMs}ms)`,
           );
-          if (res.status === 409) {
-            console.log(`[worker] Upload cancelled by user for ${jobId}, stopping cleanly.`);
-            throw new UploadInterruptedError("已手动取消上传");
-          }
-          if (!res.ok) throw new Error(`Chunk ${i + 1}/${totalChunks} HTTP ${res.status}`);
-          uploaded = true;
-          sessionSentBytes += len;
-          uploadedBytes = nextUploadedBytes;
-          uploadedChunks += 1;
-          const chunkMs = Math.max(1, Date.now() - chunkStartMs);
-          if (totalChunks === 1 || uploadedChunks === totalChunks || uploadedChunks % 5 === 0) {
-            const pct = Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100);
-            const mbps = (speedBps / (1024 * 1024)).toFixed(2);
-            console.log(
-              `[worker] Upload ${jobId}: ${pct}% (${uploadedChunks}/${totalChunks}, ${(uploadedBytes / (1024 * 1024)).toFixed(2)}/${(totalBytes / (1024 * 1024)).toFixed(2)} MB @ ${mbps} MB/s, chunk ${chunkMs}ms)`,
-            );
-          }
-          break;
-        } catch (err) {
-          if (err instanceof UploadInterruptedError) throw err;
-          lastErr = err instanceof Error ? err : new Error(String(err));
-          if (attempt < 5) {
-            const delay = Math.min(12_000, attempt * 1500);
-            console.warn(
-              `[worker] Chunk ${i + 1}/${totalChunks} failed (attempt ${attempt}/5): ${lastErr.message}, retrying in ${delay}ms...`,
-            );
-            await new Promise((r) => setTimeout(r, delay));
-          }
+        }
+        break;
+      } catch (err) {
+        if (err instanceof UploadInterruptedError) throw err;
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (attempt < 5 && !abortError) {
+          const delay = Math.min(12_000, attempt * 1500);
+          console.warn(
+            `[worker] Chunk ${i + 1}/${totalChunks} failed (attempt ${attempt}/5): ${lastErr.message}, retrying in ${delay}ms...`,
+          );
+          await new Promise((r) => setTimeout(r, delay));
         }
       }
-      if (!uploaded) {
-        const errMsg = lastErr?.message || `Chunk ${i + 1}/${totalChunks} upload failed after 5 attempts`;
+    }
+    if (!uploaded) {
+      const errMsg = lastErr?.message || `Chunk ${i + 1}/${totalChunks} upload failed after 5 attempts`;
+      const failErr = new UploadInterruptedError(errMsg);
+      if (!abortError) {
+        abortError = failErr;
         await apiJson(`/api/v1/renders/${encodeURIComponent(jobId)}/upload-fail`, {
           error: errMsg,
           localPath: filePath,
@@ -727,9 +843,23 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
           uploadedChunks,
           totalChunks,
         }).catch(() => {});
-        throw new UploadInterruptedError(errMsg);
       }
+      throw failErr;
     }
+  };
+
+  try {
+    const workerCount = Math.min(uploadConcurrency, Math.max(1, pendingIndices.length));
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!abortError) {
+          const pos = nextPendingPos++;
+          if (pos >= pendingIndices.length) break;
+          await uploadSingleChunk(pendingIndices[pos]);
+        }
+      }),
+    );
+    if (abortError) throw abortError;
   } finally {
     fs.closeSync(fd);
   }
@@ -741,7 +871,7 @@ async function uploadOutputChunked(jobId: string, filePath: string, filename: st
         filename,
         totalBytes,
         totalChunks,
-        sha256: sha256.digest("hex"),
+        sha256: fileSha256,
       },
       120_000,
     );
@@ -942,24 +1072,33 @@ async function processJob(job: RenderJob, project: TimelineProject) {
       };
       const seekTo = (f: number) => seekPageTo(page, f, "wait");
 
-      // Probe WebGL renderer + real bound <video> source presence on frame 0
+      // Probe WebGL renderer + real bound <video> source + declarative Three.js waitReady presence on frame 0
       await seekTo(0);
       const probeInfo = (await page.evaluate(() => {
         const w = window as unknown as {
-          __hfThreeStatus?: { webglRenderer?: string; softwareGl?: boolean };
+          __hfThree?: { waitReady?: () => Promise<void> };
+          __hfThreeStatus?: { count?: number; webglRenderer?: string; softwareGl?: boolean };
         };
         const hasVideoElement = Array.from(document.querySelectorAll("video")).some((v) =>
           Boolean(v.currentSrc || v.getAttribute("src") || v.querySelector("source[src]")),
         );
+        const hasThreeWaitReady = Boolean(
+          w.__hfThree &&
+            typeof w.__hfThree.waitReady === "function" &&
+            (w.__hfThreeStatus?.count ?? 0) > 0,
+        );
         return {
           glInfo: w.__hfThreeStatus ?? null,
           hasVideoElement,
+          hasThreeWaitReady,
         };
       })) as {
-        glInfo: { webglRenderer?: string; softwareGl?: boolean } | null;
+        glInfo: { count?: number; webglRenderer?: string; softwareGl?: boolean } | null;
         hasVideoElement: boolean;
+        hasThreeWaitReady: boolean;
       };
       const glInfo = probeInfo.glInfo;
+      const hasThreeWaitReady = probeInfo.hasThreeWaitReady;
       const frameRafMode: SeekRafMode =
         RENDER_SKIP_RAF_MODE === "always"
           ? "skip"
@@ -1270,8 +1409,12 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         : buildVideoEncodeArgs(useNvenc).encoderName;
       let renderSucceeded = false;
 
+      type PlaywrightPage = Awaited<ReturnType<typeof browser.newPage>>;
+      type PlaywrightCdp = Awaited<ReturnType<ReturnType<PlaywrightPage["context"]>["newCDPSession"]>>;
+
       const encodeRangeWithPage = async (
-        targetPage: Awaited<ReturnType<typeof browser.newPage>>,
+        targetPage: PlaywrightPage,
+        sharedCdp: PlaywrightCdp | null,
         startFrame: number,
         endFrame: number,
         outPath: string,
@@ -1323,65 +1466,97 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         // Prevent Node unhandledRejection if ffProc is killed by cancellation before `await ffDone` is reached
         ffDone.catch(() => {});
 
-        const cdp = !isAlpha
-          ? await targetPage.context().newCDPSession(targetPage).catch(() => null)
-          : null;
+        const ownsCdp = !sharedCdp && !isAlpha;
+        const cdp =
+          sharedCdp ??
+          (!isAlpha ? await targetPage.context().newCDPSession(targetPage).catch(() => null) : null);
+        const useFastCdpSeek = Boolean(cdp && frameRafMode === "skip" && !hasThreeWaitReady);
+
+        const writeFrameToFfmpeg = async (payload: string | Buffer): Promise<void> => {
+          throwIfAborted();
+          const buf = typeof payload === "string" ? Buffer.from(payload, "base64") : payload;
+          if (!ffProc.stdin.write(buf)) {
+            await new Promise<void>((resolve, reject) => {
+              const onAbort = () => {
+                cleanup();
+                reject(
+                  jobAbort.signal.reason instanceof Error
+                    ? jobAbort.signal.reason
+                    : new JobCancelledError("任务已被取消或删除"),
+                );
+              };
+              const onDrain = () => {
+                cleanup();
+                resolve();
+              };
+              const onClose = () => {
+                cleanup();
+                resolve();
+              };
+              const cleanup = () => {
+                jobAbort.signal.removeEventListener("abort", onAbort);
+                ffProc.stdin.removeListener("drain", onDrain);
+                ffProc.stdin.removeListener("close", onClose);
+                ffProc.stdin.removeListener("error", onClose);
+              };
+              jobAbort.signal.addEventListener("abort", onAbort, { once: true });
+              ffProc.stdin.once("drain", onDrain);
+              ffProc.stdin.once("close", onClose);
+              ffProc.stdin.once("error", onClose);
+            });
+          }
+          onFrameDone();
+        };
+
+        let pendingWrite: Promise<void> | null = null;
         try {
           for (let f = startFrame; f < endFrame; f++) {
             throwIfAborted();
-            await seekPageTo(targetPage, f, frameRafMode);
+            if (useFastCdpSeek && cdp) {
+              const sec = f / fps;
+              await cdp.send("Runtime.evaluate", {
+                expression: `window.__hfSeek && window.__hfSeek(${sec})`,
+                awaitPromise: false,
+                returnByValue: false,
+              });
+            } else {
+              await seekPageTo(targetPage, f, frameRafMode);
+            }
             throwIfAborted();
-            let buf: Buffer;
+
+            let captured: string | Buffer;
             if (cdp) {
               const shot = (await cdp.send("Page.captureScreenshot", {
                 format: "jpeg",
-                quality: 94,
+                quality: RENDER_JPEG_QUALITY,
                 optimizeForSpeed: true,
               })) as { data: string };
-              buf = Buffer.from(shot.data, "base64");
+              captured = shot.data;
             } else {
-              buf = await targetPage.screenshot({
+              captured = await targetPage.screenshot({
                 type: isAlpha ? "png" : "jpeg",
-                ...(isAlpha ? { omitBackground: true } : { quality: 94 }),
+                ...(isAlpha ? { omitBackground: true } : { quality: RENDER_JPEG_QUALITY }),
               });
             }
             throwIfAborted();
-            if (!ffProc.stdin.write(buf)) {
-              await new Promise<void>((resolve, reject) => {
-                const onAbort = () => {
-                  cleanup();
-                  reject(
-                    jobAbort.signal.reason instanceof Error
-                      ? jobAbort.signal.reason
-                      : new JobCancelledError("任务已被取消或删除"),
-                  );
-                };
-                const onDrain = () => {
-                  cleanup();
-                  resolve();
-                };
-                const onClose = () => {
-                  cleanup();
-                  resolve();
-                };
-                const cleanup = () => {
-                  jobAbort.signal.removeEventListener("abort", onAbort);
-                  ffProc.stdin.removeListener("drain", onDrain);
-                  ffProc.stdin.removeListener("close", onClose);
-                  ffProc.stdin.removeListener("error", onClose);
-                };
-                jobAbort.signal.addEventListener("abort", onAbort, { once: true });
-                ffProc.stdin.once("drain", onDrain);
-                ffProc.stdin.once("close", onClose);
-                ffProc.stdin.once("error", onClose);
-              });
+
+            // Overlap base64 decode + FFmpeg stdin pipe write of frame f-1 with seek/capture of frame f
+            if (pendingWrite) {
+              await pendingWrite;
             }
-            onFrameDone();
+            pendingWrite = writeFrameToFfmpeg(captured);
+            pendingWrite.catch(() => {});
+          }
+          if (pendingWrite) {
+            await pendingWrite;
           }
           throwIfAborted();
           ffProc.stdin.end();
           await ffDone;
         } catch (err) {
+          if (pendingWrite) {
+            await pendingWrite.catch(() => {});
+          }
           try {
             ffProc.stdin.destroy();
           } catch {}
@@ -1394,7 +1569,9 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         } finally {
           jobFfmpegProcs.delete(ffProc);
           activeFfmpegProcs.delete(ffProc);
-          await cdp?.detach().catch(() => {});
+          if (ownsCdp) {
+            await cdp?.detach().catch(() => {});
+          }
         }
       };
 
@@ -1402,8 +1579,36 @@ async function processJob(job: RenderJob, project: TimelineProject) {
         throwIfAborted();
         const { encoderName, args: videoArgs } = buildVideoEncodeArgs(tryNvenc);
         finalEncoderName = encoderName;
+
+        // Build GOP-aligned work-stealing mini-chunks when parallelPages > 1
+        const gopAlignedMiniChunk = Math.max(gop, Math.round(RENDER_MINI_CHUNK_FRAMES / gop) * gop);
+        const chunks: Array<{ index: number; startFrame: number; endFrame: number; segPath: string }> = [];
+        if (parallelPages > 1) {
+          const chunkStep =
+            totalFrames >= parallelPages * gopAlignedMiniChunk
+              ? gopAlignedMiniChunk
+              : Math.max(
+                  60,
+                  Math.ceil(
+                    totalFrames /
+                      Math.max(parallelPages, Math.min(parallelPages * 2, Math.floor(totalFrames / 60))),
+                  ),
+                );
+          let idx = 0;
+          for (let startFrame = 0; startFrame < totalFrames; startFrame += chunkStep) {
+            const endFrame = Math.min(totalFrames, startFrame + chunkStep);
+            chunks.push({
+              index: idx,
+              startFrame,
+              endFrame,
+              segPath: path.join(segDir, `seg_${String(idx).padStart(4, "0")}.mp4`),
+            });
+            idx += 1;
+          }
+        }
+
         console.log(
-          `[worker] Rendering ${totalFrames} frames (${width}x${height}@${fps}fps) | encoder=${encoderName} | pages=${parallelPages} | skipRaf=${skipRafLabel}`,
+          `[worker] Rendering ${totalFrames} frames (${width}x${height}@${fps}fps) | encoder=${encoderName} | pages=${parallelPages}${chunks.length > 0 ? ` (work-stealing ${chunks.length} mini-chunks)` : ""} | skipRaf=${skipRafLabel} | fastCdpSeek=${frameRafMode === "skip" && !hasThreeWaitReady} | jpegQ=${RENDER_JPEG_QUALITY}`,
         );
 
         let completedFrames = 0;
@@ -1455,6 +1660,7 @@ async function processJob(job: RenderJob, project: TimelineProject) {
             try {
               await encodeRangeWithPage(
                 singlePage,
+                null,
                 0,
                 totalFrames,
                 localPath,
@@ -1470,57 +1676,57 @@ async function processJob(job: RenderJob, project: TimelineProject) {
             return;
           }
 
-          // Lightweight Shared-Browser Chunked Parallel Pages:
-          // All chunks share the single Chromium browser instance; each chunk closes its Page immediately upon finish to reclaim RAM & VRAM.
+          // Shared-Browser Work-Stealing Mini-Chunks:
+          // `parallelPages` resident pages share one Chromium browser & dynamically pull GOP-aligned mini-chunks until empty,
+          // closing each page immediately once no chunks remain to reclaim RAM/VRAM.
           if (!page.isClosed()) {
             await page.close().catch(() => {});
           }
           fs.mkdirSync(segDir, { recursive: true });
-          const chunks: Array<{ index: number; startFrame: number; endFrame: number; segPath: string }> = [];
-          for (let i = 0; i < parallelPages; i++) {
-            const startFrame = Math.floor((i * totalFrames) / parallelPages);
-            const endFrame = Math.floor(((i + 1) * totalFrames) / parallelPages);
-            if (endFrame > startFrame) {
-              chunks.push({
-                index: i,
-                startFrame,
-                endFrame,
-                segPath: path.join(segDir, `seg_${i}.mp4`),
-              });
-            }
-          }
 
-          const openPages: Array<Awaited<ReturnType<typeof browser.newPage>>> = [];
+          const openPages: PlaywrightPage[] = [];
+          const residentCount = Math.min(parallelPages, chunks.length);
+          let nextChunkIdx = 0;
+
           try {
             await Promise.all(
-              chunks.map(async (c) => {
+              Array.from({ length: residentCount }, async () => {
                 throwIfAborted();
-                const segPage = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
-                openPages.push(segPage);
+                const residentPage = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+                openPages.push(residentPage);
+                let residentCdp: PlaywrightCdp | null = null;
                 try {
-                  await segPage
+                  await residentPage
                     .goto(`${proxyBase}/__preview.html`, { waitUntil: "networkidle", timeout: 30_000 })
                     .catch(() => undefined);
-                  await segPage.evaluate(() => document.fonts?.ready).catch(() => undefined);
-                  throwIfAborted();
-                  await encodeRangeWithPage(
-                    segPage,
-                    c.startFrame,
-                    c.endFrame,
-                    c.segPath,
-                    videoArgs,
-                    null,
-                    onFrameDone,
-                  );
+                  await residentPage.evaluate(() => document.fonts?.ready).catch(() => undefined);
+                  if (!isAlpha) {
+                    residentCdp = await residentPage.context().newCDPSession(residentPage).catch(() => null);
+                  }
+                  while (!jobAbort.signal.aborted && !shuttingDown) {
+                    const ci = nextChunkIdx++;
+                    if (ci >= chunks.length) break;
+                    const c = chunks[ci];
+                    await encodeRangeWithPage(
+                      residentPage,
+                      residentCdp,
+                      c.startFrame,
+                      c.endFrame,
+                      c.segPath,
+                      videoArgs,
+                      null,
+                      onFrameDone,
+                    );
+                  }
                 } finally {
-                  // Reclaim renderer RAM & WebGL VRAM immediately as soon as this chunk completes
-                  await segPage.close().catch(() => {});
+                  await residentCdp?.detach().catch(() => {});
+                  await residentPage.close().catch(() => {});
                 }
               }),
             );
 
             throwIfAborted();
-            // Concat all segments losslessly (-c:v copy) and mux mixedWav audio
+            // Concat all mini-chunks in exact chronological order losslessly (-c:v copy) and mux mixedWav audio
             await reportAndCheckCancel(97, {
               phase: "rendering",
               renderProgress: 97,

@@ -318,12 +318,93 @@ const LOCAL_EPISODE_SYNC_TOOL_DEF = {
   },
 };
 
+const LOCAL_PUBLISH_BUNDLE_TOOL_DEF = {
+  name: "publish_bundle_local",
+  description:
+    "All-in-one Stage 8 publishing macro: uploads all local cover images concurrently, attaches them to the project via POST /api/v1/projects/:id/covers, binds the primary cover to the latest completed MP4 render job (when bindPrimaryToLatestMp4 !== false), and saves publishTitle (<=30 chars) + publishBody in ONE call.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Target project ID." },
+      covers: {
+        type: "array",
+        description: "Local cover images to upload and mount.",
+        items: {
+          type: "object",
+          properties: {
+            filePath: { type: "string", description: "Local path to cover image file." },
+            aspectRatio: {
+              type: "string",
+              enum: ["16:9", "3:4", "4:3", "9:16", "1:1", "custom"],
+              description: "Cover aspect ratio (default '16:9').",
+            },
+            isPrimary: { type: "boolean", description: "Whether this cover is the primary cover." },
+            label: { type: "string", description: "Optional display label for this cover." },
+          },
+          required: ["filePath"],
+        },
+      },
+      bindPrimaryToLatestMp4: {
+        type: "boolean",
+        description: "Bind primary coverUrl to the latest completed MP4 render job (default true).",
+      },
+      publishTitle: {
+        type: "string",
+        description: "Optional publish title (max 30 characters).",
+      },
+      publishBody: {
+        type: "string",
+        description: "Optional publish body copy / description / hashtags.",
+      },
+    },
+    required: ["projectId"],
+  },
+};
+
+const LOCAL_ASSETS_UPLOAD_BATCH_TOOL_DEF = {
+  name: "assets_upload_batch_local",
+  description:
+    "Concurrently upload multiple local files (images, videos, audio, or 3D models) from disk to a project or collection shared library in ONE call without passing bytes through LLM context.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: {
+        type: "string",
+        description: "Target project ID (provide either projectId or collectionId).",
+      },
+      collectionId: {
+        type: "string",
+        description: "Target collection ID for shared library upload.",
+      },
+      files: {
+        type: "array",
+        description: "List of local files to upload concurrently.",
+        items: {
+          type: "object",
+          properties: {
+            filePath: { type: "string", description: "Local file path." },
+            name: { type: "string", description: "Optional display filename override." },
+          },
+          required: ["filePath"],
+        },
+      },
+      concurrency: {
+        type: "number",
+        description: "Concurrent uploads (1-8, default 4).",
+      },
+    },
+    required: ["files"],
+  },
+};
+
 const ALL_LOCAL_TOOLS = [
   LOCAL_UPLOAD_TOOL_DEF,
   LOCAL_RENDER_UPLOAD_TOOL_DEF,
   LOCAL_COMPOSITION_FROM_FILE_TOOL_DEF,
   LOCAL_AUDIO_SYNC_FROM_FILE_TOOL_DEF,
   LOCAL_EPISODE_SYNC_TOOL_DEF,
+  LOCAL_PUBLISH_BUNDLE_TOOL_DEF,
+  LOCAL_ASSETS_UPLOAD_BATCH_TOOL_DEF,
 ];
 
 function inferMimeType(filePath: string): string {
@@ -810,6 +891,8 @@ interface RawAudioPlanTrack {
   localFile?: string;
   filePath?: string;
   path?: string;
+  localSha256?: string;
+  sha256?: string;
   startSec?: number;
   timeSec?: number;
   atSec?: number;
@@ -1303,37 +1386,113 @@ async function episodeSyncLocalDirect(params: {
   const { project: beforeProject } = await fetchProjectInfoDirect(projectId);
   const fps = Math.max(1, beforeProject.meta.fps || 30);
 
-  // 3. Upload local voice / bgm / local-only sfx directly from disk
-  const uploadedByPath = new Map<string, string>();
-  const uploadDedup = async (fp: string): Promise<string> => {
+  // 3. Concurrent upload + SHA-256 skip cache (.sync_cache.json beside audioSyncPlanPath)
+  const syncCachePath = path.join(planDir, ".sync_cache.json");
+  let syncCache: Record<string, Record<string, string>> = {};
+  if (fs.existsSync(syncCachePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(syncCachePath, "utf8")) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        syncCache = parsed as Record<string, Record<string, string>>;
+      }
+    } catch {}
+  }
+  const projectShaCache: Record<string, string> = { ...(syncCache[projectId] ?? {}) };
+  let syncCacheDirty = false;
+
+  const computeSha256Stream = (fp: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const h = crypto.createHash("sha256");
+      const s = fs.createReadStream(fp);
+      s.on("data", (chunk) => h.update(chunk));
+      s.on("end", () => resolve(h.digest("hex")));
+      s.on("error", reject);
+    });
+
+  const getSha256ForAudio = async (fp: string, hintSha?: string): Promise<string> => {
+    const cleanHint = typeof hintSha === "string" ? hintSha.trim().toLowerCase() : "";
+    if (/^[0-9a-f]{64}$/.test(cleanHint)) return cleanHint;
+    return computeSha256Stream(fp);
+  };
+
+  // Deduplicate upload tasks across voice/bgm/sfx by resolved path & run them concurrently
+  const inFlightByKey = new Map<string, Promise<{ assetId: string; reused: boolean }>>();
+  let reusedAudioCount = 0;
+  let uploadedAudioCount = 0;
+
+  const resolveOrUploadAudio = (
+    fp: string,
+    hintSha?: string,
+  ): Promise<{ assetId: string; reused: boolean }> => {
     const norm = path.resolve(fp);
-    const cached = uploadedByPath.get(norm);
-    if (cached) return cached;
-    const up = await uploadLocalFileDirect({ projectId, filePath: norm });
-    uploadedByPath.set(norm, up.assetId);
-    return up.assetId;
+    const existing = inFlightByKey.get(norm);
+    if (existing) return existing;
+    const job = (async () => {
+      const sha = await getSha256ForAudio(norm, hintSha);
+      const cachedAssetId = projectShaCache[sha];
+      if (cachedAssetId && beforeProject.assets && beforeProject.assets[cachedAssetId]) {
+        reusedAudioCount += 1;
+        return { assetId: cachedAssetId, reused: true };
+      }
+      const up = await uploadLocalFileDirect({ projectId, filePath: norm });
+      projectShaCache[sha] = up.assetId;
+      syncCacheDirty = true;
+      uploadedAudioCount += 1;
+      return { assetId: up.assetId, reused: false };
+    })();
+    inFlightByKey.set(norm, job);
+    return job;
   };
 
   let voiceAssetId =
     typeof audioPlan.voice?.assetId === "string" && !isPlaceholderAssetId(audioPlan.voice.assetId)
       ? audioPlan.voice.assetId.trim()
       : undefined;
-  if (voiceLocalFile) {
-    voiceAssetId = await uploadDedup(voiceLocalFile);
-  }
-
   let bgmAssetId =
     typeof audioPlan.bgm?.assetId === "string" && !isPlaceholderAssetId(audioPlan.bgm.assetId)
       ? audioPlan.bgm.assetId.trim()
       : undefined;
-  if (bgmLocalFile) {
-    bgmAssetId = await uploadDedup(bgmLocalFile);
-  }
-
   const sfxAssetIdByIndex = new Map<number, string>();
+
+  const uploadJobs: Array<Promise<void>> = [];
+  if (voiceLocalFile) {
+    uploadJobs.push(
+      resolveOrUploadAudio(
+        voiceLocalFile,
+        audioPlan.voice?.localSha256 ?? audioPlan.voice?.sha256,
+      ).then((r) => {
+        voiceAssetId = r.assetId;
+      }),
+    );
+  }
+  if (bgmLocalFile) {
+    uploadJobs.push(
+      resolveOrUploadAudio(
+        bgmLocalFile,
+        audioPlan.bgm?.localSha256 ?? audioPlan.bgm?.sha256,
+      ).then((r) => {
+        bgmAssetId = r.assetId;
+      }),
+    );
+  }
   for (const [idx, fp] of sfxLocalFiles.entries()) {
-    const aid = await uploadDedup(fp);
-    sfxAssetIdByIndex.set(idx, aid);
+    const rawSfx = sfxRawList[idx];
+    uploadJobs.push(
+      resolveOrUploadAudio(fp, rawSfx?.localSha256 ?? rawSfx?.sha256).then((r) => {
+        sfxAssetIdByIndex.set(idx, r.assetId);
+      }),
+    );
+  }
+  if (uploadJobs.length > 0) {
+    await Promise.all(uploadJobs);
+  }
+  if (syncCacheDirty) {
+    syncCache[projectId] = projectShaCache;
+    try {
+      const tmpCache = `${syncCachePath}.tmp_${Date.now().toString(36)}`;
+      fs.writeFileSync(tmpCache, JSON.stringify(syncCache, null, 2), "utf8");
+      fs.renameSync(tmpCache, syncCachePath);
+    } catch {}
   }
 
   // 4. Sync meta.durationInFrames (prefer audioPlan, fallback packed)
@@ -1430,9 +1589,233 @@ async function episodeSyncLocalDirect(params: {
     voiceAssetId: voiceAssetId ?? null,
     bgmAssetId: bgmAssetId ?? null,
     audioTrackCount: batchData.trackCount,
+    reusedAudioCount,
+    uploadedAudioCount,
     deletedOldAssets,
     lint: compRes.lint,
     runtimeAudit: compRes.runtimeAudit,
+  };
+}
+
+async function publishBundleLocalDirect(params: {
+  projectId: string;
+  covers?: Array<{
+    filePath: string;
+    aspectRatio?: "16:9" | "3:4" | "4:3" | "9:16" | "1:1" | "custom";
+    aspect?: "16:9" | "3:4" | "4:3" | "9:16" | "1:1" | "custom";
+    isPrimary?: boolean;
+    label?: string;
+  }>;
+  bindPrimaryToLatestMp4?: boolean;
+  publishTitle?: string;
+  publishBody?: string;
+}) {
+  const projectId = String(params.projectId || "").trim();
+  if (!projectId) throw new Error("projectId is required");
+
+  const coverInputs = Array.isArray(params.covers) ? params.covers : [];
+  for (let i = 0; i < coverInputs.length; i++) {
+    const fp = path.resolve(String(coverInputs[i]?.filePath || "").trim());
+    if (!fp || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+      throw new Error(`covers[${i}].filePath not found: ${fp}`);
+    }
+  }
+
+  // 1. Upload all cover images concurrently
+  const uploadedCovers = await Promise.all(
+    coverInputs.map(async (c, idx) => {
+      const up = await uploadLocalFileDirect({ projectId, filePath: c.filePath });
+      return {
+        idx,
+        assetId: up.assetId,
+        url: up.url,
+        aspect: c.aspectRatio || c.aspect || "16:9",
+        isPrimary: c.isPrimary,
+        label: c.label,
+      };
+    }),
+  );
+
+  // 2. Attach all covers to the project via POST /api/v1/projects/:id/covers
+  const mountedCovers: Array<{
+    id: string;
+    aspect: string;
+    isPrimary: boolean;
+    label: string;
+    url: string;
+  }> = [];
+  let primaryCoverUrl: string | null = null;
+
+  for (const item of uploadedCovers) {
+    const { res } = await fetchStudioWithFailover(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/covers`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          assetId: item.assetId,
+          aspect: item.aspect,
+          ...(item.isPrimary !== undefined ? { isPrimary: item.isPrimary } : {}),
+          ...(item.label !== undefined ? { label: item.label } : {}),
+        }),
+      },
+      30_000,
+    );
+    if (!res.ok) {
+      throw new Error(`POST covers failed (HTTP ${res.status}): ${await res.text()}`);
+    }
+    const data = (await res.json()) as {
+      cover?: { id: string; aspect: string; isPrimary: boolean; label: string; url: string };
+      coverUrl?: string | null;
+    };
+    if (data.cover) {
+      mountedCovers.push({
+        id: data.cover.id,
+        aspect: data.cover.aspect,
+        isPrimary: Boolean(data.cover.isPrimary),
+        label: data.cover.label,
+        url: data.cover.url,
+      });
+    }
+    if (data.coverUrl) primaryCoverUrl = data.coverUrl;
+  }
+
+  // 3. Bind primary cover to latest completed MP4 render job when requested (default true)
+  let boundRenderJobId: string | null = null;
+  if (params.bindPrimaryToLatestMp4 !== false && primaryCoverUrl) {
+    const { res: listRes } = await fetchStudioWithFailover(
+      `/api/v1/renders?projectId=${encodeURIComponent(projectId)}&kind=mp4&limit=10`,
+      { headers: authHeaders() },
+      20_000,
+    );
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as {
+        items?: Array<{ id: string; kind?: string; status?: string }>;
+      };
+      const latestMp4 = (listData.items ?? []).find(
+        (it) => it.kind === "mp4" && (!it.status || it.status === "completed"),
+      );
+      if (latestMp4) {
+        const { res: patchRes } = await fetchStudioWithFailover(
+          `/api/v1/renders/${encodeURIComponent(latestMp4.id)}`,
+          {
+            method: "PATCH",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ coverUrl: primaryCoverUrl }),
+          },
+          20_000,
+        );
+        if (patchRes.ok) {
+          boundRenderJobId = latestMp4.id;
+        }
+      }
+    }
+  }
+
+  // 4. Write publishTitle & publishBody
+  let finalPublishTitle: string | undefined;
+  let finalPublishBodyLength: number | undefined;
+  if (params.publishTitle !== undefined || params.publishBody !== undefined) {
+    const { res: pubRes } = await fetchStudioWithFailover(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/publish`,
+      {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          ...(params.publishTitle !== undefined ? { publishTitle: params.publishTitle } : {}),
+          ...(params.publishBody !== undefined ? { publishBody: params.publishBody } : {}),
+        }),
+      },
+      20_000,
+    );
+    if (!pubRes.ok) {
+      throw new Error(`PATCH publish failed (HTTP ${pubRes.status}): ${await pubRes.text()}`);
+    }
+    const pubData = (await pubRes.json()) as { publishTitle?: string; publishBody?: string };
+    finalPublishTitle = pubData.publishTitle ?? "";
+    finalPublishBodyLength = (pubData.publishBody ?? "").length;
+  }
+
+  return {
+    ok: true,
+    projectId,
+    coverCount: mountedCovers.length,
+    primaryCoverUrl,
+    covers: mountedCovers,
+    boundRenderJobId,
+    ...(finalPublishTitle !== undefined ? { publishTitle: finalPublishTitle } : {}),
+    ...(finalPublishBodyLength !== undefined ? { publishBodyLength: finalPublishBodyLength } : {}),
+  };
+}
+
+async function assetsUploadBatchLocalDirect(params: {
+  projectId?: string;
+  collectionId?: string;
+  files: Array<{ filePath: string; name?: string }>;
+  concurrency?: number;
+}) {
+  const projectId = String(params.projectId || "").trim();
+  const collectionId = String(params.collectionId || "").trim();
+  if (!projectId && !collectionId) {
+    throw new Error("Either projectId or collectionId is required");
+  }
+  const files = Array.isArray(params.files) ? params.files : [];
+  if (files.length === 0) {
+    throw new Error("files must be a non-empty array");
+  }
+  for (let i = 0; i < files.length; i++) {
+    const fp = path.resolve(String(files[i]?.filePath || "").trim());
+    if (!fp || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+      throw new Error(`files[${i}].filePath not found: ${fp}`);
+    }
+  }
+
+  const concurrency = Math.max(
+    1,
+    Math.min(8, Math.round(Number(params.concurrency || 4)) || 4),
+  );
+  const results: Array<{
+    filePath: string;
+    assetId: string;
+    assetRef: string;
+    name: string;
+    kind: string;
+    sizeBytes: number;
+    url: string;
+  }> = new Array(files.length);
+
+  let nextIdx = 0;
+  const workerCount = Math.min(concurrency, files.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const i = nextIdx++;
+        if (i >= files.length) break;
+        const item = files[i];
+        const up = await uploadLocalFileDirect({
+          projectId: projectId || undefined,
+          collectionId: collectionId || undefined,
+          filePath: item.filePath,
+          name: item.name,
+        });
+        results[i] = {
+          filePath: item.filePath,
+          assetId: up.assetId,
+          assetRef: up.assetRef,
+          name: up.name,
+          kind: up.kind,
+          sizeBytes: up.sizeBytes,
+          url: up.url,
+        };
+      }
+    }),
+  );
+
+  return {
+    ok: true,
+    scope: collectionId ? "collection" : "project",
+    uploadedCount: results.length,
+    results,
   };
 }
 
@@ -1504,7 +1887,7 @@ rl.on("line", async (line) => {
           jsonrpc: "2.0",
           id: reqId,
           result: {
-            content: [{ type: "text", text: JSON.stringify(uploaded, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(uploaded) }],
           },
         });
       }
@@ -1551,7 +1934,7 @@ rl.on("line", async (line) => {
           jsonrpc: "2.0",
           id: reqId,
           result: {
-            content: [{ type: "text", text: JSON.stringify(uploaded, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(uploaded) }],
           },
         });
       }
@@ -1594,7 +1977,7 @@ rl.on("line", async (line) => {
           jsonrpc: "2.0",
           id: reqId,
           result: {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(result) }],
           },
         });
       }
@@ -1635,7 +2018,7 @@ rl.on("line", async (line) => {
           jsonrpc: "2.0",
           id: reqId,
           result: {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(result) }],
           },
         });
       }
@@ -1680,7 +2063,7 @@ rl.on("line", async (line) => {
           jsonrpc: "2.0",
           id: reqId,
           result: {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(result) }],
           },
         });
       }
@@ -1693,6 +2076,92 @@ rl.on("line", async (line) => {
           result: {
             isError: true,
             content: [{ type: "text", text: `episode_sync_local failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_PUBLISH_BUNDLE_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        covers?: Array<{
+          filePath: string;
+          aspectRatio?: "16:9" | "3:4" | "4:3" | "9:16" | "1:1" | "custom";
+          aspect?: "16:9" | "3:4" | "4:3" | "9:16" | "1:1" | "custom";
+          isPrimary?: boolean;
+          label?: string;
+        }>;
+        bindPrimaryToLatestMp4?: boolean;
+        publishTitle?: string;
+        publishBody?: string;
+      };
+      const result = await publishBundleLocalDirect({
+        projectId: args.projectId ?? "",
+        covers: args.covers,
+        bindPrimaryToLatestMp4: args.bindPrimaryToLatestMp4,
+        publishTitle: args.publishTitle,
+        publishBody: args.publishBody,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `publish_bundle_local failed: ${msg}` }],
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  if (method === "tools/call" && req?.params?.name === LOCAL_ASSETS_UPLOAD_BATCH_TOOL_DEF.name) {
+    try {
+      const args = (req.params.arguments ?? {}) as {
+        projectId?: string;
+        collectionId?: string;
+        files?: Array<{ filePath: string; name?: string }>;
+        concurrency?: number;
+      };
+      const result = await assetsUploadBatchLocalDirect({
+        projectId: args.projectId,
+        collectionId: args.collectionId,
+        files: args.files ?? [],
+        concurrency: args.concurrency,
+      });
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+          },
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (reqId !== undefined) {
+        writeJsonRpc({
+          jsonrpc: "2.0",
+          id: reqId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `assets_upload_batch_local failed: ${msg}` }],
           },
         });
       }
