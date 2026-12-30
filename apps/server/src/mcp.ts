@@ -9,6 +9,8 @@ import {
   ThemeSkinPresetSchema,
   TimelineCommandError,
   TimelineOperation,
+  type TimelineProject,
+  type VideoCollection,
   WORKFLOW_CATALOG,
   WorkflowIdSchema,
   WorkflowStepStatusSchema,
@@ -57,6 +59,34 @@ function fail(err: unknown) {
   return {
     isError: true,
     content: [{ type: "text" as const, text: JSON.stringify(payload) }],
+  };
+}
+
+function compactProjectSummary(project: TimelineProject) {
+  return {
+    id: project.id,
+    name: project.name,
+    version: project.version,
+    collectionId: project.collectionId ?? null,
+    episodeNumber: project.episodeNumber ?? null,
+    meta: {
+      width: project.meta.width,
+      height: project.meta.height,
+      fps: project.meta.fps,
+      durationInFrames: project.meta.durationInFrames,
+    },
+    createdAt: project.createdAt,
+    updatedAt: project.updatedAt,
+  };
+}
+
+function compactCollectionSummary(collection: VideoCollection | null) {
+  if (!collection) return null;
+  return {
+    id: collection.id,
+    name: collection.name,
+    color: collection.color,
+    sharedAssetCount: Object.keys(collection.sharedAssets ?? {}).length,
   };
 }
 
@@ -247,7 +277,7 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "workflow_create_project",
-    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, or freeform) and live step progress tracking. Optionally assign to a collectionId to inherit default canvas dimensions, fps, theme, and shared collection assets.",
+    "Create a new video project pre-configured with a specialized workflow starter template (product-promo, talking-head, data-story, ai-drama, short-viral, video-recap, or freeform) and live step progress tracking. Optionally assign to a collectionId to inherit default canvas dimensions, fps, theme, and shared collection assets. Returns compact project/collection summaries by default (pass includeSharedAssets=true only if needed).",
     {
       workflowId: WorkflowIdSchema,
       name: z.string().min(1),
@@ -258,17 +288,20 @@ export function createStudioMcpServer(deps: {
       height: z.number().int().min(320).max(4096).optional(),
       fps: z.number().int().min(15).max(60).optional(),
       durationInFrames: z.number().int().min(30).max(108000).optional(),
+      includeSharedAssets: z.boolean().optional(),
     },
-    async (args) => {
+    async ({ includeSharedAssets, ...createArgs }) => {
       try {
-        const project = store.createProject(args, "agent");
+        const project = store.createProject(createArgs, "agent");
         hub.broadcastProject(project);
         const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+        const withShared = includeSharedAssets === true;
         return ok({
-          project,
-          collection,
-          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
-          workflow: getWorkflowDefinition(args.workflowId),
+          project: compactProjectSummary(project),
+          collection: compactCollectionSummary(collection),
+          ...(withShared ? { sharedAssets: collection ? Object.values(collection.sharedAssets) : [] } : {}),
+          workflow: getWorkflowDefinition(createArgs.workflowId),
+          previewUrl: `${config.publicBaseUrl}/api/v1/projects/${project.id}/preview.html`,
           webUrl: `${config.publicBaseUrl}/?project=${project.id}`,
         });
       } catch (err) {
@@ -379,21 +412,24 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_set_collection",
-    "Assign or move a project into a collection (or pass collectionId: null to move back to ungrouped), with optional episodeNumber.",
+    "Assign or move a project into a collection (or pass collectionId: null to move back to ungrouped), with optional episodeNumber. Returns compact project/collection summaries by default (pass includeSharedAssets=true only if needed).",
     {
       projectId: z.string().min(1),
       collectionId: z.string().nullable(),
       episodeNumber: z.number().int().min(1).nullable().optional(),
+      includeSharedAssets: z.boolean().optional(),
     },
-    async ({ projectId, collectionId, episodeNumber }) => {
+    async ({ projectId, collectionId, episodeNumber, includeSharedAssets }) => {
       try {
         const project = store.assignProjectCollection(projectId, collectionId, episodeNumber);
         hub.broadcastProject(project);
         const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+        const withShared = includeSharedAssets === true;
         return ok({
-          project,
-          collection,
-          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
+          project: compactProjectSummary(project),
+          collection: compactCollectionSummary(collection),
+          ...(withShared ? { sharedAssets: collection ? Object.values(collection.sharedAssets) : [] } : {}),
+          previewUrl: `${config.publicBaseUrl}/api/v1/projects/${project.id}/preview.html`,
         });
       } catch (err) {
         return fail(err);
@@ -440,7 +476,7 @@ export function createStudioMcpServer(deps: {
 
   server.tool(
     "project_create",
-    "Create a new video project (blank or launch demo template). Optionally pass collectionId to inherit default dimensions/fps/workflow/theme and shared collection assets.",
+    "Create a new video project (blank or launch demo template). Optionally pass collectionId to inherit default dimensions/fps/workflow/theme and shared collection assets. Returns compact project/collection summaries by default (pass includeSharedAssets=true only if needed).",
     {
       name: z.string().min(1),
       template: z.enum(["blank", "demo"]).optional(),
@@ -450,17 +486,19 @@ export function createStudioMcpServer(deps: {
       height: z.number().int().min(320).max(3840).optional(),
       fps: z.number().int().min(15).max(60).optional(),
       durationInFrames: z.number().int().min(30).max(108000).optional(),
+      includeSharedAssets: z.boolean().optional(),
     },
-    async (args) => {
+    async ({ includeSharedAssets, ...createArgs }) => {
       try {
-        const project = store.createProject(args, "agent");
+        const project = store.createProject(createArgs, "agent");
         hub.broadcastProject(project);
         const collection = project.collectionId ? store.getCollection(project.collectionId) : null;
+        const withShared = includeSharedAssets === true;
         return ok({
-          project,
-          collection,
-          sharedAssets: collection ? Object.values(collection.sharedAssets) : [],
-          previewUrl: `${config.publicBaseUrl}/?project=${project.id}`,
+          project: compactProjectSummary(project),
+          collection: compactCollectionSummary(collection),
+          ...(withShared ? { sharedAssets: collection ? Object.values(collection.sharedAssets) : [] } : {}),
+          previewUrl: `${config.publicBaseUrl}/api/v1/projects/${project.id}/preview.html`,
         });
       } catch (err) {
         return fail(err);
